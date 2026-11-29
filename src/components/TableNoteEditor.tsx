@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Plus, X, Table2, ClipboardPaste, Eye, EyeOff } from "lucide-react";
 import { parseDelimitedOrMarkdownTable } from "../lib/tableNote";
 
@@ -18,8 +18,20 @@ export const TableNoteEditor: React.FC<TableNoteEditorProps> = ({
   const [showPasteBox, setShowPasteBox] = useState(false);
   const [pasteRaw, setPasteRaw] = useState("");
   const [pasteError, setPasteError] = useState<string | null>(null);
+  const cellInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const pendingFocusCellRef = useRef<{ row: number; col: number } | null>(null);
 
   const colCount = Math.max(headers.length, 1);
+
+  useEffect(() => {
+    const pending = pendingFocusCellRef.current;
+    if (!pending) return;
+    const target = cellInputRefs.current[`${pending.row}_${pending.col}`];
+    if (target) {
+      target.focus();
+      pendingFocusCellRef.current = null;
+    }
+  }, [rows.length, colCount]);
 
   const handleHeaderChange = (colIdx: number, value: string) => {
     const nextHeaders = [...headers];
@@ -54,7 +66,48 @@ export const TableNoteEditor: React.FC<TableNoteEditorProps> = ({
 
   const handleAddRow = () => {
     if (rows.length >= 25) return;
+    pendingFocusCellRef.current = { row: rows.length, col: 0 };
     onChange(headers, [...rows, Array.from({ length: colCount }, () => "")]);
+  };
+
+  const handleCellKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    rowIdx: number,
+    colIdx: number
+  ) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key !== "Enter" || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) {
+      return;
+    }
+
+    e.preventDefault();
+
+    if (colIdx !== colCount - 1) {
+      return;
+    }
+
+    const createBlankRow = () => Array.from({ length: colCount }, () => "");
+
+    if (rowIdx === rows.length - 1) {
+      if (rows.length >= 25) return;
+      pendingFocusCellRef.current = { row: rowIdx + 1, col: 0 };
+      onChange(headers, [...rows, createBlankRow()]);
+      return;
+    }
+
+    const nextRowHasContent = rows[rowIdx + 1]?.some((cell) => cell.trim().length > 0);
+    if (nextRowHasContent && rows.length < 25) {
+      const nextRows = [
+        ...rows.slice(0, rowIdx + 1),
+        createBlankRow(),
+        ...rows.slice(rowIdx + 1)
+      ];
+      pendingFocusCellRef.current = { row: rowIdx + 1, col: 0 };
+      onChange(headers, nextRows);
+      return;
+    }
+
+    cellInputRefs.current[`${rowIdx + 1}_0`]?.focus();
   };
 
   const handleRemoveRow = (rowIdx: number) => {
@@ -205,10 +258,19 @@ export const TableNoteEditor: React.FC<TableNoteEditorProps> = ({
                     className="p-1.5 border-r border-slate-200 dark:border-slate-800 last:border-r-0"
                   >
                     <input
+                      ref={(el) => {
+                        const cellKey = `${rowIdx}_${colIdx}`;
+                        if (el) {
+                          cellInputRefs.current[cellKey] = el;
+                        } else {
+                          delete cellInputRefs.current[cellKey];
+                        }
+                      }}
                       type="text"
                       placeholder={rowIdx === 0 && colIdx === 0 ? "Value..." : ""}
                       value={row[colIdx] || ""}
                       onChange={(e) => handleCellChange(rowIdx, colIdx, e.target.value)}
+                      onKeyDown={(e) => handleCellKeyDown(e, rowIdx, colIdx)}
                       className={`w-full min-w-0 bg-transparent border border-slate-200/80 dark:border-slate-800 rounded px-2 ${
                         compact ? "py-1 text-[11px]" : "py-1.5 text-xs"
                       } text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:border-violet-500 focus:bg-white dark:focus:bg-slate-900`}

@@ -107,9 +107,9 @@ export default function FloatingAIChatWidget({
 
   return (
     <>
-      {/* 1. FLOATING CHAT TRIGGER BUTTON (ALWAYS VISIBLE AT BOTTOM) */}
+      {/* 1. FLOATING CHAT TRIGGER BUTTON (DESKTOP ONLY — MOBILE USES BOTTOM TAB BAR) */}
       <div 
-        className="fixed z-50 bottom-20 right-4 md:bottom-6 md:right-6 select-none"
+        className="hidden md:block fixed z-50 bottom-6 right-6 select-none"
         id="floating_ai_chat_fab_container"
       >
         <button

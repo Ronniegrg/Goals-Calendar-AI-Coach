@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -82,6 +83,18 @@ function clampOptionalString(val: unknown, maxLen: number): string | undefined {
 function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
   const n = typeof val === "number" && Number.isFinite(val) ? val : fallback;
   return Math.min(max, Math.max(min, n));
+}
+
+function clampOptionalNumber(val: unknown, min: number, max: number): number | undefined {
+  if (typeof val !== "number" || !Number.isFinite(val)) return undefined;
+  return Math.min(max, Math.max(min, val));
+}
+
+const VALID_SRS_RATINGS = new Set(["again", "hard", "good", "easy"]);
+
+function clampOptionalSrsRating(val: unknown): "again" | "hard" | "good" | "easy" | undefined {
+  if (typeof val !== "string" || !VALID_SRS_RATINGS.has(val)) return undefined;
+  return val as "again" | "hard" | "good" | "easy";
 }
 
 function stripUndefinedDeep<T>(input: T): T {
@@ -565,6 +578,33 @@ export async function loadUserWorkspaceFromFirestore(
       readSubcollection("coachChats")
     ]);
 
+  return assembleWorkspaceFromDocs(userSnapData, {
+    goalDocs,
+    noteDocs,
+    testDocs,
+    flashcardDocs,
+    eventDocs,
+    notifDocs,
+    chatDocs
+  });
+}
+
+type FirestoreDocEntry = { docId: string; data: Record<string, any> };
+
+function assembleWorkspaceFromDocs(
+  userSnapData: Record<string, any>,
+  collections: {
+    goalDocs: FirestoreDocEntry[];
+    noteDocs: FirestoreDocEntry[];
+    testDocs: FirestoreDocEntry[];
+    flashcardDocs: FirestoreDocEntry[];
+    eventDocs: FirestoreDocEntry[];
+    notifDocs: FirestoreDocEntry[];
+    chatDocs: FirestoreDocEntry[];
+  }
+): FirestoreWorkspaceState & { email?: string; hasRemoteData: boolean } {
+  const { goalDocs, noteDocs, testDocs, flashcardDocs, eventDocs, notifDocs, chatDocs } = collections;
+
   // Group notes, tests, and flashcards by goalId
   const notesByGoal = new Map<string, StudyArtifactNote[]>();
   for (const { data } of noteDocs) {
@@ -597,6 +637,12 @@ export async function loadUserWorkspaceFromFirestore(
       reviewCompleted: data.reviewCompleted,
       lastStudiedAt: data.lastStudiedAt,
       studyCount: data.studyCount,
+      nextReviewAt: data.nextReviewAt,
+      srsIntervalDays: data.srsIntervalDays,
+      srsEaseFactor: data.srsEaseFactor,
+      srsReps: data.srsReps,
+      srsLapses: data.srsLapses,
+      srsLastRating: clampOptionalSrsRating(data.srsLastRating),
       chapterId: data.chapterId,
       chapterTitle: data.chapterTitle,
       keyTerms: data.keyTerms,
@@ -637,7 +683,13 @@ export async function loadUserWorkspaceFromFirestore(
       back: data.back,
       chapterTitle: data.chapterTitle,
       mastered: Boolean(data.mastered),
-      lastReviewedAt: data.lastReviewedAt
+      lastReviewedAt: data.lastReviewedAt,
+      nextReviewAt: data.nextReviewAt,
+      srsIntervalDays: data.srsIntervalDays,
+      srsEaseFactor: data.srsEaseFactor,
+      srsReps: data.srsReps,
+      srsLapses: data.srsLapses,
+      srsLastRating: clampOptionalSrsRating(data.srsLastRating)
     });
     const list = cardsByGoal.get(data.goalId) || [];
     list.push(card);
@@ -789,6 +841,175 @@ export async function loadUserWorkspaceFromFirestore(
   };
 }
 
+const SUBCOLLECTION_NAMES = [
+  "goals",
+  "notes",
+  "tests",
+  "flashcards",
+  "events",
+  "notifications",
+  "coachChats"
+] as const;
+
+type SubcollectionName = (typeof SUBCOLLECTION_NAMES)[number];
+
+export function subscribeToWorkspaceUpdates(
+  uid: string,
+  callbacks: {
+    onWorkspaceChange: (workspace: FirestoreWorkspaceState & { email?: string; hasRemoteData: boolean }) => void;
+    onError?: (error: unknown) => void;
+  }
+): () => void {
+  if (!auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) {
+    return () => {};
+  }
+
+  let disposed = false;
+  let userSnapData: Record<string, any> | null = null;
+  const docsByCollection: Record<SubcollectionName, FirestoreDocEntry[]> = {
+    goals: [],
+    notes: [],
+    tests: [],
+    flashcards: [],
+    events: [],
+    notifications: [],
+    coachChats: []
+  };
+  const readySet = new Set<string>();
+  let emitTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const scheduleEmit = () => {
+    if (disposed || !userSnapData || readySet.size < SUBCOLLECTION_NAMES.length + 1) {
+      return;
+    }
+    if (emitTimer) clearTimeout(emitTimer);
+    emitTimer = setTimeout(() => {
+      if (disposed || !userSnapData) return;
+      const assembled = assembleWorkspaceFromDocs(userSnapData, {
+        goalDocs: docsByCollection.goals,
+        noteDocs: docsByCollection.notes,
+        testDocs: docsByCollection.tests,
+        flashcardDocs: docsByCollection.flashcards,
+        eventDocs: docsByCollection.events,
+        notifDocs: docsByCollection.notifications,
+        chatDocs: docsByCollection.coachChats
+      });
+      callbacks.onWorkspaceChange(assembled);
+    }, 120);
+  };
+
+  const handleListenerError = (error: unknown, path: string) => {
+    const msg = (error as any)?.message || String(error);
+    if (msg.toLowerCase().includes("quota exceeded")) {
+      callbacks.onError?.(error);
+      return;
+    }
+    try {
+      handleFirestoreError(error, OperationType.GET, path);
+    } catch (wrapped) {
+      callbacks.onError?.(wrapped);
+    }
+  };
+
+  const unsubscribers: Array<() => void> = [];
+
+  // 1. Parent user workspace document listener
+  const userPath = `users/${uid}`;
+  unsubscribers.push(
+    onSnapshot(
+      doc(db, "users", uid),
+      (snap) => {
+        if (disposed) return;
+        const isFirst = !readySet.has("user");
+        readySet.add("user");
+        if (!snap.exists()) return;
+
+        const known = getUidDocSet(uid);
+        const hashes = getUidHashMap(uid);
+        known.add(userPath);
+        const data = snap.data();
+        userSnapData = data;
+
+        const { createdAt: _c, updatedAt: _u, ...rest } = data;
+        const nextHash = JSON.stringify(rest);
+        const changed = hashes.get(userPath) !== nextHash;
+        hashes.set(userPath, nextHash);
+
+        if (!isFirst && !snap.metadata.hasPendingWrites && changed) {
+          scheduleEmit();
+        }
+      },
+      (error) => handleListenerError(error, userPath)
+    )
+  );
+
+  // 2. Subcollection listeners (all constrained with ownerUid == uid to satisfy security rules)
+  for (const colName of SUBCOLLECTION_NAMES) {
+    const colPath = `users/${uid}/${colName}`;
+    const q = query(collection(db, "users", uid, colName), where("ownerUid", "==", uid));
+    unsubscribers.push(
+      onSnapshot(
+        q,
+        (snap) => {
+          if (disposed) return;
+          const isFirst = !readySet.has(colName);
+          readySet.add(colName);
+
+          const known = getUidDocSet(uid);
+          const hashes = getUidHashMap(uid);
+          const prefix = `${colPath}/`;
+          const prevPaths = new Set<string>();
+          for (const p of known) {
+            if (p.startsWith(prefix)) prevPaths.add(p);
+          }
+
+          let hasDiff = false;
+          const entries: FirestoreDocEntry[] = [];
+          snap.forEach((docSnap) => {
+            const docPath = `${prefix}${docSnap.id}`;
+            const data = docSnap.data();
+            const { createdAt: _c, updatedAt: _u, ...rest } = data;
+            const nextHash = JSON.stringify(rest);
+
+            if (!prevPaths.has(docPath) || hashes.get(docPath) !== nextHash) {
+              hasDiff = true;
+            }
+            prevPaths.delete(docPath);
+            known.add(docPath);
+            hashes.set(docPath, nextHash);
+            entries.push({ docId: docSnap.id, data });
+          });
+
+          // Any path left in prevPaths was deleted remotely
+          for (const removedPath of prevPaths) {
+            known.delete(removedPath);
+            hashes.delete(removedPath);
+            hasDiff = true;
+          }
+
+          docsByCollection[colName] = entries;
+
+          if (!isFirst && !snap.metadata.hasPendingWrites && hasDiff) {
+            scheduleEmit();
+          }
+        },
+        (error) => handleListenerError(error, colPath)
+      )
+    );
+  }
+
+  return () => {
+    disposed = true;
+    if (emitTimer) {
+      clearTimeout(emitTimer);
+      emitTimer = null;
+    }
+    for (const unsub of unsubscribers) {
+      unsub();
+    }
+  };
+}
+
 export async function syncWorkspaceToFirestore(
   user: User,
   payload: FirestoreSyncInput
@@ -924,6 +1145,12 @@ export async function syncWorkspaceToFirestore(
               typeof note.studyCount === "number" && Number.isFinite(note.studyCount)
                 ? note.studyCount
                 : undefined,
+            nextReviewAt: clampOptionalString(note.nextReviewAt, 64),
+            srsIntervalDays: clampOptionalNumber(note.srsIntervalDays, 0, 36500),
+            srsEaseFactor: clampOptionalNumber(note.srsEaseFactor, 1.3, 5.0),
+            srsReps: clampOptionalNumber(note.srsReps, 0, 100000),
+            srsLapses: clampOptionalNumber(note.srsLapses, 0, 100000),
+            srsLastRating: clampOptionalSrsRating(note.srsLastRating),
             chapterId: clampOptionalString(note.chapterId, 128),
             chapterTitle: clampOptionalString(note.chapterTitle, 300),
             keyTerms: Array.isArray(note.keyTerms)
@@ -978,7 +1205,13 @@ export async function syncWorkspaceToFirestore(
             back: clampNonEmptyString(card.back, 8000, "Answer"),
             chapterTitle: clampOptionalString(card.chapterTitle, 300),
             mastered: Boolean(card.mastered),
-            lastReviewedAt: clampOptionalString(card.lastReviewedAt, 64)
+            lastReviewedAt: clampOptionalString(card.lastReviewedAt, 64),
+            nextReviewAt: clampOptionalString(card.nextReviewAt, 64),
+            srsIntervalDays: clampOptionalNumber(card.srsIntervalDays, 0, 36500),
+            srsEaseFactor: clampOptionalNumber(card.srsEaseFactor, 1.3, 5.0),
+            srsReps: clampOptionalNumber(card.srsReps, 0, 100000),
+            srsLapses: clampOptionalNumber(card.srsLapses, 0, 100000),
+            srsLastRating: clampOptionalSrsRating(card.srsLastRating)
           }
         );
       }

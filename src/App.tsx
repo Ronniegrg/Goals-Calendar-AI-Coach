@@ -1,30 +1,17 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { 
-  Calendar as CalendarIcon, 
-  Layers, 
   Sparkles, 
-  Bot, 
   RotateCcw, 
-  Wifi, 
-  WifiOff, 
-  Info,
   CheckCircle2,
-  CalendarCheck,
-  Sun,
-  Moon,
-  Monitor,
   AlertTriangle,
   Clock,
   X,
-  ArrowRight,
-  Brain,
-  Zap,
-  Keyboard,
-  Settings as SettingsIcon,
-  LogIn,
-  LogOut
+  ArrowRight
 } from "lucide-react";
 import { onAuthStateChanged, signInWithPopup, signOut, User } from "firebase/auth";
+import AppHeader from "./components/AppHeader";
+import MobileBottomNav from "./components/MobileBottomNav";
+import ShortcutsModal from "./components/ShortcutsModal";
 import CalendarView from "./components/CalendarView";
 import GoalTracker from "./components/GoalTracker";
 import ProgressDashboard from "./components/ProgressDashboard";
@@ -54,7 +41,9 @@ import { auth, basicGoogleProvider, testFirestoreConnection } from "./lib/fireba
 import {
   clearFirestoreSyncCache,
   ensureParentWorkspaceDoc,
+  FirestoreWorkspaceState,
   loadUserWorkspaceFromFirestore,
+  subscribeToWorkspaceUpdates,
   syncWorkspaceToFirestore
 } from "./lib/firestoreSync";
 
@@ -956,16 +945,180 @@ export default function App() {
     };
   }, [userEmail]);
 
-  // 1b. Firebase Connection Check & Cross-Device Firestore Auth/Sync Hydration
+  // 1b. Firebase Connection Check, Cross-Device Live Sync & Foreground Resume
   useEffect(() => {
     void testFirestoreConnection();
 
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    let disposed = false;
+    let unsubscribeSnapshot: (() => void) | null = null;
+    let lastForegroundCheckAt = 0;
+
+    const applyRemoteWorkspace = async (
+      user: User,
+      remote: FirestoreWorkspaceState & { email?: string; hasRemoteData: boolean },
+      allowPostMigrationWrite = true
+    ) => {
+      if (disposed) return;
+      isHydratingFirestoreRef.current = true;
+      try {
+        const cleanRemoteGoals = remote.goals.filter(
+          (g: any) => !["g1", "g2", "g3", "g4", "g_python"].includes(g.id)
+        );
+        const cleanRemoteEvents = remote.events.filter(
+          (e: any) =>
+            !["g1", "g2", "g3", "g4", "g_python"].includes(e.goalId) &&
+            !["e1", "e2", "e3", "e4"].includes(e.id)
+        );
+        const effectiveProfile = remote.energyProfile || energyProfileRef.current;
+        const effectiveAvailability =
+          remote.availability.length > 0 ? remote.availability : availabilityRef.current;
+
+        let finalGoals = cleanRemoteGoals;
+        let mediaMigrated = 0;
+        if (allowPostMigrationWrite && goalsHaveUnmigratedMedia(cleanRemoteGoals)) {
+          const offloaded = await offloadGoalMediaDataUrls(cleanRemoteGoals);
+          finalGoals = offloaded.goals;
+          mediaMigrated = offloaded.migratedCount;
+        }
+
+        const {
+          optimizedEvents: optimizedRemoteEvents,
+          duplicatesRemoved,
+          priorityAdjusted
+        } = sanitizeAndOptimizeSchedule(
+          cleanRemoteEvents,
+          finalGoals,
+          effectiveProfile,
+          effectiveAvailability
+        );
+
+        const nextSessions =
+          remote.coachChatSessions.length > 0
+            ? remote.coachChatSessions
+            : coachChatSessionsRef.current;
+        const nextActiveChatId =
+          nextSessions.some((s) => s.id === remote.activeCoachChatId)
+            ? remote.activeCoachChatId
+            : nextSessions[0]?.id || "chat_default";
+        const activeSession =
+          nextSessions.find((s) => s.id === nextActiveChatId) || nextSessions[0];
+        const nextCoachMessages = activeSession?.messages || coachMessagesRef.current;
+
+        if (disposed) return;
+        setGoals(finalGoals);
+        setEvents(optimizedRemoteEvents);
+        if (remote.availability.length > 0) {
+          setAvailability(remote.availability);
+          availabilityRef.current = remote.availability;
+        }
+        setNotifications(remote.notifications);
+        coachChatSessionsRef.current = nextSessions;
+        activeCoachChatIdRef.current = nextActiveChatId;
+        setCoachChatSessions(nextSessions);
+        setActiveCoachChatId(nextActiveChatId);
+        setCoachMessages(nextCoachMessages);
+        coachMessagesRef.current = nextCoachMessages;
+
+        if (remote.coachPersona) {
+          setCoachPersona(remote.coachPersona);
+          coachPersonaRef.current = remote.coachPersona;
+          localStorage.setItem("coach_persona", remote.coachPersona);
+        }
+        if (remote.autopilotMode) {
+          setAutopilotMode(remote.autopilotMode);
+          autopilotModeRef.current = remote.autopilotMode;
+          setAutoScheduleEnabled(remote.autopilotMode !== "manual");
+          localStorage.setItem("ai_autopilot_mode", remote.autopilotMode);
+          localStorage.setItem("auto_schedule_enabled", remote.autopilotMode !== "manual" ? "true" : "false");
+        }
+        if (remote.autopilotPacing) {
+          setAutopilotPacing(remote.autopilotPacing);
+          autopilotPacingRef.current = remote.autopilotPacing;
+          localStorage.setItem("ai_autopilot_pacing", remote.autopilotPacing);
+        }
+        if (remote.burnoutLimits) {
+          setBurnoutLimits(remote.burnoutLimits);
+          burnoutLimitsRef.current = remote.burnoutLimits;
+          localStorage.setItem("daily_burnout_limits", JSON.stringify(remote.burnoutLimits));
+        }
+        if (remote.energyProfile) {
+          setEnergyProfile(remote.energyProfile);
+          energyProfileRef.current = remote.energyProfile;
+          localStorage.setItem("user_energy_profile", JSON.stringify(remote.energyProfile));
+        }
+        if (remote.customTemplates && remote.customTemplates.length > 0) {
+          localStorage.setItem("focus_timer_custom_templates_v2", JSON.stringify(remote.customTemplates));
+        }
+
+        try {
+          localStorage.setItem("cached_goals", JSON.stringify(finalGoals));
+          localStorage.setItem("cached_events", JSON.stringify(optimizedRemoteEvents));
+          localStorage.setItem("cached_availability", JSON.stringify(effectiveAvailability));
+          localStorage.setItem("cached_notifications", JSON.stringify(remote.notifications));
+          localStorage.setItem("cached_coachMessages", JSON.stringify(nextCoachMessages));
+          localStorage.setItem("cached_coachChatSessions", JSON.stringify(nextSessions));
+          localStorage.setItem("cached_activeCoachChatId", nextActiveChatId);
+          localStorage.setItem("local_last_updated", Date.now().toString());
+        } catch {
+          // ignore storage limits
+        }
+
+        if (allowPostMigrationWrite && (mediaMigrated > 0 || duplicatesRemoved > 0 || priorityAdjusted > 0)) {
+          await syncWorkspaceToFirestore(user, {
+            email: user.email || userEmail,
+            displayName: user.displayName,
+            goals: finalGoals,
+            events: optimizedRemoteEvents,
+            availability: effectiveAvailability,
+            notifications: remote.notifications,
+            coachChatSessions: nextSessions,
+            activeCoachChatId: nextActiveChatId,
+            coachPersona: remote.coachPersona || coachPersonaRef.current,
+            autopilotMode: remote.autopilotMode || autopilotModeRef.current,
+            autopilotPacing: remote.autopilotPacing || autopilotPacingRef.current,
+            burnoutLimits: remote.burnoutLimits || burnoutLimitsRef.current,
+            energyProfile: effectiveProfile,
+            customTemplates: remote.customTemplates
+          });
+        }
+        setLastSynced(new Date().toLocaleTimeString());
+        setSyncStatus("synced");
+      } finally {
+        isHydratingFirestoreRef.current = false;
+      }
+    };
+
+    const attachLiveListener = (user: User) => {
+      if (disposed || unsubscribeSnapshot) return;
+      unsubscribeSnapshot = subscribeToWorkspaceUpdates(user.uid, {
+        onWorkspaceChange: (remote) => {
+          if (disposed || isSyncingRef.current || pendingSyncDataRef.current) return;
+          void applyRemoteWorkspace(user, remote, false);
+        },
+        onError: (err) => {
+          const msg = (err as any)?.message || String(err);
+          console.warn("Firestore live listener note:", msg);
+          if (msg.toLowerCase().includes("quota exceeded")) {
+            triggerSystemNotification(
+              "Cloud Quota Reached",
+              "Free-tier daily Firestore limit reached; your work remains safe locally and resumes syncing tomorrow.",
+              "warning"
+            );
+          }
+        }
+      });
+    };
+
+    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       firebaseUserRef.current = user;
       setFirebaseAuthReady(true);
 
       if (!user) {
+        if (unsubscribeSnapshot) {
+          unsubscribeSnapshot();
+          unsubscribeSnapshot = null;
+        }
         hasHydratedFirestoreUidRef.current = null;
         clearFirestoreSyncCache();
         return;
@@ -981,6 +1134,7 @@ export default function App() {
       }
 
       if (hasHydratedFirestoreUidRef.current === user.uid) {
+        attachLiveListener(user);
         return;
       }
 
@@ -991,125 +1145,7 @@ export default function App() {
       try {
         const remote = await loadUserWorkspaceFromFirestore(user.uid);
         if (remote && remote.hasRemoteData) {
-          const cleanRemoteGoals = remote.goals.filter(
-            (g: any) => !["g1", "g2", "g3", "g4", "g_python"].includes(g.id)
-          );
-          const cleanRemoteEvents = remote.events.filter(
-            (e: any) =>
-              !["g1", "g2", "g3", "g4", "g_python"].includes(e.goalId) &&
-              !["e1", "e2", "e3", "e4"].includes(e.id)
-          );
-          const effectiveProfile = remote.energyProfile || energyProfileRef.current;
-          const effectiveAvailability =
-            remote.availability.length > 0 ? remote.availability : availabilityRef.current;
-
-          let finalGoals = cleanRemoteGoals;
-          let mediaMigrated = 0;
-          if (goalsHaveUnmigratedMedia(cleanRemoteGoals)) {
-            const offloaded = await offloadGoalMediaDataUrls(cleanRemoteGoals);
-            finalGoals = offloaded.goals;
-            mediaMigrated = offloaded.migratedCount;
-          }
-
-          const {
-            optimizedEvents: optimizedRemoteEvents,
-            duplicatesRemoved,
-            priorityAdjusted
-          } = sanitizeAndOptimizeSchedule(
-            cleanRemoteEvents,
-            finalGoals,
-            effectiveProfile,
-            effectiveAvailability
-          );
-
-          const nextSessions =
-            remote.coachChatSessions.length > 0
-              ? remote.coachChatSessions
-              : coachChatSessionsRef.current;
-          const nextActiveChatId =
-            nextSessions.some((s) => s.id === remote.activeCoachChatId)
-              ? remote.activeCoachChatId
-              : nextSessions[0]?.id || "chat_default";
-          const activeSession =
-            nextSessions.find((s) => s.id === nextActiveChatId) || nextSessions[0];
-          const nextCoachMessages = activeSession?.messages || coachMessagesRef.current;
-
-          setGoals(finalGoals);
-          setEvents(optimizedRemoteEvents);
-          if (remote.availability.length > 0) {
-            setAvailability(remote.availability);
-            availabilityRef.current = remote.availability;
-          }
-          setNotifications(remote.notifications);
-          coachChatSessionsRef.current = nextSessions;
-          activeCoachChatIdRef.current = nextActiveChatId;
-          setCoachChatSessions(nextSessions);
-          setActiveCoachChatId(nextActiveChatId);
-          setCoachMessages(nextCoachMessages);
-          coachMessagesRef.current = nextCoachMessages;
-
-          if (remote.coachPersona) {
-            setCoachPersona(remote.coachPersona);
-            coachPersonaRef.current = remote.coachPersona;
-            localStorage.setItem("coach_persona", remote.coachPersona);
-          }
-          if (remote.autopilotMode) {
-            setAutopilotMode(remote.autopilotMode);
-            autopilotModeRef.current = remote.autopilotMode;
-            setAutoScheduleEnabled(remote.autopilotMode !== "manual");
-            localStorage.setItem("ai_autopilot_mode", remote.autopilotMode);
-            localStorage.setItem("auto_schedule_enabled", remote.autopilotMode !== "manual" ? "true" : "false");
-          }
-          if (remote.autopilotPacing) {
-            setAutopilotPacing(remote.autopilotPacing);
-            autopilotPacingRef.current = remote.autopilotPacing;
-            localStorage.setItem("ai_autopilot_pacing", remote.autopilotPacing);
-          }
-          if (remote.burnoutLimits) {
-            setBurnoutLimits(remote.burnoutLimits);
-            burnoutLimitsRef.current = remote.burnoutLimits;
-            localStorage.setItem("daily_burnout_limits", JSON.stringify(remote.burnoutLimits));
-          }
-          if (remote.energyProfile) {
-            setEnergyProfile(remote.energyProfile);
-            energyProfileRef.current = remote.energyProfile;
-            localStorage.setItem("user_energy_profile", JSON.stringify(remote.energyProfile));
-          }
-          if (remote.customTemplates && remote.customTemplates.length > 0) {
-            localStorage.setItem("focus_timer_custom_templates_v2", JSON.stringify(remote.customTemplates));
-          }
-
-          try {
-            localStorage.setItem("cached_goals", JSON.stringify(finalGoals));
-            localStorage.setItem("cached_events", JSON.stringify(optimizedRemoteEvents));
-            localStorage.setItem("cached_availability", JSON.stringify(effectiveAvailability));
-            localStorage.setItem("cached_notifications", JSON.stringify(remote.notifications));
-            localStorage.setItem("cached_coachMessages", JSON.stringify(nextCoachMessages));
-            localStorage.setItem("cached_coachChatSessions", JSON.stringify(nextSessions));
-            localStorage.setItem("cached_activeCoachChatId", nextActiveChatId);
-            localStorage.setItem("local_last_updated", Date.now().toString());
-          } catch {
-            // ignore storage limits
-          }
-
-          if (mediaMigrated > 0 || duplicatesRemoved > 0 || priorityAdjusted > 0) {
-            await syncWorkspaceToFirestore(user, {
-              email: user.email || userEmail,
-              displayName: user.displayName,
-              goals: finalGoals,
-              events: optimizedRemoteEvents,
-              availability: effectiveAvailability,
-              notifications: remote.notifications,
-              coachChatSessions: nextSessions,
-              activeCoachChatId: nextActiveChatId,
-              coachPersona: remote.coachPersona || coachPersonaRef.current,
-              autopilotMode: remote.autopilotMode || autopilotModeRef.current,
-              autopilotPacing: remote.autopilotPacing || autopilotPacingRef.current,
-              burnoutLimits: remote.burnoutLimits || burnoutLimitsRef.current,
-              energyProfile: effectiveProfile,
-              customTemplates: remote.customTemplates
-            });
-          }
+          await applyRemoteWorkspace(user, remote, true);
         } else {
           // Firestore is empty for this account: first create parent /users/{uid} doc so media & subcollection rules pass
           let localTemplates: any[] = [];
@@ -1162,6 +1198,7 @@ export default function App() {
         }
         setLastSynced(new Date().toLocaleTimeString());
         setSyncStatus("synced");
+        attachLiveListener(user);
       } catch (err: any) {
         const msg = err?.message || String(err);
         console.warn("Firestore workspace load note:", msg);
@@ -1173,13 +1210,45 @@ export default function App() {
           );
         }
         setSyncStatus("synced");
+        attachLiveListener(user);
       } finally {
         isHydratingFirestoreRef.current = false;
       }
     });
 
+    const handleForegroundResume = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const fbUser = firebaseUserRef.current;
+      if (!fbUser || !fbUser.emailVerified) return;
+      if (isSyncingRef.current || isHydratingFirestoreRef.current || pendingSyncDataRef.current) return;
+
+      const nowMs = Date.now();
+      if (nowMs - lastForegroundCheckAt < 25_000) return;
+      lastForegroundCheckAt = nowMs;
+
+      void loadUserWorkspaceFromFirestore(fbUser.uid)
+        .then((remote) => {
+          if (disposed || !remote || !remote.hasRemoteData) return;
+          if (isSyncingRef.current || pendingSyncDataRef.current) return;
+          return applyRemoteWorkspace(fbUser, remote, false);
+        })
+        .catch(() => {
+          // Silently ignore transient foreground check errors
+        });
+    };
+
+    document.addEventListener("visibilitychange", handleForegroundResume);
+    window.addEventListener("focus", handleForegroundResume);
+
     return () => {
-      unsubscribe();
+      disposed = true;
+      if (unsubscribeSnapshot) {
+        unsubscribeSnapshot();
+        unsubscribeSnapshot = null;
+      }
+      document.removeEventListener("visibilitychange", handleForegroundResume);
+      window.removeEventListener("focus", handleForegroundResume);
+      unsubscribeAuth();
     };
   }, []);
 
@@ -2317,35 +2386,6 @@ export default function App() {
       let shouldIncrementGoalCount = false;
       const trimmedNote = note && note.trim() ? note.trim() : "";
 
-      const savedKeySet = new Set((options?.savedStepKeys || []).map(k => k.toLowerCase()));
-      const sessionStartMs = options?.sessionStartedAt || 0;
-      const wasStepNoteSavedThisSession = (s: {
-        id: string;
-        title: string;
-        carryoverNote?: string;
-        carryoverNoteDate?: string;
-      }) => {
-        if (!s.carryoverNote || !s.carryoverNote.trim()) return false;
-        const normTitleKey = `title:${s.title.trim().toLowerCase()}`;
-        if (savedKeySet.has(s.id.toLowerCase()) || savedKeySet.has(normTitleKey)) return true;
-        if (sessionStartMs > 0 && s.carryoverNoteDate) {
-          const noteMs = new Date(s.carryoverNoteDate).getTime();
-          if (!Number.isNaN(noteMs) && noteMs >= sessionStartMs) return true;
-        }
-        return false;
-      };
-
-      const cleanStepNotes = <T extends { id: string; title: string; carryoverNote?: string; carryoverNoteDate?: string }>(
-        list?: T[]
-      ): T[] | undefined => {
-        if (!list) return undefined;
-        return list.map(s =>
-          wasStepNoteSavedThisSession(s)
-            ? s
-            : { ...s, carryoverNote: undefined, carryoverNoteDate: undefined }
-        );
-      };
-
       if (targetEvt) {
         const wasCompleted = targetEvt.completed;
         nextEvents = events.map(evt => {
@@ -2354,16 +2394,7 @@ export default function App() {
               ...evt,
               completed: true,
               goalId: targetGoal ? targetGoal.id : evt.goalId,
-              completionNote: trimmedNote || undefined,
-              ...(evt.subtasks ? { subtasks: cleanStepNotes(evt.subtasks) } : {}),
-              ...(evt.subSteps ? { subSteps: cleanStepNotes(evt.subSteps) } : {})
-            };
-          }
-          if (targetGoal && !evt.completed && evt.goalId === targetGoal.id) {
-            return {
-              ...evt,
-              ...(evt.subtasks ? { subtasks: cleanStepNotes(evt.subtasks) } : {}),
-              ...(evt.subSteps ? { subSteps: cleanStepNotes(evt.subSteps) } : {})
+              completionNote: trimmedNote || undefined
             };
           }
           return evt;
@@ -2386,17 +2417,7 @@ export default function App() {
           goalId: targetGoal.id,
           completionNote: trimmedNote || undefined
         };
-        const updatedExisting = events.map(evt => {
-          if (!evt.completed && evt.goalId === targetGoal!.id) {
-            return {
-              ...evt,
-              ...(evt.subtasks ? { subtasks: cleanStepNotes(evt.subtasks) } : {}),
-              ...(evt.subSteps ? { subSteps: cleanStepNotes(evt.subSteps) } : {})
-            };
-          }
-          return evt;
-        });
-        nextEvents = [newEvt, ...updatedExisting];
+        nextEvents = [newEvt, ...events];
         shouldIncrementGoalCount = true;
       }
 
@@ -2408,16 +2429,16 @@ export default function App() {
               ...g,
               completedCount: shouldIncrementGoalCount ? g.completedCount + 1 : g.completedCount,
               lastSessionNote: undefined,
-              lastSessionNoteDate: undefined,
-              ...(g.subtasks ? { subtasks: cleanStepNotes(g.subtasks) } : {}),
-              ...(g.subSteps ? { subSteps: cleanStepNotes(g.subSteps) } : {})
+              lastSessionNoteDate: undefined
             };
           }
           return g;
         });
+        goalsRef.current = nextGoals;
         setGoals(nextGoals);
       }
 
+      eventsRef.current = nextEvents;
       setEvents(nextEvents);
 
       const displayTitle = targetGoal ? targetGoal.name : (targetEvt ? targetEvt.title : "Focus Session");
@@ -2923,6 +2944,8 @@ export default function App() {
       };
     });
 
+    goalsRef.current = nextGoals;
+    eventsRef.current = nextEvents;
     setGoals(nextGoals);
     setEvents(nextEvents);
     syncToCloud(nextGoals, nextEvents, availability, notifications, coachMessages);
@@ -3590,285 +3613,23 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#0a0c14] text-white flex flex-col font-sans antialiased pb-24 md:pb-12 selection:bg-indigo-500/30 selection:text-indigo-200" style={{ backgroundImage: "radial-gradient(circle at 0% 0%, #1e1b4b 0%, transparent 60%), radial-gradient(circle at 100% 100%, #311042 0%, transparent 60%)" }}>
       
-      {/* GLORIOUS ACCENT TOP REGION (Frosted Glass Theme) */}
-      <div className="bg-white/5 backdrop-blur-md border-b border-white/10 shadow-lg relative overflow-hidden" id="dash_global_accent_header">
-        
-        {/* Absolute ambient lines to anchor Swiss Design ethos */}
-        <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-radial from-indigo-500/20 to-transparent opacity-80 z-0" />
-        <div className="absolute left-1/4 -top-12 w-64 h-64 rounded-full bg-indigo-500/5 blur-3xl z-0" />
-
-        <div className="max-w-7xl mx-auto px-4 py-2.5 sm:px-6 lg:px-8 relative z-10 flex flex-wrap items-center justify-between gap-3">
-          
-          {/* Brand & Identity */}
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-sm shadow-indigo-500/30 shrink-0">
-              <CalendarCheck className="w-4 h-4 stroke-[2.5]" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-extrabold text-white tracking-tight leading-none">
-                  Goals Calendar & AI Coach
-                </span>
-                <span className="text-[9px] font-mono font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                  Adaptive
-                </span>
-              </div>
-              <p className="text-[10.5px] text-slate-400 font-medium leading-none mt-1 hidden sm:block">
-                Conflict-free learning & workout routines aligned with your circadian energy
-              </p>
-            </div>
-          </div>
-
-          {/* Controls: Profile, Google Account Sign-In & Cloud Sync */}
-          <div className="flex items-center gap-2 sm:gap-2.5 text-xs font-medium" id="sync_status_anchor_indicators">
-            <div className="flex items-center gap-1.5 bg-white/5 px-3 py-1 rounded-full border border-white/10 text-xs">
-              {firebaseUser?.emailVerified && (
-                <span
-                  className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
-                  title="Signed in with Google for cross-device Firestore sync"
-                />
-              )}
-              <span className="text-slate-400 hidden sm:inline">Profile:</span>
-              <span className="font-mono text-indigo-300 font-bold max-w-[160px] truncate">
-                {firebaseUser?.email || userEmail}
-              </span>
-            </div>
-
-            {firebaseAuthReady && !firebaseUser && (
-              <button
-                id="firebase-google-signin-btn"
-                onClick={handleSignInWithGoogle}
-                disabled={isSigningInFirebase}
-                title="Sign in with Google to sync your goals, study notes, screenshots, and calendar across all devices"
-                className="flex items-center gap-1.5 bg-indigo-500/20 hover:bg-indigo-500/35 disabled:opacity-60 text-indigo-200 px-3 py-1 rounded-full border border-indigo-400/30 cursor-pointer transition-colors text-[11px] font-bold whitespace-nowrap"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>{isSigningInFirebase ? "Signing in..." : "Sign in with Google"}</span>
-              </button>
-            )}
-
-            {firebaseUser && (
-              <button
-                id="firebase-google-signout-btn"
-                onClick={handleSignOutFirebase}
-                title={`Signed in as ${firebaseUser.email || userEmail}. Click to sign out.`}
-                className="flex items-center gap-1 bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white px-2.5 py-1 rounded-full border border-white/10 cursor-pointer transition-colors text-[10px] font-bold whitespace-nowrap"
-              >
-                <LogOut className="w-3 h-3" />
-                <span className="hidden sm:inline">Sign out</span>
-              </button>
-            )}
-
-            <div className="flex items-center gap-2">
-              {syncStatus === "synced" && (
-                <button
-                  id="sync-status-synced-btn"
-                  onClick={() => syncToCloud(goals, events, availability, notifications, coachMessages, coachPersona, true)}
-                  title={
-                    lastSynced
-                      ? `Last synchronized at ${lastSynced}${firebaseUser?.emailVerified ? " (Firestore + local)" : ""}. Click to force sync now.`
-                      : "Schedule synchronized with cloud. Click to force sync."
-                  }
-                  className="flex items-center gap-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 px-3 py-1 rounded-full border border-emerald-500/20 shadow-xs cursor-pointer transition-colors"
-                >
-                  <Wifi className="w-3.5 h-3.5" />
-                  <span className="font-bold text-[10px] uppercase">Synced</span>
-                </button>
-              )}
-              {syncStatus === "syncing" && (
-                <div 
-                  id="sync-status-syncing-indicator"
-                  className="flex items-center gap-1.5 bg-amber-500/15 text-amber-400 px-3 py-1 rounded-full border border-amber-500/20 animate-pulse"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 animate-spin" />
-                  <span className="font-bold text-[10px] uppercase">Syncing...</span>
-                </div>
-              )}
-              {syncStatus === "offline" && (
-                <button
-                  id="sync-status-offline-btn"
-                  onClick={() => syncToCloud(goals, events, availability, notifications, coachMessages, coachPersona, true)}
-                  title="Operating in offline mode (all data safely preserved in local storage). Click to retry connecting to cloud server."
-                  className="flex items-center gap-1.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 dark:text-rose-400 px-3 py-1 rounded-full border border-rose-500/30 cursor-pointer transition-colors"
-                >
-                  <WifiOff className="w-3.5 h-3.5" />
-                  <span className="font-bold text-[10px] uppercase">Offline</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-      </div>
-
-      {/* DASHBOARD TAB NAVIGATION BAR */}
-      <div className="hidden md:block bg-white/95 dark:bg-[#0a0c14]/90 backdrop-blur-md border-b border-slate-200 dark:border-white/10 sticky top-0 z-40 shadow-xs" id="dash_navigation_row">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <nav aria-label="Main Navigation" className="flex items-center justify-between gap-3 py-2.5">
-            <div className="flex space-x-2 overflow-x-auto scrollbar-none items-center py-1 px-1 -my-1 -mx-1 w-full">
-              
-              {/* TAB 1: SCHEDULE GRID */}
-              <button
-                id="tab_trigger_calendar"
-                onClick={() => {
-                  setActiveTab("calendar");
-                  handleNavigateToCalendar();
-                }}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                  activeTab === "calendar"
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25 ring-2 ring-indigo-400/50"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
-                }`}
-              >
-                <CalendarIcon className="w-4 h-4 shrink-0" />
-                <span>Schedule Grid</span>
-                {activeTab === "calendar" && (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Active</span>
-                  </span>
-                )}
-              </button>
-
-              {/* TAB 2: GOALS TRACKER */}
-              <button
-                id="tab_trigger_goals"
-                onClick={() => setActiveTab("goals")}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                  activeTab === "goals"
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-2 ring-indigo-400/50"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
-                }`}
-                title="Manage goals, milestones, and constraints"
-              >
-                <Layers className={`w-4 h-4 shrink-0 ${activeTab === "goals" ? "text-white" : "text-indigo-400"}`} />
-                <span>Goals</span>
-                {activeTab === "goals" ? (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Active</span>
-                  </span>
-                ) : (
-                  <span className="text-[10px] font-bold bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded-full leading-none">
-                    {goals.length}
-                  </span>
-                )}
-              </button>
-
-              {/* TAB 3: AI SCHEDULE AUTOPILOT */}
-              <button
-                id="tab_trigger_ai_schedule"
-                onClick={() => setActiveTab("ai-schedule")}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                  activeTab === "ai-schedule"
-                    ? "bg-gradient-to-r from-purple-600 via-indigo-600 to-pink-600 text-white shadow-md shadow-purple-600/30 ring-2 ring-purple-400/60"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
-                }`}
-                title="Autonomous AI Schedule Controller & Deconflictor"
-              >
-                <Bot className={`w-4 h-4 shrink-0 ${activeTab === "ai-schedule" ? "text-yellow-300" : "text-yellow-400"}`} />
-                <span>AI Schedule</span>
-                {activeTab === "ai-schedule" ? (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Active</span>
-                  </span>
-                ) : (
-                  <span className="text-[9px] px-2 py-0.5 rounded-full font-black uppercase tracking-wider leading-none transition-all bg-amber-400/20 text-amber-600 dark:text-yellow-300 border border-amber-400/30">
-                    Autopilot
-                  </span>
-                )}
-              </button>
-
-              {/* TAB 4: PROGRESS METRICS */}
-              <button
-                id="tab_trigger_dashboard"
-                onClick={() => setActiveTab("dashboard")}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                  activeTab === "dashboard"
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25 ring-2 ring-indigo-400/50"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
-                }`}
-              >
-                <Sparkles className="w-4 h-4 shrink-0" />
-                <span>Progress Metrics</span>
-                {activeTab === "dashboard" && (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Active</span>
-                  </span>
-                )}
-              </button>
-
-              {/* TAB 5 / ACTION: CHAT WITH AI COACH */}
-              <button
-                id="tab_trigger_coach"
-                type="button"
-                onClick={() => setIsChatOpen(prev => !prev)}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                  isChatOpen
-                    ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-600/30 ring-2 ring-purple-400/60"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
-                }`}
-                title="Chat with AI Routine Coach & Goal Builder (Press C)"
-              >
-                <Bot className={`w-4 h-4 shrink-0 ${isChatOpen ? "text-yellow-300" : "text-purple-400"}`} />
-                <span>Chat with AI</span>
-                {isChatOpen ? (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Open</span>
-                  </span>
-                ) : (
-                  <span className="text-[9px] px-2 py-0.5 rounded-full font-black uppercase tracking-wider leading-none transition-all bg-purple-500/20 text-purple-600 dark:text-purple-300 border border-purple-500/30">
-                    Coach
-                  </span>
-                )}
-              </button>
-
-              {/* TAB 6: SETTINGS */}
-              <button
-                id="tab_trigger_settings"
-                onClick={() => setActiveTab("settings")}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                  activeTab === "settings"
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-2 ring-indigo-400/50"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
-                }`}
-                title="System Settings, Circadian Rhythm, Autopilot & Sync"
-              >
-                <SettingsIcon className={`w-4 h-4 shrink-0 ${activeTab === "settings" ? "text-white" : "text-slate-400"}`} />
-                <span>Settings</span>
-                {activeTab === "settings" && (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Active</span>
-                  </span>
-                )}
-              </button>
-
-            </div>
-          </nav>
-        </div>
-      </div>
+      <AppHeader
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onNavigateCalendar={handleNavigateToCalendar}
+        isChatOpen={isChatOpen}
+        onToggleChat={() => setIsChatOpen(prev => !prev)}
+        goalsCount={goals.length}
+        userEmail={userEmail}
+        firebaseUser={firebaseUser}
+        firebaseAuthReady={firebaseAuthReady}
+        isSigningInFirebase={isSigningInFirebase}
+        onSignInWithGoogle={handleSignInWithGoogle}
+        onSignOutFirebase={handleSignOutFirebase}
+        syncStatus={syncStatus}
+        lastSynced={lastSynced}
+        onForceSync={() => syncToCloud(goals, events, availability, notifications, coachMessages, coachPersona, true)}
+      />
 
       {/* CORE DISPLAY WINDOW SECTION */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 pb-24 md:pb-6 flex-1 w-full" id="dash_rendered_main_stage">
@@ -4124,105 +3885,12 @@ export default function App() {
       </footer>
 
       {/* BOTTOM TAB BAR FOR MOBILE SCREENS */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-[#0a0c14]/90 backdrop-blur-lg border-t border-white/10 px-1 py-2 z-50 flex items-center justify-around select-none shadow-2xl" id="mobile_bottom_tab_bar">
-        
-        <button
-          id="tab_trigger_calendar_mobile"
-          onClick={() => setActiveTab("calendar")}
-          className={`flex-1 flex flex-col items-center gap-1 py-1 px-1 rounded-xl transition-all duration-200 cursor-pointer ${
-            activeTab === "calendar"
-              ? "text-indigo-400 font-bold scale-105"
-              : "text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          <CalendarIcon className="w-5 h-5" />
-          <span className="text-[10px] tracking-wide font-medium">Schedule</span>
-        </button>
-
-        <button
-          id="tab_trigger_goals_mobile"
-          onClick={() => setActiveTab("goals")}
-          className={`flex-1 flex flex-col items-center gap-1 py-1 px-1 rounded-xl transition-all duration-200 cursor-pointer ${
-            activeTab === "goals"
-              ? "text-indigo-400 font-bold scale-105"
-              : "text-slate-400 hover:text-slate-200"
-          }`}
-          title="Goals & Constraints"
-        >
-          <div className="relative">
-            <Layers className="w-5 h-5" />
-            {activeTab === "goals" && (
-              <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-indigo-500 animate-pulse" />
-            )}
-          </div>
-          <span className="text-[10px] tracking-wide font-medium">Goals</span>
-        </button>
-
-        <button
-          id="tab_trigger_ai_schedule_mobile"
-          onClick={() => setActiveTab("ai-schedule")}
-          className={`flex-1 flex flex-col items-center gap-1 py-1 px-1 rounded-xl transition-all duration-200 cursor-pointer ${
-            activeTab === "ai-schedule"
-              ? "text-purple-400 font-bold scale-105"
-              : "text-slate-400 hover:text-slate-200"
-          }`}
-          title="AI Schedule Autopilot Controller"
-        >
-          <div className="relative">
-            <Bot className={`w-5 h-5 ${activeTab === "ai-schedule" ? "text-yellow-300 animate-bounce" : "text-yellow-400/80"}`} />
-            {activeTab === "ai-schedule" && (
-              <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-            )}
-          </div>
-          <span className="text-[10px] tracking-wide font-medium">Autopilot</span>
-        </button>
-
-        <button
-          id="tab_trigger_dashboard_mobile"
-          onClick={() => setActiveTab("dashboard")}
-          className={`flex-1 flex flex-col items-center gap-1 py-1 px-1 rounded-xl transition-all duration-200 cursor-pointer ${
-            activeTab === "dashboard"
-              ? "text-indigo-400 font-bold scale-105"
-              : "text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          <Sparkles className="w-5 h-5" />
-          <span className="text-[10px] tracking-wide font-medium">Metrics</span>
-        </button>
-
-        <button
-          id="tab_trigger_coach_mobile"
-          type="button"
-          onClick={() => setIsChatOpen(prev => !prev)}
-          className={`flex-1 flex flex-col items-center gap-1 py-1 px-1 rounded-xl transition-all duration-200 cursor-pointer ${
-            isChatOpen
-              ? "text-purple-400 font-bold scale-105"
-              : "text-slate-400 hover:text-slate-200"
-          }`}
-          title="Toggle AI Routine Coach & Goal Chat"
-        >
-          <div className="relative">
-            <Bot className={`w-5 h-5 ${isChatOpen ? "text-purple-400 animate-pulse" : "text-slate-400"}`} />
-            <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400" />
-          </div>
-          <span className="text-[10px] tracking-wide font-medium">Chat AI</span>
-        </button>
-
-        <button
-          id="tab_trigger_settings_mobile"
-          onClick={() => setActiveTab("settings")}
-          className={`flex-1 flex flex-col items-center gap-1 py-1 px-1 rounded-xl transition-all duration-200 cursor-pointer ${
-            activeTab === "settings"
-              ? "text-indigo-400 font-bold scale-105"
-              : "text-slate-400 hover:text-slate-200"
-          }`}
-          title="System Settings"
-        >
-          <SettingsIcon className="w-5 h-5" />
-          <span className="text-[10px] tracking-wide font-medium">Settings</span>
-        </button>
-
-      </div>
+      <MobileBottomNav
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        isChatOpen={isChatOpen}
+        onToggleChat={() => setIsChatOpen(prev => !prev)}
+      />
 
       {/* Persistent Omnipresent Floating AI Chat Widget & Bottom Chat FAB Icon */}
       <FloatingAIChatWidget
@@ -4352,87 +4020,10 @@ export default function App() {
       />
 
       {/* Keyboard Shortcuts Cheatsheet Modal */}
-      {showShortcutsModal && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200"
-          onClick={() => setShowShortcutsModal(false)}
-        >
-          <div 
-            className="w-full max-w-md bg-white dark:bg-[#111422] border border-slate-200 dark:border-white/10 rounded-2xl p-5 sm:p-6 shadow-2xl relative space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/10">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0">
-                  <Keyboard className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white">Keyboard Shortcuts</h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Control your study schedule like a pro</p>
-                </div>
-              </div>
-              <button 
-                type="button"
-                onClick={() => setShowShortcutsModal(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white transition cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-2 text-xs">
-              <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Start / Pause Study Timer</span>
-                <kbd className="px-2.5 py-1 bg-white dark:bg-black/50 border border-slate-300 dark:border-white/20 rounded-md font-mono font-bold text-slate-800 dark:text-slate-200 shadow-2xs">Space</kbd>
-              </div>
-
-              <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Jump Schedule to Today</span>
-                <kbd className="px-2.5 py-1 bg-white dark:bg-black/50 border border-slate-300 dark:border-white/20 rounded-md font-mono font-bold text-slate-800 dark:text-slate-200 shadow-2xs">T</kbd>
-              </div>
-
-              <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Open AI Routine Coach Chat</span>
-                <kbd className="px-2.5 py-1 bg-white dark:bg-black/50 border border-slate-300 dark:border-white/20 rounded-md font-mono font-bold text-slate-800 dark:text-slate-200 shadow-2xs">C</kbd>
-              </div>
-
-              <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Toggle HUD Compact Mode</span>
-                <kbd className="px-2.5 py-1 bg-white dark:bg-black/50 border border-slate-300 dark:border-white/20 rounded-md font-mono font-bold text-slate-800 dark:text-slate-200 shadow-2xs">H</kbd>
-              </div>
-
-              <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Switch Views / Tabs</span>
-                <div className="flex items-center gap-1">
-                  <kbd className="px-2 py-0.5 bg-white dark:bg-black/50 border border-slate-300 dark:border-white/20 rounded font-mono font-bold text-slate-800 dark:text-slate-200 shadow-2xs">1</kbd>
-                  <span className="text-slate-400">–</span>
-                  <kbd className="px-2 py-0.5 bg-white dark:bg-black/50 border border-slate-300 dark:border-white/20 rounded font-mono font-bold text-slate-800 dark:text-slate-200 shadow-2xs">6</kbd>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Open Shortcuts Cheatsheet</span>
-                <kbd className="px-2.5 py-1 bg-white dark:bg-black/50 border border-slate-300 dark:border-white/20 rounded-md font-mono font-bold text-slate-800 dark:text-slate-200 shadow-2xs">?</kbd>
-              </div>
-
-              <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Close Open Modal</span>
-                <kbd className="px-2.5 py-1 bg-white dark:bg-black/50 border border-slate-300 dark:border-white/20 rounded-md font-mono font-bold text-slate-800 dark:text-slate-200 shadow-2xs">Esc</kbd>
-              </div>
-            </div>
-
-            <div className="pt-2 text-center">
-              <button
-                type="button"
-                onClick={() => setShowShortcutsModal(false)}
-                className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold transition cursor-pointer text-xs shadow-md shadow-indigo-950/30"
-              >
-                Got it
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ShortcutsModal
+        isOpen={showShortcutsModal}
+        onClose={() => setShowShortcutsModal(false)}
+      />
 
       {/* Global Interactive Floating Toast Notification */}
       {activeToast && (

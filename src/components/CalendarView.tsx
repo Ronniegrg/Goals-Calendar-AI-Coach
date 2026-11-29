@@ -52,12 +52,15 @@ import {
   Filter,
   Shield,
   Bot,
-  RotateCcw
+  RotateCcw,
+  StickyNote
 } from "lucide-react";
 import { CalendarEvent, Goal, GoalType, TimePreference, AvailabilityWindow, SessionSubStep, AutopilotMode, AutopilotPacing, DailyBurnoutLimits } from "../types";
 import { GoalIconPicker, renderGoalIcon } from "../lib/goalIcons";
 import FocusTimerModal, { triggerFocusTimer, getActiveTimerSnapshot, ActiveTimerData } from "./FocusTimerModal";
+import GoalStartBriefingModal from "./GoalStartBriefingModal";
 import CalendarSyncModal from "./CalendarSyncModal";
+import ScheduleListView from "./ScheduleListView";
 import { 
   getGoogleCalendarEventUrl, 
   getOutlookCalendarEventUrl, 
@@ -292,9 +295,24 @@ export default function CalendarView({
   const [timerGoalId, setTimerGoalId] = useState<string | undefined>();
   const [timerCategory, setTimerCategory] = useState<string | undefined>();
   const [timerColor, setTimerColor] = useState<string>("#6366f1");
+  const [briefingTarget, setBriefingTarget] = useState<{
+    goal: Goal;
+    event?: CalendarEvent | null;
+    overrideDuration?: number;
+  } | null>(null);
 
-  const handleOpenTimerForEvent = (evt: CalendarEvent, e?: React.MouseEvent, overrideDuration?: number) => {
-    if (e) e.stopPropagation();
+  const hasCarryoverStepNotes = (g?: Goal, evt?: CalendarEvent | null) => {
+    const checkList = (arr?: { carryoverNote?: string }[]) =>
+      Boolean(arr && arr.some(s => s.carryoverNote && s.carryoverNote.trim().length > 0));
+    return (
+      checkList(g?.subtasks) ||
+      checkList(g?.subSteps) ||
+      checkList(evt?.subtasks) ||
+      checkList(evt?.subSteps)
+    );
+  };
+
+  const executeOpenTimerForEvent = (evt: CalendarEvent, overrideDuration?: number, initialStepId?: string) => {
     const startMs = new Date(evt.start).getTime();
     const endMs = new Date(evt.end).getTime();
     const durationMins = overrideDuration || Math.max(5, Math.round((endMs - startMs) / (1000 * 60)));
@@ -315,7 +333,7 @@ export default function CalendarView({
       }));
     } catch {}
 
-    const associatedGoal = goals.find(g => g.id === evt.goalId);
+    const associatedGoal = goals.find(g => g.id === evt.goalId) || findGoalForEvent(evt, goals);
 
     // Suppress redundant pre-session alerts because user is studying this event right now
     try {
@@ -332,8 +350,10 @@ export default function CalendarView({
           const matchingTask = rawSubtasks?.find(t => t.id === s.id || t.title.toLowerCase() === s.title.toLowerCase());
           return {
             ...s,
-            carryoverNote: s.carryoverNote ?? matchingTask?.carryoverNote,
-            carryoverNoteDate: s.carryoverNoteDate ?? matchingTask?.carryoverNoteDate
+            enabled: s.enabled ?? matchingTask?.enabled,
+            stepType: s.stepType ?? matchingTask?.stepType,
+            carryoverNote: (s.carryoverNote && s.carryoverNote.trim()) ? s.carryoverNote : matchingTask?.carryoverNote,
+            carryoverNoteDate: (s.carryoverNote && s.carryoverNote.trim()) ? s.carryoverNoteDate : matchingTask?.carryoverNoteDate
           };
         })
       : undefined;
@@ -343,6 +363,8 @@ export default function CalendarView({
         title: s.title,
         durationMinutes: s.durationMinutes || 15,
         completed: s.completed || false,
+        enabled: s.enabled,
+        stepType: s.stepType,
         carryoverNote: s.carryoverNote,
         carryoverNoteDate: s.carryoverNoteDate
       }));
@@ -352,19 +374,42 @@ export default function CalendarView({
       title: evt.title,
       duration: durationMins,
       eventId: evt.id,
-      goalId: evt.goalId,
+      goalId: evt.goalId || associatedGoal?.id,
       category: associatedGoal?.category || evt.type,
       color: associatedGoal?.color || (evt.type === "study" ? "#3b82f6" : evt.type === "workout" ? "#f43f5e" : "#10b981"),
       previousSessionNote: associatedGoal?.lastSessionNote,
       subSteps: resolvedSubSteps,
+      initialStepId,
       autoStart: true,
       openModal: true
     });
   };
 
-  const handleOpenTimerForGoal = (goal: Goal, e?: React.MouseEvent, overrideDuration?: number) => {
+  const handleOpenTimerForEvent = (evt: CalendarEvent, e?: React.MouseEvent, overrideDuration?: number) => {
     if (e) e.stopPropagation();
+    const associatedGoal = goals.find(g => g.id === evt.goalId) || findGoalForEvent(evt, goals);
+    if (!evt.completed && hasCarryoverStepNotes(associatedGoal, evt)) {
+      const fallbackGoal: Goal = associatedGoal || {
+        id: evt.goalId || evt.id,
+        name: evt.title,
+        type: GoalType.STUDY,
+        category: evt.type,
+        weeklyTarget: 3,
+        durationMinutes: overrideDuration || 45,
+        timePreference: TimePreference.ANY,
+        completedCount: 0,
+        createdAt: evt.start,
+        subtasks: evt.subtasks,
+        subSteps: evt.subSteps,
+        color: "#6366f1"
+      };
+      setBriefingTarget({ goal: fallbackGoal, event: evt, overrideDuration });
+      return;
+    }
+    executeOpenTimerForEvent(evt, overrideDuration);
+  };
 
+  const executeOpenTimerForGoal = (goal: Goal, overrideDuration?: number, initialStepId?: string) => {
     // Suppress pre-session alerts for matching today events of this goal
     try {
       const todayStr = new Date().toDateString();
@@ -390,8 +435,10 @@ export default function CalendarView({
           const matchingTask = rawSubtasks?.find(t => t.id === s.id || t.title.toLowerCase() === s.title.toLowerCase());
           return {
             ...s,
-            carryoverNote: s.carryoverNote ?? matchingTask?.carryoverNote,
-            carryoverNoteDate: s.carryoverNoteDate ?? matchingTask?.carryoverNoteDate
+            enabled: s.enabled ?? matchingTask?.enabled,
+            stepType: s.stepType ?? matchingTask?.stepType,
+            carryoverNote: (s.carryoverNote && s.carryoverNote.trim()) ? s.carryoverNote : matchingTask?.carryoverNote,
+            carryoverNoteDate: (s.carryoverNote && s.carryoverNote.trim()) ? s.carryoverNoteDate : matchingTask?.carryoverNoteDate
           };
         })
       : undefined;
@@ -401,6 +448,8 @@ export default function CalendarView({
         title: s.title,
         durationMinutes: s.durationMinutes || 15,
         completed: s.completed || false,
+        enabled: s.enabled,
+        stepType: s.stepType,
         carryoverNote: s.carryoverNote,
         carryoverNoteDate: s.carryoverNoteDate
       }));
@@ -415,9 +464,19 @@ export default function CalendarView({
       color: goal.color || "#6366f1",
       previousSessionNote: goal.lastSessionNote,
       subSteps: resolvedSubSteps,
+      initialStepId,
       autoStart: true,
       openModal: true
     });
+  };
+
+  const handleOpenTimerForGoal = (goal: Goal, e?: React.MouseEvent, overrideDuration?: number) => {
+    if (e) e.stopPropagation();
+    if (hasCarryoverStepNotes(goal, null)) {
+      setBriefingTarget({ goal, event: null, overrideDuration });
+      return;
+    }
+    executeOpenTimerForGoal(goal, overrideDuration);
   };
 
   const handleCompleteTimerSession = (eventId?: string, goalId?: string, note?: string, title?: string) => {
@@ -4283,7 +4342,7 @@ export default function CalendarView({
 
       {/* Active Goals & Schedule Command Bar */}
       {goals.length > 0 && (
-        <div id="cal_active_goals_command_bar" className="bg-slate-50 dark:bg-[#0c0d18] border-b border-slate-200 dark:border-white/10 px-4 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5 text-xs shadow-2xs">
+        <div id="cal_active_goals_command_bar" className="bg-slate-50 dark:bg-[#0c0d18] border-b border-slate-200 dark:border-white/10 px-3 py-1.5 sm:px-4 sm:py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2 sm:gap-2.5 text-xs shadow-2xs">
           <div className="flex items-center gap-2 min-w-0 flex-1 overflow-x-auto no-scrollbar">
             <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider shrink-0 flex items-center gap-1.5">
               <Target className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" /> Active Goals:
@@ -5351,502 +5410,29 @@ export default function CalendarView({
 
         {/* VIEW 3: SIMPLIFIED & MOBILE-OPTIMIZED LIST VIEW */}
         {viewMode === "list" && (
-          <div className="p-3 sm:p-5 space-y-4 max-w-3xl mx-auto">
-            
-            {/* Header & Search Bar */}
-            <div className="space-y-3 bg-white/5 border border-white/10 p-3.5 sm:p-4 rounded-2xl shadow-lg">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-sans font-bold text-white text-sm sm:text-base flex items-center gap-2">
-                    <CalendarCheck className="w-4 h-4 text-indigo-400" />
-                    Upcoming Schedule Blocks
-                  </h3>
-                  <p className="text-[11px] sm:text-xs text-slate-400 font-medium">Chronological agenda for quick review and task execution.</p>
-                </div>
-                <span className="text-[10px] bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-mono font-bold px-2.5 py-1 rounded-full self-start sm:self-auto">
-                  {events.length} Total Registered
-                </span>
-              </div>
-
-              {/* Search input & filter chips */}
-              <div className="space-y-2.5 pt-1">
-                <input 
-                  type="text"
-                  placeholder="🔍 Search schedule events or notes..."
-                  value={listSearchQuery}
-                  onChange={(e) => setListSearchQuery(e.target.value)}
-                  className="w-full text-xs p-2.5 bg-slate-900/60 text-white border border-white/10 rounded-xl focus:outline-none focus:border-indigo-400 focus:bg-slate-900 transition placeholder:text-slate-500"
-                />
-
-                <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-1">
-                  {(
-                    [
-                      { id: "all", label: "All Items" },
-                      { id: "workout", label: "🏋️ Workouts" },
-                      { id: "study", label: "📚 Study" },
-                      { id: "personal", label: "⚙️ Personal" },
-                      { id: "pending", label: "⏳ Pending" },
-                      { id: "completed", label: "✅ Completed" }
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      onClick={() => setListCategoryFilter(f.id)}
-                      className={`text-[11px] px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition cursor-pointer shrink-0 min-h-[32px] ${
-                        listCategoryFilter === f.id
-                          ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
-                          : "bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white border border-white/5"
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {(() => {
-              const filtered = events.filter(evt => {
-                if (listSearchQuery.trim()) {
-                  const q = listSearchQuery.toLowerCase();
-                  const titleMatch = evt.title.toLowerCase().includes(q);
-                  const notesMatch = evt.notes ? evt.notes.toLowerCase().includes(q) : false;
-                  const typeMatch = evt.type.toLowerCase().includes(q);
-                  if (!titleMatch && !notesMatch && !typeMatch) return false;
-                }
-                if (listCategoryFilter === "workout") return evt.type === "workout";
-                if (listCategoryFilter === "study") return evt.type === "study";
-                if (listCategoryFilter === "personal") return evt.type === "personal" || evt.type === "external";
-                if (listCategoryFilter === "pending") return !evt.completed;
-                if (listCategoryFilter === "completed") return evt.completed;
-                return true;
-              });
-
-              if (filtered.length === 0) {
-                return (
-                  <div className="text-center p-8 border-2 border-dashed border-white/10 bg-white/5 rounded-2xl space-y-2">
-                    <CalendarIcon className="w-8 h-8 text-slate-500 mx-auto" />
-                    <p className="text-xs text-slate-300 font-semibold">No schedule items match your current filter.</p>
-                    <p className="text-[11px] text-slate-500">Try clearing your search query or add a new event using "+ Event".</p>
-                  </div>
-                );
-              }
-
-              const sorted = [...filtered].sort((a,b) => {
-                const aStart = new Date(a.start).getTime();
-                const bStart = new Date(b.start).getTime();
-                if (aStart !== bStart) return aStart - bStart;
-                const getPriorityScore = (evtItem: CalendarEvent) => {
-                  const g = goals.find(item => item.id === evtItem.goalId);
-                  const p = g?.priority || "normal";
-                  return p === "critical" ? 3 : p === "important" ? 2 : 1;
-                };
-                return getPriorityScore(b) - getPriorityScore(a);
-              });
-              const nowTime = now.getTime();
-
-              // Identify if any uncompleted event in this list is currently active or happening now
-              const currentActiveEvent = sorted.find(evt => {
-                if (evt.completed) return false;
-                const s = new Date(evt.start);
-                const e = new Date(evt.end);
-                return isEventHappeningNow(evt, s, e, nowTime);
-              });
-
-              // Identify the first true future uncompleted event that is not currently active
-              const firstFutureIdx = sorted.findIndex(evt => {
-                if (evt.completed) return false;
-                const s = new Date(evt.start);
-                const e = new Date(evt.end);
-                if (isEventHappeningNow(evt, s, e, nowTime)) return false;
-                return s.getTime() > nowTime;
-              });
-
-              const timeMarker = (
-                <div 
-                  key="current_time_list_marker"
-                  id="current_time_list_marker" 
-                  className="py-2 my-2 flex items-center gap-2.5 bg-red-100 dark:bg-red-500/10 border-y border-red-300 dark:border-red-500/30 px-3 rounded-xl z-20 shadow-md"
-                >
-                  <div className="w-3 h-3 bg-red-500 rounded-full shadow-lg shadow-red-500/80 shrink-0 flex items-center justify-center animate-pulse">
-                    <div className="w-1 h-1 bg-white rounded-full"></div>
-                  </div>
-                  <div className="h-[2px] bg-red-500 flex-1 shadow-sm shadow-red-500/50"></div>
-                  <span className="text-[10px] font-mono font-black text-red-900 dark:text-red-400 bg-red-200 dark:bg-red-500/20 border border-red-300 dark:border-red-500/40 px-2.5 py-0.5 rounded-full shrink-0 flex items-center gap-1.5 shadow-xs">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-500 dark:bg-red-400 animate-ping"></span>
-                    NOW • {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                  </span>
-                </div>
-              );
-
-              return (
-                <div className="space-y-3">
-                  {sorted.map((evt, idx) => {
-                    const s = new Date(evt.start);
-                    const e = new Date(evt.end);
-                    const isCurrent = isEventHappeningNow(evt, s, e, nowTime);
-                    const isTimerActiveOnThis = isEventActiveInTimer(evt);
-
-                    // Position the time marker right before the currently happening session (if present),
-                    // or right before the first upcoming future session:
-                    const showMarkerBefore = currentActiveEvent
-                      ? evt.id === currentActiveEvent.id
-                      : (firstFutureIdx !== -1 ? idx === firstFutureIdx : false);
-
-                    return (
-                      <React.Fragment key={evt.id}>
-                        {showMarkerBefore && timeMarker}
-                        <div 
-                          id={`event_card_list_${evt.id}`}
-                          onClick={() => handleTriggerEditEvent(evt)}
-                          className={`p-3.5 sm:p-4 border rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition cursor-pointer ${
-                            evt.completed
-                              ? "bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-300 dark:border-emerald-600/40 border-l-4 border-l-emerald-500 shadow-xs"
-                              : isCurrent
-                              ? "bg-indigo-50/90 dark:bg-indigo-500/15 border-red-500 dark:border-red-500/60 shadow-lg shadow-red-500/10 ring-2 ring-red-400 dark:ring-red-500/40"
-                              : spotlightEventId === evt.id
-                              ? "bg-amber-50 dark:bg-amber-500/15 border-amber-400 dark:border-amber-400/60 shadow-xl ring-2 ring-amber-400 scale-[1.01]"
-                              : "bg-white dark:bg-white/5 border-slate-200 dark:border-white/10 hover:bg-slate-50 dark:hover:bg-white/10"
-                          }`}
-                        >
-                          <div className="flex items-start gap-3 min-w-0 flex-1">
-                            <span 
-                              className="w-3.5 h-3.5 rounded-full shrink-0 mt-0.5"
-                              style={{ backgroundColor: evt.completed ? "#10b981" : getEventColorStyles(evt).dotColor }}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h4 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
-                                  {getEventIcon(evt)}
-                                  <span className={`truncate ${evt.completed ? "font-bold text-emerald-950 dark:text-emerald-100" : ""}`}>{evt.title}</span>
-                                </h4>
-                                {evt.completed && (
-                                  <span className="cal-completed-badge text-[9px] bg-emerald-600 text-white font-black px-2 py-0.5 rounded shadow-xs flex items-center gap-1 shrink-0" title="Study Session Completed">
-                                    <Check className="w-2.5 h-2.5 stroke-[3]" /> DONE
-                                  </span>
-                                )}
-                                {/* Target Badge - ONLY show on the session currently being studied */}
-                                {isEventActiveInTimer(evt) && (
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span
-                                      className="text-[9px] bg-amber-400 text-black font-black px-2 py-0.5 rounded shadow-xs flex items-center gap-1 animate-pulse"
-                                      title="Currently studying this target in Focus Timer!"
-                                    >
-                                      <Target className="w-2.5 h-2.5" /> CURRENT TARGET
-                                    </span>
-                                  </div>
-                                )}
-                                {(() => {
-                                  const tiedGoal = goals.find(g => g.id === evt.goalId);
-                                  if (tiedGoal?.priority === "critical") {
-                                    return (
-                                      <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/30 flex items-center gap-1 shrink-0">
-                                        <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-                                        CRITICAL
-                                      </span>
-                                    );
-                                  } else if (tiedGoal?.priority === "important") {
-                                    return (
-                                      <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 flex items-center gap-1 shrink-0">
-                                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                                        IMPORTANT
-                                      </span>
-                                    );
-                                  }
-                                  return null;
-                                })()}
-                                {isCurrent && (
-                                  <span className="text-[9px] font-extrabold px-2 py-0.5 rounded-md bg-red-500 text-white animate-pulse flex items-center gap-1 shrink-0 shadow-xs">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span>
-                                    {isTimerActiveOnThis ? "HAPPENING NOW • STUDYING" : "HAPPENING NOW"}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[11px] text-slate-700 dark:text-slate-300 flex flex-wrap items-center gap-1.5 mt-1 font-medium">
-                                <span className="font-bold text-slate-900 dark:text-slate-200">{s.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}</span>
-                                <span className="text-slate-400 dark:text-slate-500">•</span>
-                                <span className="font-mono text-indigo-700 dark:text-indigo-300 font-bold">{s.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} - {e.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                              </p>
-                              {evt.notes && (
-                                <p className="text-[10px] text-slate-600 dark:text-slate-400 italic mt-1 line-clamp-2">
-                                  "{evt.notes}"
-                                </p>
-                              )}
-                              {evt.completionNote ? (
-                                <p className="text-[10px] text-amber-900 dark:text-amber-300 font-bold italic mt-1.5 flex items-start gap-1 bg-amber-100 dark:bg-amber-500/10 p-1.5 rounded border border-amber-300 dark:border-amber-500/20">
-                                  <Sparkles className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                                  <span>Logged Takeaway: "{evt.completionNote}"</span>
-                                </p>
-                              ) : (
-                                (() => {
-                                  const tiedGoal = goals.find(g => g.id === evt.goalId);
-                                  if (tiedGoal?.lastSessionNote) {
-                                    return (
-                                      <p className="text-[10px] text-amber-900 dark:text-amber-300/90 font-bold italic mt-1.5 flex items-start gap-1 bg-amber-100 dark:bg-amber-500/10 p-1.5 rounded border border-amber-300 dark:border-amber-500/20">
-                                        <Sparkles className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                                        <span>Prep Note for Next Session: "{tiedGoal.lastSessionNote}"</span>
-                                      </p>
-                                    );
-                                  }
-                                  return null;
-                                })()
-                              )}
-
-                              {/* Micro-Tasks summary badge if present */}
-                              {(() => {
-                                const tiedGoal = goals.find(g => g.id === evt.goalId);
-                                const allTasks = evt.subtasks || tiedGoal?.subtasks;
-                                if (allTasks && allTasks.length > 0) {
-                                  const doneCount = allTasks.filter(t => t.completed).length;
-                                  return (
-                                    <div className="flex items-center gap-1.5 mt-2">
-                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
-                                        <CheckCircle2 className="w-3 h-3 text-indigo-500" />
-                                        <span>{doneCount}/{allTasks.length} Micro-Tasks</span>
-                                      </span>
-                                    </div>
-                                  );
-                                }
-                                return null;
-                              })()}
-                            </div>
-                          </div>
-
-                          {/* Action Buttons Row */}
-                          <div className="flex items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200 dark:border-white/5 w-full sm:w-auto shrink-0">
-                            <button
-                              type="button"
-                              id={`timer_event_btn_list_${evt.id}`}
-                              onClick={(e) => handleOpenTimerForEvent(evt, e)}
-                              className={`text-[11px] px-3 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer transition min-h-[38px] flex-1 sm:flex-none justify-center ${
-                                isTimerActiveOnThis
-                                  ? "bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-500 shadow-md animate-pulse"
-                                  : isCurrent
-                                  ? "bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-500 shadow-md"
-                                  : "bg-indigo-100 dark:bg-indigo-500/20 hover:bg-indigo-200 dark:hover:bg-indigo-500/30 text-indigo-900 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-500/30"
-                              }`}
-                              title={isTimerActiveOnThis ? "Focus Timer Running - Click to View" : isCurrent ? "Currently Happening - Click to Open Timer" : "Start Focus Timer"}
-                            >
-                              <Play className="w-3.5 h-3.5 fill-current" />
-                              <span>{isTimerActiveOnThis ? "Studying Now" : isCurrent ? "Start Timer" : "Timer"}</span>
-                            </button>
-
-                            {/* Quick +1d and +1w buttons */}
-                            {!evt.completed && evt.type !== "external" && (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  id={`cal_list_shift_1d_${evt.id}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleCascadingDelayEvent(evt, 24 * 60 * 60 * 1000, "1d");
-                                  }}
-                                  className="text-[11px] px-2.5 py-2 rounded-xl font-mono font-black bg-amber-100 dark:bg-amber-500/15 hover:bg-amber-200 dark:hover:bg-amber-500/25 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-500/30 flex items-center justify-center cursor-pointer transition min-h-[38px] active:scale-95 shadow-2xs"
-                                  title="Shift event forward by 1 day"
-                                >
-                                  +1d
-                                </button>
-                                <button
-                                  type="button"
-                                  id={`cal_list_shift_1w_${evt.id}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleCascadingDelayEvent(evt, 7 * 24 * 60 * 60 * 1000, "1w");
-                                  }}
-                                  className="text-[11px] px-2.5 py-2 rounded-xl font-mono font-black bg-amber-100 dark:bg-amber-500/15 hover:bg-amber-200 dark:hover:bg-amber-500/25 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-500/30 flex items-center justify-center cursor-pointer transition min-h-[38px] active:scale-95 shadow-2xs"
-                                  title="Shift event forward by 1 week"
-                                >
-                                  +1w
-                                </button>
-                              </div>
-                            )}
-
-                            {/* Delay/Shift Popover Menu */}
-                            {!evt.completed && evt.type !== "external" && (
-                              <div className="relative cascade-shift-container">
-                                <button
-                                  type="button"
-                                  id={`delay_event_btn_list_${evt.id}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setActiveShiftMenuId(activeShiftMenuId === evt.id ? null : evt.id);
-                                  }}
-                                  className="text-[11px] px-2.5 py-2 rounded-xl font-bold bg-amber-100 dark:bg-amber-500/15 hover:bg-amber-200 dark:hover:bg-amber-500/25 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-500/30 flex items-center gap-1 cursor-pointer transition min-h-[38px] flex-1 sm:flex-none justify-center"
-                                  title="Delay or shift this event forward"
-                                >
-                                  <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                                  <span>Delay</span>
-                                </button>
-
-                                {activeShiftMenuId === evt.id && (
-                                  <div 
-                                    className="absolute right-0 top-full sm:bottom-full sm:top-auto mt-1 sm:mt-0 sm:mb-1 w-48 bg-white dark:bg-[#121320] border border-slate-200 dark:border-white/20 rounded-xl shadow-2xl p-2 z-[100] text-left space-y-1"
-                                    onClick={(e) => e.stopPropagation()}
-                                  >
-                                    <p className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider px-2 py-0.5">Cascade Shift Forward:</p>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleCascadingDelayEvent(evt, "now", `Now @ ${now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
-                                        setActiveShiftMenuId(null);
-                                      }}
-                                      className="w-full text-left px-2.5 py-1.5 hover:bg-emerald-50 dark:hover:bg-emerald-500/20 bg-emerald-500/10 border border-emerald-500/30 rounded-lg text-xs text-emerald-900 dark:text-emerald-300 font-bold flex items-center justify-between cursor-pointer mb-1 shadow-xs"
-                                    >
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                                        <span>Start Now</span>
-                                      </div>
-                                      <span className="text-[10px] text-emerald-800 dark:text-emerald-300 font-mono font-bold">{now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
-                                    </button>
-                                    <div className="border-t border-slate-200 dark:border-white/10 my-1"></div>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleCascadingDelayEvent(evt, 15 * 60 * 1000, "15m");
-                                        setActiveShiftMenuId(null);
-                                      }}
-                                      className="w-full text-left px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/10 rounded-lg text-xs text-slate-900 dark:text-white font-medium flex items-center justify-between cursor-pointer"
-                                    >
-                                      <span>+15 Minutes</span>
-                                      <span className="text-[10px] text-amber-600 dark:text-amber-300 font-bold">⏩</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleCascadingDelayEvent(evt, 30 * 60 * 1000, "30m");
-                                        setActiveShiftMenuId(null);
-                                      }}
-                                      className="w-full text-left px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/10 rounded-lg text-xs text-slate-900 dark:text-white font-medium flex items-center justify-between cursor-pointer"
-                                    >
-                                      <span>+30 Minutes</span>
-                                      <span className="text-[10px] text-amber-600 dark:text-amber-300 font-bold">⏩</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleCascadingDelayEvent(evt, 60 * 60 * 1000, "1h");
-                                        setActiveShiftMenuId(null);
-                                      }}
-                                      className="w-full text-left px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/10 rounded-lg text-xs text-slate-900 dark:text-white font-medium flex items-center justify-between cursor-pointer"
-                                    >
-                                      <span>+1 Hour</span>
-                                      <span className="text-[10px] text-amber-600 dark:text-amber-300 font-bold">⏩</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleCascadingDelayEvent(evt, 24 * 60 * 60 * 1000, "1d");
-                                        setActiveShiftMenuId(null);
-                                      }}
-                                      className="w-full text-left px-2.5 py-1.5 hover:bg-amber-50 dark:hover:bg-amber-500/20 rounded-lg text-xs text-amber-900 dark:text-amber-200 font-bold flex items-center justify-between cursor-pointer"
-                                    >
-                                      <span>+1 Day</span>
-                                      <span className="text-[10px] text-amber-600 dark:text-amber-300 font-bold">📅</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleCascadingDelayEvent(evt, 2 * 24 * 60 * 60 * 1000, "2d");
-                                        setActiveShiftMenuId(null);
-                                      }}
-                                      className="w-full text-left px-2.5 py-1.5 hover:bg-amber-50 dark:hover:bg-amber-500/20 rounded-lg text-xs text-amber-900 dark:text-amber-200 font-bold flex items-center justify-between cursor-pointer"
-                                    >
-                                      <span>+2 Days</span>
-                                      <span className="text-[10px] text-amber-600 dark:text-amber-300 font-bold">📅</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleCascadingDelayEvent(evt, 7 * 24 * 60 * 60 * 1000, "1w");
-                                        setActiveShiftMenuId(null);
-                                      }}
-                                      className="w-full text-left px-2.5 py-1.5 hover:bg-amber-50 dark:hover:bg-amber-500/20 rounded-lg text-xs text-amber-900 dark:text-amber-200 font-bold flex items-center justify-between cursor-pointer"
-                                    >
-                                      <span>+1 Week</span>
-                                      <span className="text-[10px] text-amber-600 dark:text-amber-300 font-bold">🗓️</span>
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-
-                            <button
-                              id={`complete_event_btn_list_${evt.id}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onToggleCompleteEvent(evt.id);
-                              }}
-                              className={`text-[11px] px-3.5 py-2 rounded-xl font-bold cursor-pointer transition min-h-[38px] flex items-center gap-1.5 justify-center flex-1 sm:flex-none ${
-                                evt.completed 
-                                  ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs" 
-                                  : "bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-600 shadow-xs"
-                              }`}
-                            >
-                              {evt.completed ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 stroke-[3]" />
-                                  <span>Completed</span>
-                                </>
-                              ) : (
-                                <span>Complete</span>
-                              )}
-                            </button>
-
-                            {evt.type !== "external" && (
-                              <button
-                                id={`sync_event_btn_list_${evt.id}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setEventSyncMenuEvt(evt);
-                                }}
-                                disabled={exportStatus[evt.id] === "syncing"}
-                                className={`p-2 border rounded-xl transition cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center ${
-                                  exportStatus[evt.id] === "success"
-                                    ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                                    : exportStatus[evt.id] === "error"
-                                    ? "bg-red-500/10 text-red-400 border-red-500/20"
-                                    : exportStatus[evt.id] === "syncing"
-                                    ? "bg-indigo-600/10 text-indigo-400 animate-spin border-indigo-500/20"
-                                    : "bg-white/5 hover:bg-white/10 text-slate-300 hover:text-indigo-400 border-white/10"
-                                }`}
-                                title="Sync to Apple, Google, or Outlook Calendar"
-                              >
-                                {exportStatus[evt.id] === "success" ? (
-                                  <CheckCircle2 className="w-4 h-4 animate-pulse" />
-                                ) : (
-                                  <CalendarCheck className="w-4 h-4" />
-                                )}
-                              </button>
-                            )}
-
-                            <button
-                              id={`delete_event_btn_list_${evt.id}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onDeleteEvent(evt.id);
-                              }}
-                              className="bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 p-2 rounded-xl transition border border-white/10 cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center"
-                              title="Delete event"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-                      </React.Fragment>
-                    );
-                  })}
-                  {firstFutureIdx === -1 && timeMarker}
-                </div>
-              );
-            })()}
-          </div>
+          <ScheduleListView
+            events={events}
+            goals={goals}
+            now={now}
+            listSearchQuery={listSearchQuery}
+            setListSearchQuery={setListSearchQuery}
+            listCategoryFilter={listCategoryFilter}
+            setListCategoryFilter={setListCategoryFilter}
+            spotlightEventId={spotlightEventId}
+            activeShiftMenuId={activeShiftMenuId}
+            setActiveShiftMenuId={setActiveShiftMenuId}
+            exportStatus={exportStatus}
+            isEventActiveInTimer={isEventActiveInTimer}
+            isEventHappeningNow={isEventHappeningNow}
+            getEventColorStyles={getEventColorStyles}
+            getEventIcon={getEventIcon}
+            handleTriggerEditEvent={handleTriggerEditEvent}
+            handleOpenTimerForEvent={handleOpenTimerForEvent}
+            handleCascadingDelayEvent={handleCascadingDelayEvent}
+            onToggleCompleteEvent={onToggleCompleteEvent}
+            setEventSyncMenuEvt={setEventSyncMenuEvt}
+            onDeleteEvent={onDeleteEvent}
+          />
         )}
       </div>
 
@@ -6530,6 +6116,60 @@ export default function CalendarView({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Goal Carryover Note "Where You Left Off" Briefing Modal */}
+      {briefingTarget && (
+        <GoalStartBriefingModal
+          isOpen={Boolean(briefingTarget)}
+          onClose={() => setBriefingTarget(null)}
+          goal={goals.find(item => item.id === briefingTarget.goal.id) || briefingTarget.goal}
+          event={briefingTarget.event}
+          onConfirmStart={(startStepId) => {
+            const liveGoal = goals.find(item => item.id === briefingTarget.goal.id) || briefingTarget.goal;
+            if (briefingTarget.event) {
+              executeOpenTimerForEvent(briefingTarget.event, briefingTarget.overrideDuration, startStepId);
+            } else {
+              executeOpenTimerForGoal(liveGoal, briefingTarget.overrideDuration, startStepId);
+            }
+            setBriefingTarget(null);
+          }}
+          onUpdateStepNote={(goalId, stepId, stepTitle, updatedNote) => {
+            const trimmed = updatedNote.trim();
+            const nowIso = new Date().toISOString();
+            const normTitle = stepTitle.trim().toLowerCase();
+            const matches = (s: { id: string; title: string }) =>
+              s.id === stepId || (normTitle.length > 0 && s.title.trim().toLowerCase() === normTitle);
+
+            const gObj = goals.find(item => item.id === goalId);
+            if (gObj && onEditGoal) {
+              const updatedSubtasks = gObj.subtasks?.map(s =>
+                matches(s) ? { ...s, carryoverNote: trimmed || undefined, carryoverNoteDate: trimmed ? nowIso : undefined } : s
+              );
+              const updatedSubSteps = gObj.subSteps?.map(s =>
+                matches(s) ? { ...s, carryoverNote: trimmed || undefined, carryoverNoteDate: trimmed ? nowIso : undefined } : s
+              );
+              onEditGoal(goalId, {
+                ...(updatedSubtasks ? { subtasks: updatedSubtasks } : {}),
+                ...(updatedSubSteps ? { subSteps: updatedSubSteps } : {})
+              });
+            }
+
+            if (briefingTarget.event && onEditEvent) {
+              const ev = briefingTarget.event;
+              const updatedEvSubtasks = ev.subtasks?.map(s =>
+                matches(s) ? { ...s, carryoverNote: trimmed || undefined, carryoverNoteDate: trimmed ? nowIso : undefined } : s
+              );
+              const updatedEvSubSteps = ev.subSteps?.map(s =>
+                matches(s) ? { ...s, carryoverNote: trimmed || undefined, carryoverNoteDate: trimmed ? nowIso : undefined } : s
+              );
+              onEditEvent(ev.id, {
+                ...(updatedEvSubtasks ? { subtasks: updatedEvSubtasks } : {}),
+                ...(updatedEvSubSteps ? { subSteps: updatedEvSubSteps } : {})
+              });
+            }
+          }}
+        />
       )}
 
     </div>

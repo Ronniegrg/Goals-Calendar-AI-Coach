@@ -956,7 +956,8 @@ export default function ActiveExecutionHUD({
   const executeStartStudying = (
     g?: Goal,
     evt?: CalendarEvent | null,
-    noteOverride?: string
+    noteOverride?: string,
+    initialStepId?: string
   ) => {
     // Only use evt if it genuinely belongs to g, never an unrelated scheduled event from another goal (e.g. Python when studying Cybersecurity)
     const isMatchingEvent = evt && (!g || evt.goalId === g.id || (evt.title && g.name && (
@@ -981,6 +982,12 @@ export default function ActiveExecutionHUD({
             title: t.title,
             durationMinutes: t.durationMinutes || Math.max(5, Math.round(duration / activeSubtasks.length)),
             completed: t.completed,
+            enabled: t.enabled,
+            stepType: t.stepType,
+            assignedLinkNoteId: t.assignedLinkNoteId,
+            assignedLinkUrl: t.assignedLinkUrl,
+            assignedLinkTitle: t.assignedLinkTitle,
+            lastTestScore: t.lastTestScore,
             carryoverNote: t.carryoverNote,
             carryoverNoteDate: t.carryoverNoteDate
           }))
@@ -989,8 +996,10 @@ export default function ActiveExecutionHUD({
                 const matchingTask = rawGoalSubtasks?.find(t => t.id === s.id || t.title.toLowerCase() === s.title.toLowerCase());
                 return {
                   ...s,
-                  carryoverNote: s.carryoverNote ?? matchingTask?.carryoverNote,
-                  carryoverNoteDate: s.carryoverNoteDate ?? matchingTask?.carryoverNoteDate
+                  enabled: s.enabled ?? matchingTask?.enabled,
+                  stepType: s.stepType ?? matchingTask?.stepType,
+                  carryoverNote: (s.carryoverNote && s.carryoverNote.trim()) ? s.carryoverNote : matchingTask?.carryoverNote,
+                  carryoverNoteDate: (s.carryoverNote && s.carryoverNote.trim()) ? s.carryoverNoteDate : matchingTask?.carryoverNoteDate
                 };
               })
             : (rawGoalSubtasks && rawGoalSubtasks.length > 0
@@ -999,6 +1008,8 @@ export default function ActiveExecutionHUD({
                     title: t.title,
                     durationMinutes: t.durationMinutes || 15,
                     completed: t.completed || false,
+                    enabled: t.enabled,
+                    stepType: t.stepType,
                     carryoverNote: t.carryoverNote,
                     carryoverNoteDate: t.carryoverNoteDate
                   }))
@@ -1038,6 +1049,7 @@ export default function ActiveExecutionHUD({
       color: g?.color || "#6366f1",
       previousSessionNote: noteOverride,
       subSteps: subStepsToPass,
+      initialStepId,
       autoStart: true,
       openModal: false
     });
@@ -1084,12 +1096,16 @@ export default function ActiveExecutionHUD({
       (targetEvent && tomorrowEvents.some(te => te.id === targetEvent.id))
     );
 
-    // Check if any of the goal's steps has a saved carryover note
+    // Check if any of the goal or event steps has a saved carryover note
     const hasStepNotes = Boolean(
-      targetGoal && (
+      (targetGoal && (
         (targetGoal.subtasks || []).some(s => s.carryoverNote && s.carryoverNote.trim().length > 0) ||
         (targetGoal.subSteps || []).some(s => s.carryoverNote && s.carryoverNote.trim().length > 0)
-      )
+      )) ||
+      (targetEvent && (
+        (targetEvent.subtasks || []).some(s => s.carryoverNote && s.carryoverNote.trim().length > 0) ||
+        (targetEvent.subSteps || []).some(s => s.carryoverNote && s.carryoverNote.trim().length > 0)
+      ))
     );
     if (targetGoal && hasStepNotes) {
       setBriefingTarget({
@@ -1307,10 +1323,12 @@ export default function ActiveExecutionHUD({
             goal={briefingTarget.goal}
             event={briefingTarget.event}
             isStudyAhead={briefingTarget.isStudyAhead}
-            onConfirmStart={() => {
+            onConfirmStart={(startStepId) => {
               executeStartStudying(
                 briefingTarget.goal,
-                briefingTarget.event
+                briefingTarget.event,
+                undefined,
+                startStepId
               );
               setBriefingTarget(null);
               setSelectedGoalId(null);
@@ -2007,6 +2025,62 @@ export default function ActiveExecutionHUD({
 
         </div>
 
+        {/* Compact "Where You Left Off" Step Carryover Strip (visible even when Micro-Tasks drawer is collapsed) */}
+        {(() => {
+          const notedSteps = activeSubtasks
+            .map((t, idx) => ({ ...t, stepIndex: idx + 1 }))
+            .filter(t => t.carryoverNote && t.carryoverNote.trim().length > 0);
+          if (notedSteps.length === 0 || showSubtasks) return null;
+          return (
+            <div className="mt-3 p-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-500/10 border border-amber-300/70 dark:border-amber-500/30 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                  <StickyNote className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <span>Where You Left Off ({notedSteps.length} Step Note{notedSteps.length === 1 ? "" : "s"})</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowSubtasks(true)}
+                  className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 hover:underline cursor-pointer"
+                >
+                  Open Micro-Tasks
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {notedSteps.map((ns) => (
+                  <div
+                    key={`hud_note_preview_${ns.id}`}
+                    className="p-2 rounded-lg bg-white/80 dark:bg-black/30 border border-amber-200/80 dark:border-amber-500/20 flex items-start justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-1.5 text-[10px]">
+                        <span className="px-1 py-0.2 rounded bg-indigo-500/15 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 font-mono font-bold shrink-0">
+                          Step {ns.stepIndex}
+                        </span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">{ns.title}</span>
+                      </div>
+                      <p className="text-[11px] italic text-amber-900 dark:text-amber-200/95 break-words leading-snug">
+                        "{ns.carryoverNote}"
+                      </p>
+                    </div>
+                    {isStepActive(ns) && (
+                      <button
+                        type="button"
+                        onClick={() => executeStartStudying(effectiveGoal || undefined, effectiveEvent, undefined, ns.id)}
+                        className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold flex items-center gap-0.5 cursor-pointer shrink-0"
+                        title={`Start study timer at Step ${ns.stepIndex}`}
+                      >
+                        <span>Start Here</span>
+                        <ArrowRight className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Real Study Progress Bar (elapsed time vs planned duration) */}
         {hasActiveSession && (
           <div className="mt-3.5 pt-3 border-t border-white/10">
@@ -2367,12 +2441,15 @@ export default function ActiveExecutionHUD({
             </div>
 
             {/* List of subtasks with drag-and-drop reordering, Knowledge Tester toggles & duration controls */}
-            {activeSubtasks.length > 0 ? (
+            {activeSubtasks.length > 0 ? (() => {
+              const firstPendingTaskId = activeSubtasks.find(t => isStepActive(t) && !t.completed)?.id || null;
+              return (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {activeSubtasks.map((task, idx) => {
                   const isStepEnabled = isStepActive(task);
                   const isTesterStep = isKnowledgeTesterStep(task);
                   const isCurrentPaced = isStepEnabled && isTimerRunning && currentPacedStep?.step?.id === task.id;
+                  const isFirstPendingStep = !isCurrentPaced && task.id === firstPendingTaskId;
                   const isEditingThis = editingSubtaskId === task.id;
                   const isEditingThisNote = editingSubtaskNoteId === task.id;
                   const hasStepNote = Boolean(task.carryoverNote && task.carryoverNote.trim().length > 0);
@@ -2382,12 +2459,6 @@ export default function ActiveExecutionHUD({
                   return (
                     <div
                       key={task.id}
-                      draggable={!isEditingThis && !isEditingThisNote}
-                      onDragStart={(e) => {
-                        setDraggedHudStepIdx(idx);
-                        e.dataTransfer.effectAllowed = "move";
-                        e.dataTransfer.setData("text/plain", String(idx));
-                      }}
                       onDragOver={(e) => {
                         e.preventDefault();
                         e.dataTransfer.dropEffect = "move";
@@ -2414,6 +2485,8 @@ export default function ActiveExecutionHUD({
                           ? "bg-slate-50/60 dark:bg-white/5 border-slate-200/60 dark:border-white/5 text-slate-400 dark:text-slate-500"
                           : isCurrentPaced
                             ? "bg-indigo-950/40 border-indigo-500/50 shadow-sm shadow-indigo-500/20 text-white"
+                            : isFirstPendingStep
+                            ? "bg-indigo-50/70 dark:bg-indigo-950/25 border-indigo-300 dark:border-indigo-400/45 text-slate-800 dark:text-slate-100"
                             : isTesterStep
                             ? "bg-violet-950/25 border-violet-500/35 text-slate-800 dark:text-slate-200 hover:border-violet-400/60"
                             : "bg-white dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-200 hover:border-indigo-400/50"
@@ -2425,6 +2498,12 @@ export default function ActiveExecutionHUD({
                         {/* Drag Handle, Checkbox, Step Number & Title */}
                         <div className="flex items-center gap-1.5 min-w-0 flex-1">
                           <span
+                            draggable={!isEditingThis && !isEditingThisNote}
+                            onDragStart={(e) => {
+                              setDraggedHudStepIdx(idx);
+                              e.dataTransfer.effectAllowed = "move";
+                              e.dataTransfer.setData("text/plain", String(idx));
+                            }}
                             className="p-0.5 text-slate-400 hover:text-indigo-400 cursor-grab active:cursor-grabbing shrink-0 opacity-60 group-hover:opacity-100"
                             title="Drag step to reorder"
                           >
@@ -2521,6 +2600,11 @@ export default function ActiveExecutionHUD({
                                       ACTIVE NOW
                                     </span>
                                   )}
+                                  {isFirstPendingStep && (
+                                    <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 shrink-0">
+                                      Up Next
+                                    </span>
+                                  )}
                                 </div>
                                 
                                 {/* If current paced step, display time remaining on this specific step */}
@@ -2562,7 +2646,8 @@ export default function ActiveExecutionHUD({
                           {/* Per-Step Carryover Note Button */}
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               if (isEditingThisNote) {
                                 setEditingSubtaskNoteId(null);
                               } else {
@@ -2570,14 +2655,15 @@ export default function ActiveExecutionHUD({
                                 setEditingSubtaskNoteText(task.carryoverNote || "");
                               }
                             }}
-                            className={`p-1 rounded transition cursor-pointer ${
+                            className={`min-h-[26px] px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition cursor-pointer flex items-center gap-1 shrink-0 ${
                               hasStepNote || isEditingThisNote
-                                ? "bg-amber-500/20 text-amber-600 dark:text-amber-300 border border-amber-500/35 opacity-100"
-                                : "text-slate-400 hover:text-amber-500 dark:hover:text-amber-300 hover:bg-amber-500/10 opacity-70 group-hover:opacity-100"
+                                ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40"
+                                : "bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-slate-300 hover:text-amber-600 dark:hover:text-amber-300 hover:bg-amber-500/10 border-slate-200 dark:border-white/10"
                             }`}
                             title={hasStepNote ? "Edit session carryover note for this step" : "Add session carryover note for this step"}
                           >
-                            <StickyNote className="w-3 h-3" />
+                            <StickyNote className="w-3 h-3 shrink-0" />
+                            <span>{hasStepNote ? "Note" : "+ Note"}</span>
                           </button>
 
                           {/* Move Up */}
@@ -2742,7 +2828,8 @@ export default function ActiveExecutionHUD({
                   );
                 })}
               </div>
-            ) : (
+              );
+            })() : (
               <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
                 <p className="text-xs text-slate-300">
                   No micro-tasks added yet for this {totalSessionMinutes}-minute session. Choose a template or click AI Breakdown to start:
@@ -2928,10 +3015,12 @@ export default function ActiveExecutionHUD({
           goal={briefingTarget.goal}
           event={briefingTarget.event}
           isStudyAhead={briefingTarget.isStudyAhead}
-          onConfirmStart={() => {
+          onConfirmStart={(startStepId) => {
             executeStartStudying(
               briefingTarget.goal,
-              briefingTarget.event
+              briefingTarget.event,
+              undefined,
+              startStepId
             );
             setBriefingTarget(null);
             setSelectedGoalId(null);

@@ -52,6 +52,7 @@ import FocusTimerModal, { triggerFocusTimer, getSavedProgress } from "./FocusTim
 import GoalStartBriefingModal from "./GoalStartBriefingModal";
 import { GoalKnowledgeHubModal } from "./GoalKnowledgeHubModal";
 import { getStreakShieldBank } from "../lib/streakProtection";
+import { isFlashcardDue, isReadingLinkDue } from "../lib/spacedRepetition";
 import { 
   alignDailyEventsByPriority, 
   deduplicateDailyGoalEvents, 
@@ -62,6 +63,7 @@ import {
 import { inferGoalEnergyLevel, getEnergyBadgeData } from "../lib/energyProfile";
 import GoalRecommendationEngine from "./GoalRecommendationEngine";
 import HabitConsistencyHeatmap from "./HabitConsistencyHeatmap";
+import GoalCatalogBar from "./GoalCatalogBar";
 
 // Premium Goal Quick-Add Templates Presets
 const PRESET_TEMPLATES = [
@@ -309,6 +311,7 @@ export default function GoalTracker({
     goal: Goal;
     isStudyAhead: boolean;
   } | null>(null);
+  const [editingGoalNoteState, setEditingGoalNoteState] = useState<{ goalId: string; text: string } | null>(null);
 
   const getPauseReasonLabel = (reason?: string) => {
     switch (reason) {
@@ -321,7 +324,7 @@ export default function GoalTracker({
     }
   };
 
-  const executeStartTimer = (g: Goal, noteOverride?: string, isStudyAhead = false) => {
+  const executeStartTimer = (g: Goal, noteOverride?: string, isStudyAhead = false, initialStepId?: string) => {
     // Suppress pre-session alerts for matching today events of this goal
     try {
       const todayStr = new Date().toDateString();
@@ -352,8 +355,8 @@ export default function GoalTracker({
             assignedLinkUrl: s.assignedLinkUrl ?? matchingTask?.assignedLinkUrl,
             assignedLinkTitle: s.assignedLinkTitle ?? matchingTask?.assignedLinkTitle,
             lastTestScore: s.lastTestScore ?? matchingTask?.lastTestScore,
-            carryoverNote: s.carryoverNote ?? matchingTask?.carryoverNote,
-            carryoverNoteDate: s.carryoverNoteDate ?? matchingTask?.carryoverNoteDate
+            carryoverNote: (s.carryoverNote && s.carryoverNote.trim()) ? s.carryoverNote : matchingTask?.carryoverNote,
+            carryoverNoteDate: (s.carryoverNote && s.carryoverNote.trim()) ? s.carryoverNoteDate : matchingTask?.carryoverNoteDate
           };
         })
       : undefined;
@@ -363,6 +366,7 @@ export default function GoalTracker({
         title: s.title,
         durationMinutes: s.durationMinutes || 15,
         completed: s.completed || false,
+        enabled: s.enabled,
         stepType: s.stepType,
         assignedLinkNoteId: s.assignedLinkNoteId,
         assignedLinkUrl: s.assignedLinkUrl,
@@ -381,6 +385,7 @@ export default function GoalTracker({
       color: g.color || "#6366f1",
       previousSessionNote: noteOverride,
       subSteps: resolvedSubSteps,
+      initialStepId,
       autoStart: true,
       openModal: !isStudyAhead
     });
@@ -689,7 +694,7 @@ export default function GoalTracker({
             durationMinutes: Number(s.durationMinutes) || 15,
             completed: false
           }));
-          onEditGoal(goal.id, { subtasks: generated });
+          handleUpdateGoalSubtasksSynced(goal.id, generated);
           return;
         }
       }
@@ -704,7 +709,7 @@ export default function GoalTracker({
         { id: `milestone_${Date.now()}_2`, title: "Deep Practice & Exercises", durationMinutes: s2, completed: false },
         { id: `milestone_${Date.now()}_3`, title: "Knowledge Check & Wrap-up", durationMinutes: s3, completed: false }
       ];
-      onEditGoal(goal.id, { subtasks: fallbackSteps });
+      handleUpdateGoalSubtasksSynced(goal.id, fallbackSteps);
     } catch (err) {
       console.error("Failed to generate milestones:", err);
     } finally {
@@ -3038,110 +3043,17 @@ export default function GoalTracker({
         )}
 
         {/* Goals Grid Catalog Filtering & Controls */}
-        {goals.length > 0 && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 bg-black/20 p-2.5 rounded-xl border border-white/5 text-xs">
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Status Filter Tabs */}
-              <div className="flex items-center gap-1 border-r border-white/10 pr-2">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1 mr-1">
-                  Status:
-                </span>
-                <button
-                  onClick={() => setStatusFilter("all")}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
-                    statusFilter === "all" ? "bg-indigo-600 text-white shadow-sm" : "bg-white/5 text-slate-300 hover:bg-white/10"
-                  }`}
-                >
-                  All ({goals.length})
-                </button>
-                <button
-                  onClick={() => setStatusFilter("active")}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
-                    statusFilter === "active" ? "bg-emerald-600 text-white shadow-sm" : "bg-white/5 text-slate-300 hover:bg-white/10"
-                  }`}
-                >
-                  Active ({goals.filter(g => !g.isPaused).length})
-                </button>
-                <button
-                  onClick={() => setStatusFilter("on_hold")}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition flex items-center gap-1 cursor-pointer ${
-                    statusFilter === "on_hold" ? "bg-amber-600 text-white shadow-sm ring-1 ring-amber-400" : "bg-white/5 text-slate-300 hover:bg-white/10"
-                  }`}
-                >
-                  <Pause className="w-2.5 h-2.5" />
-                  On Hold ({goals.filter(g => g.isPaused).length})
-                </button>
-              </div>
-
-              {/* Priority Filters */}
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1 mr-1">
-                  <Filter className="w-3 h-3 text-indigo-400" /> Priority:
-                </span>
-                <button
-                  onClick={() => setPriorityFilter("all")}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
-                    priorityFilter === "all" ? "bg-indigo-600 text-white shadow-sm" : "bg-white/5 text-slate-300 hover:bg-white/10"
-                  }`}
-                >
-                  All ({goals.length})
-                </button>
-                <button
-                  onClick={() => setPriorityFilter("critical")}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition flex items-center gap-1 cursor-pointer ${
-                    priorityFilter === "critical" ? "bg-rose-500 text-white shadow-sm ring-1 ring-rose-400" : "bg-white/5 text-slate-300 hover:bg-white/10"
-                  }`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
-                  Critical ({goals.filter(g => g.priority === "critical").length})
-                </button>
-                <button
-                  onClick={() => setPriorityFilter("important")}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition flex items-center gap-1 cursor-pointer ${
-                    priorityFilter === "important" ? "bg-amber-500 text-white shadow-sm ring-1 ring-amber-400" : "bg-white/5 text-slate-300 hover:bg-white/10"
-                  }`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                  Important ({goals.filter(g => g.priority === "important").length})
-                </button>
-                <button
-                  onClick={() => setPriorityFilter("normal")}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition flex items-center gap-1 cursor-pointer ${
-                    priorityFilter === "normal" ? "bg-slate-700 text-white shadow-sm" : "bg-white/5 text-slate-300 hover:bg-white/10"
-                  }`}
-                >
-                  Normal ({goals.filter(g => (g.priority || "normal") === "normal").length})
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                id="toggle_goal_consistency_heatmap_btn"
-                onClick={() => setShowConsistencyHeatmap(prev => !prev)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer ${
-                  showConsistencyHeatmap 
-                    ? "bg-emerald-600 text-white border-emerald-500 shadow-sm ring-1 ring-emerald-400" 
-                    : "bg-white/5 hover:bg-white/10 text-slate-300 border-white/10"
-                }`}
-                title="Toggle GitHub-style Habit Consistency Matrix"
-              >
-                <Activity className="w-3 h-3 text-emerald-400" />
-                <span>{showConsistencyHeatmap ? "Hide Heatmap" : "Habit Heatmap"}</span>
-              </button>
-
-              <button
-                onClick={() => setSortByPriority(prev => !prev)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition cursor-pointer"
-                title="Toggle Priority Sorting"
-              >
-                <ArrowUpDown className="w-3 h-3 text-indigo-400" />
-                <span>{sortByPriority ? "Sorted by Priority (Top First)" : "Standard Order"}</span>
-              </button>
-            </div>
-          </div>
-        )}
+        <GoalCatalogBar
+          goals={goals}
+          statusFilter={statusFilter}
+          onChangeStatusFilter={setStatusFilter}
+          priorityFilter={priorityFilter}
+          onChangePriorityFilter={setPriorityFilter}
+          showConsistencyHeatmap={showConsistencyHeatmap}
+          onToggleConsistencyHeatmap={() => setShowConsistencyHeatmap(prev => !prev)}
+          sortByPriority={sortByPriority}
+          onToggleSortByPriority={() => setSortByPriority(prev => !prev)}
+        />
 
         {/* Collapsible GitHub-Style Habit Consistency Heatmap */}
         {showConsistencyHeatmap && goals.length > 0 && (
@@ -3441,6 +3353,11 @@ export default function GoalTracker({
                       const notesCount = hub?.notes?.length || 0;
                       const testsCount = hub?.tests?.length || 0;
                       const flashcardsCount = hub?.flashcards?.length || 0;
+                      const dueCardsCount = (hub?.flashcards || []).filter(c => isFlashcardDue(c)).length;
+                      const dueReadingsCount = (hub?.notes || []).filter(
+                        n => n.category === "url" && n.url && (n.requiresLogin || n.isReadingAssignment || n.linkSubtype === "website_reading") && isReadingLinkDue(n)
+                      ).length;
+                      const totalSrsDue = dueCardsCount + dueReadingsCount;
                       const masteryScore = hub?.overallMasteryScore || 0;
                       const existingTesterStep = (g.subtasks || []).find(s => isKnowledgeTesterStep(s));
                       const isTesterStepActive = existingTesterStep ? isStepActive(existingTesterStep) : false;
@@ -3453,6 +3370,19 @@ export default function GoalTracker({
                               <span>Knowledge Hub & Tester</span>
                             </span>
                             <div className="flex items-center gap-1.5">
+                              {totalSrsDue > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setKnowledgeHubInitialTab(dueCardsCount > 0 ? "flashcards" : "notes");
+                                    setKnowledgeHubGoal(g);
+                                  }}
+                                  className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 transition cursor-pointer"
+                                  title={`${dueCardsCount} flashcards & ${dueReadingsCount} readings due`}
+                                >
+                                  {totalSrsDue} Due
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 role="switch"
@@ -3587,7 +3517,9 @@ export default function GoalTracker({
                         );
                       })()}
                       
-                      {g.subtasks && g.subtasks.length > 0 ? (
+                      {g.subtasks && g.subtasks.length > 0 ? (() => {
+                        const firstPendingStepId = g.subtasks.find(s => isStepActive(s) && !s.completed)?.id || null;
+                        return (
                         <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
                           {g.subtasks.map((sub, sIdx) => {
                             const isEditing = editingMilestoneId === sub.id;
@@ -3595,18 +3527,13 @@ export default function GoalTracker({
                             const hasStepNote = Boolean(sub.carryoverNote && sub.carryoverNote.trim().length > 0);
                             const isTesterStep = isKnowledgeTesterStep(sub);
                             const isStepEnabled = isStepActive(sub);
+                            const isCurrentActiveStep = sub.id === firstPendingStepId;
                             const isDraggingThis = draggedGoalMilestone?.goalId === g.id && draggedGoalMilestone.index === sIdx;
                             const isDropTarget = dragOverGoalMilestone?.goalId === g.id && dragOverGoalMilestone.index === sIdx && draggedGoalMilestone?.goalId === g.id && draggedGoalMilestone.index !== sIdx;
 
                             return (
                               <div
                                 key={sub.id}
-                                draggable={!isEditing && !isEditingNote}
-                                onDragStart={(e) => {
-                                  setDraggedGoalMilestone({ goalId: g.id, index: sIdx });
-                                  e.dataTransfer.effectAllowed = "move";
-                                  e.dataTransfer.setData("text/plain", String(sIdx));
-                                }}
                                 onDragOver={(e) => {
                                   if (draggedGoalMilestone?.goalId !== g.id) return;
                                   e.preventDefault();
@@ -3630,6 +3557,8 @@ export default function GoalTracker({
                                 className={`group px-2 py-1.5 rounded-lg border transition space-y-1 ${
                                   !isStepEnabled
                                     ? "bg-slate-900/35 border-dashed border-white/10 opacity-60"
+                                    : isCurrentActiveStep
+                                    ? "bg-indigo-950/35 hover:bg-indigo-950/50 border-indigo-400/45"
                                     : isTesterStep
                                     ? "bg-violet-950/30 hover:bg-violet-950/45 border-violet-500/35"
                                     : "bg-black/20 hover:bg-black/35 border-white/5"
@@ -3640,6 +3569,12 @@ export default function GoalTracker({
                                 <div className="flex items-center justify-between gap-1">
                                   <div className="flex items-center gap-1.5 flex-1 min-w-0">
                                     <span
+                                      draggable={!isEditing && !isEditingNote}
+                                      onDragStart={(e) => {
+                                        setDraggedGoalMilestone({ goalId: g.id, index: sIdx });
+                                        e.dataTransfer.effectAllowed = "move";
+                                        e.dataTransfer.setData("text/plain", String(sIdx));
+                                      }}
                                       className="p-0.5 text-slate-500 hover:text-indigo-300 cursor-grab active:cursor-grabbing shrink-0 opacity-60 group-hover:opacity-100"
                                       title="Drag step to reorder"
                                     >
@@ -3703,24 +3638,29 @@ export default function GoalTracker({
                                         </button>
                                       </form>
                                     ) : (
-                                      <span 
-                                        onDoubleClick={() => {
-                                          setEditingMilestoneId(sub.id);
-                                          setEditingMilestoneText(sub.title);
-                                        }}
-                                        className={`text-[10px] truncate flex-1 min-w-0 cursor-pointer ${
-                                          !isStepEnabled
-                                            ? "text-slate-400 font-medium"
-                                            : sub.completed
-                                            ? "line-through text-slate-500 font-medium"
-                                            : "text-slate-200 font-semibold"
-                                        }`}
-                                        title="Double-click to edit milestone"
-                                      >
-                                        {sub.title}
-                                      </span>
-                                    )}
-                                  </div>
+                                        <span 
+                                          onDoubleClick={() => {
+                                            setEditingMilestoneId(sub.id);
+                                            setEditingMilestoneText(sub.title);
+                                          }}
+                                          className={`text-[10px] truncate flex-1 min-w-0 cursor-pointer ${
+                                            !isStepEnabled
+                                              ? "text-slate-400 font-medium"
+                                              : sub.completed
+                                              ? "line-through text-slate-500 font-medium"
+                                              : "text-slate-200 font-semibold"
+                                          }`}
+                                          title="Double-click to edit milestone"
+                                        >
+                                          {sub.title}
+                                        </span>
+                                      )}
+                                      {isCurrentActiveStep && !isEditing && (
+                                        <span className="px-1.5 py-0.2 rounded text-[8px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 shrink-0">
+                                          Current
+                                        </span>
+                                      )}
+                                    </div>
 
                                   <div className="flex items-center gap-1 shrink-0">
                                     {/* Knowledge Tester Activate / Inactivate Switch & Open Launcher */}
@@ -3788,7 +3728,8 @@ export default function GoalTracker({
                                     {/* Per-Step Carryover Note Button */}
                                     <button
                                       type="button"
-                                      onClick={() => {
+                                      onClick={(e) => {
+                                        e.stopPropagation();
                                         if (isEditingNote) {
                                           setEditingSubtaskNote(null);
                                         } else {
@@ -3799,14 +3740,15 @@ export default function GoalTracker({
                                           });
                                         }
                                       }}
-                                      className={`p-0.5 rounded transition cursor-pointer flex items-center gap-0.5 ${
+                                      className={`min-h-[26px] px-1.5 py-0.5 rounded-md text-[9px] font-bold border transition cursor-pointer flex items-center gap-1 shrink-0 ${
                                         hasStepNote || isEditingNote
-                                          ? "text-amber-300 bg-amber-500/15 border border-amber-500/30 opacity-100"
-                                          : "text-slate-400 hover:text-amber-300 opacity-50 group-hover:opacity-100"
+                                          ? "text-amber-200 bg-amber-500/25 border-amber-400/50"
+                                          : "text-slate-300 bg-white/5 hover:bg-amber-500/15 hover:text-amber-200 border-white/10 hover:border-amber-400/40"
                                       }`}
                                       title={hasStepNote ? "Edit step carryover note" : "Add carryover note for this step"}
                                     >
-                                      <StickyNote className="w-2.5 h-2.5" />
+                                      <StickyNote className="w-3 h-3 shrink-0" />
+                                      <span>{hasStepNote ? "Note" : "+ Note"}</span>
                                     </button>
 
                                     {/* Edit Title Button */}
@@ -3944,7 +3886,8 @@ export default function GoalTracker({
                             );
                           })}
                         </div>
-                      ) : (
+                        );
+                      })() : (
                         <p className="text-[9px] text-slate-500 italic">No milestones defined yet. Click "AI Steps" or add one below.</p>
                       )}
 
@@ -4087,6 +4030,75 @@ export default function GoalTracker({
                       })()}
                     </div>
 
+                    {/* Where You Left Off (Per-Step Carryover Notes Summary) */}
+                    {(() => {
+                      const notedSteps = (g.subtasks && g.subtasks.length > 0 ? g.subtasks : g.subSteps || [])
+                        .map((s, idx) => ({ ...s, stepIndex: idx + 1 }))
+                        .filter(s => s.carryoverNote && s.carryoverNote.trim().length > 0);
+                      if (notedSteps.length === 0) return null;
+                      return (
+                        <div className="pt-2 border-t border-white/5 mt-2 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[9px] font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1">
+                              <StickyNote className="w-3 h-3 text-amber-400" />
+                              Where You Left Off ({notedSteps.length} Step Note{notedSteps.length === 1 ? "" : "s"})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setBriefingTarget({ goal: g, isStudyAhead: false })}
+                              className="text-[9px] font-bold text-indigo-300 hover:text-white underline cursor-pointer"
+                            >
+                              Pick Step
+                            </button>
+                          </div>
+                          <div className="space-y-1">
+                            {notedSteps.map((ns) => (
+                              <div
+                                key={ns.id}
+                                className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-start justify-between gap-2"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex items-center gap-1.5 text-[10px]">
+                                    <span className="px-1 py-0.2 rounded bg-indigo-500/25 text-indigo-200 font-mono font-bold shrink-0">
+                                      Step {ns.stepIndex}
+                                    </span>
+                                    <span className="font-semibold text-white truncate">{ns.title}</span>
+                                  </div>
+                                  <p className="text-[10px] italic text-amber-200/95 break-words">
+                                    "{ns.carryoverNote}"
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingSubtaskNote({
+                                      goalId: g.id,
+                                      stepId: ns.id,
+                                      text: ns.carryoverNote || ""
+                                    })}
+                                    className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[9px] font-semibold text-slate-300 cursor-pointer"
+                                  >
+                                    Edit
+                                  </button>
+                                  {isStepActive(ns) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => executeStartTimer(g, undefined, false, ns.id)}
+                                      className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[9px] font-bold flex items-center gap-0.5 cursor-pointer"
+                                      title={`Start timer jumped directly to Step ${ns.stepIndex}`}
+                                    >
+                                      <span>Start Here</span>
+                                      <ArrowRight className="w-2.5 h-2.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     {/* Next Session Carryover Prep Note Section */}
                     <div className="pt-2 border-t border-white/5 mt-2 space-y-1">
                       <div className="flex items-center justify-between">
@@ -4100,17 +4112,64 @@ export default function GoalTracker({
                           </span>
                         )}
                       </div>
-                      {g.lastSessionNote ? (
+                      {editingGoalNoteState?.goalId === g.id ? (
+                        <div className="space-y-1.5 pt-0.5">
+                          <textarea
+                            rows={2}
+                            autoFocus
+                            value={editingGoalNoteState.text}
+                            onChange={(e) => setEditingGoalNoteState({ goalId: g.id, text: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") setEditingGoalNoteState(null);
+                            }}
+                            placeholder="Where to pick up in your next session..."
+                            className="w-full text-[11px] p-2 rounded-lg bg-[#0f111a] border border-amber-500/40 text-amber-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                          />
+                          <div className="flex items-center justify-between gap-2">
+                            {g.lastSessionNote ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onEditGoal(g.id, { lastSessionNote: undefined, lastSessionNoteDate: undefined });
+                                  setEditingGoalNoteState(null);
+                                }}
+                                className="text-[9px] font-semibold text-rose-400 hover:underline cursor-pointer"
+                              >
+                                Clear Note
+                              </button>
+                            ) : <span />}
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingGoalNoteState(null)}
+                                className="px-2 py-0.5 text-[9px] text-slate-400 hover:text-white cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const trimmed = editingGoalNoteState.text.trim();
+                                  onEditGoal(g.id, {
+                                    lastSessionNote: trimmed || undefined,
+                                    lastSessionNoteDate: trimmed ? new Date().toISOString() : undefined
+                                  });
+                                  setEditingGoalNoteState(null);
+                                }}
+                                className="px-2.5 py-0.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-[9px] font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="w-2.5 h-2.5" />
+                                <span>Save</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : g.lastSessionNote ? (
                         <div className="p-2 bg-amber-500/10 border border-amber-500/20 rounded-lg text-[11px] text-amber-200/90 font-medium italic relative group flex items-start justify-between gap-1">
                           <span className="break-words font-sans">"{g.lastSessionNote}"</span>
                           <button
                             type="button"
-                            onClick={() => {
-                              const notePrompt = window.prompt("Edit Carryover Note for Next Session:", g.lastSessionNote || "");
-                              if (notePrompt !== null) {
-                                onEditGoal(g.id, { lastSessionNote: notePrompt.trim(), lastSessionNoteDate: new Date().toISOString() });
-                              }
-                            }}
+                            onClick={() => setEditingGoalNoteState({ goalId: g.id, text: g.lastSessionNote || "" })}
                             className="text-[9px] text-amber-300 underline font-bold not-italic hover:text-white cursor-pointer shrink-0"
                           >
                             Edit
@@ -4119,12 +4178,7 @@ export default function GoalTracker({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => {
-                            const notePrompt = window.prompt("Enter Carryover Note / What to work on in the next session:");
-                            if (notePrompt && notePrompt.trim()) {
-                              onEditGoal(g.id, { lastSessionNote: notePrompt.trim(), lastSessionNoteDate: new Date().toISOString() });
-                            }
-                          }}
+                          onClick={() => setEditingGoalNoteState({ goalId: g.id, text: "" })}
                           className="w-full text-left p-1.5 bg-black/20 hover:bg-black/30 border border-white/5 rounded-lg text-[10px] text-slate-400 hover:text-amber-300 transition flex items-center justify-between cursor-pointer"
                         >
                           <span>+ Add Carryover / Prep Note</span>
@@ -4215,14 +4269,12 @@ export default function GoalTracker({
                                   onEditGoal(g.id, {
                                     completedCount: g.completedCount + 1,
                                     lastSessionNote: undefined,
-                                    lastSessionNoteDate: undefined,
-                                    ...(g.subtasks ? { subtasks: g.subtasks.map(s => ({ ...s, carryoverNote: undefined, carryoverNoteDate: undefined })) } : {}),
-                                    ...(g.subSteps ? { subSteps: g.subSteps.map(s => ({ ...s, carryoverNote: undefined, carryoverNoteDate: undefined })) } : {})
+                                    lastSessionNoteDate: undefined
                                   });
                                 }
                               }}
                               className="w-full py-2 px-2.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm active:scale-95"
-                              title="Instantly mark 1 session as completed for this goal (clears previous carryover note if blank)"
+                              title="Instantly mark 1 session as completed for this goal (preserves per-step carryover notes)"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                               <span>Log & Finish</span>
@@ -4728,8 +4780,8 @@ export default function GoalTracker({
           onClose={() => setBriefingTarget(null)}
           goal={briefingTarget.goal}
           isStudyAhead={briefingTarget.isStudyAhead}
-          onConfirmStart={() => {
-            executeStartTimer(briefingTarget.goal, undefined, briefingTarget.isStudyAhead);
+          onConfirmStart={(startStepId) => {
+            executeStartTimer(briefingTarget.goal, undefined, briefingTarget.isStudyAhead, startStepId);
             setBriefingTarget(null);
           }}
           onUpdateStepNote={(goalId, stepId, stepTitle, updatedNote) => {

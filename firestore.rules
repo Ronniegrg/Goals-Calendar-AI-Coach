@@ -155,8 +155,9 @@ service cloud.firestore {
           'options', 'correctOptionIndex', 'correctOptionIndices', 'term',
           'definition', 'url', 'urlNotes', 'linkSubtype', 'isReadingAssignment',
           'sourceFileName', 'screenshots', 'requiresLogin', 'urlAccessNote',
-          'reviewCompleted', 'lastStudiedAt', 'studyCount', 'chapterId',
-          'chapterTitle', 'keyTerms', 'clientCreatedAt', 'clientUpdatedAt',
+          'reviewCompleted', 'lastStudiedAt', 'studyCount', 'nextReviewAt',
+          'srsIntervalDays', 'srsEaseFactor', 'srsReps', 'srsLapses', 'srsLastRating',
+          'chapterId', 'chapterTitle', 'keyTerms', 'clientCreatedAt', 'clientUpdatedAt',
           'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == noteId && data.id.size() <= 128 &&
@@ -198,6 +199,12 @@ service cloud.firestore {
         isOptionalBool(data, 'reviewCompleted') &&
         isOptionalString(data, 'lastStudiedAt', 64) &&
         isOptionalNumber(data, 'studyCount') &&
+        isOptionalString(data, 'nextReviewAt', 64) &&
+        (!('srsIntervalDays' in data) || ((data.srsIntervalDays is int || data.srsIntervalDays is float) && data.srsIntervalDays >= 0 && data.srsIntervalDays <= 36500)) &&
+        (!('srsEaseFactor' in data) || ((data.srsEaseFactor is int || data.srsEaseFactor is float) && data.srsEaseFactor >= 1.3 && data.srsEaseFactor <= 5.0)) &&
+        (!('srsReps' in data) || ((data.srsReps is int || data.srsReps is float) && data.srsReps >= 0 && data.srsReps <= 100000)) &&
+        (!('srsLapses' in data) || ((data.srsLapses is int || data.srsLapses is float) && data.srsLapses >= 0 && data.srsLapses <= 100000)) &&
+        (!('srsLastRating' in data) || (data.srsLastRating is string && data.srsLastRating.size() <= 16 && data.srsLastRating in ['again', 'hard', 'good', 'easy'])) &&
         isOptionalString(data, 'chapterId', 128) &&
         isOptionalString(data, 'chapterTitle', 300) &&
         (
@@ -269,7 +276,9 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'goalId', 'ownerUid', 'front', 'back', 'chapterTitle',
-          'mastered', 'lastReviewedAt', 'createdAt', 'updatedAt'
+          'mastered', 'lastReviewedAt', 'nextReviewAt', 'srsIntervalDays',
+          'srsEaseFactor', 'srsReps', 'srsLapses', 'srsLastRating',
+          'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == flashcardId && data.id.size() <= 128 &&
         isValidId(data.goalId) &&
@@ -280,6 +289,12 @@ service cloud.firestore {
         isOptionalString(data, 'chapterTitle', 300) &&
         data.mastered is bool &&
         isOptionalString(data, 'lastReviewedAt', 64) &&
+        isOptionalString(data, 'nextReviewAt', 64) &&
+        (!('srsIntervalDays' in data) || ((data.srsIntervalDays is int || data.srsIntervalDays is float) && data.srsIntervalDays >= 0 && data.srsIntervalDays <= 36500)) &&
+        (!('srsEaseFactor' in data) || ((data.srsEaseFactor is int || data.srsEaseFactor is float) && data.srsEaseFactor >= 1.3 && data.srsEaseFactor <= 5.0)) &&
+        (!('srsReps' in data) || ((data.srsReps is int || data.srsReps is float) && data.srsReps >= 0 && data.srsReps <= 100000)) &&
+        (!('srsLapses' in data) || ((data.srsLapses is int || data.srsLapses is float) && data.srsLapses >= 0 && data.srsLapses <= 100000)) &&
+        (!('srsLastRating' in data) || (data.srsLastRating is string && data.srsLastRating.size() <= 16 && data.srsLastRating in ['again', 'hard', 'good', 'easy'])) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -453,8 +468,9 @@ service cloud.firestore {
             'correctOptionIndices', 'term', 'definition', 'url', 'urlNotes',
             'linkSubtype', 'isReadingAssignment', 'sourceFileName', 'screenshots',
             'requiresLogin', 'urlAccessNote', 'reviewCompleted', 'lastStudiedAt',
-            'studyCount', 'chapterId', 'chapterTitle', 'keyTerms', 'clientCreatedAt',
-            'clientUpdatedAt', 'updatedAt'
+            'studyCount', 'nextReviewAt', 'srsIntervalDays', 'srsEaseFactor',
+            'srsReps', 'srsLapses', 'srsLastRating', 'chapterId', 'chapterTitle',
+            'keyTerms', 'clientCreatedAt', 'clientUpdatedAt', 'updatedAt'
           ]);
         allow delete: if isVerifiedOwner(userId) && isValidId(noteId) && hasValidParentWorkspace(userId);
       }
@@ -525,7 +541,9 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'goalId', 'front', 'back', 'chapterTitle', 'mastered', 'lastReviewedAt', 'updatedAt'
+            'goalId', 'front', 'back', 'chapterTitle', 'mastered', 'lastReviewedAt',
+            'nextReviewAt', 'srsIntervalDays', 'srsEaseFactor', 'srsReps',
+            'srsLapses', 'srsLastRating', 'updatedAt'
           ]);
         allow delete: if isVerifiedOwner(userId) && isValidId(flashcardId) && hasValidParentWorkspace(userId);
       }

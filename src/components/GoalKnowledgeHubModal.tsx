@@ -6,7 +6,8 @@ import {
   KnowledgeTestArtifact, 
   FlashcardItem, 
   KnowledgeQuestion,
-  ReadingRecommendationItem
+  ReadingRecommendationItem,
+  SrsRating
 } from "../types";
 import { 
   BookOpen, 
@@ -91,6 +92,17 @@ import {
   normalizeTableDraft,
   resolveNoteTableData
 } from "../lib/tableNote";
+import {
+  applySrsRatingToFlashcard,
+  applySrsRatingToReadingLink,
+  formatFlashcardDueBadge,
+  formatReadingDueBadge,
+  isFlashcardDue,
+  isReadingLinkDue,
+  previewSrsIntervals,
+  sortFlashcardsForStudy,
+  sortReadingLinksForStudy
+} from "../lib/spacedRepetition";
 
 interface GoalKnowledgeHubModalProps {
   goal: Goal;
@@ -237,6 +249,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   // Flashcards state
   const [currentFlashcardIndex, setCurrentFlashcardIndex] = useState(0);
   const [isCardFlipped, setIsCardFlipped] = useState(false);
+  const [flashcardQueueMode, setFlashcardQueueMode] = useState<"due" | "all">("due");
   const [isAddingFlashcard, setIsAddingFlashcard] = useState(false);
   const [newCardFront, setNewCardFront] = useState("");
   const [newCardBack, setNewCardBack] = useState("");
@@ -476,9 +489,12 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     return /(?:coursera\.org|udemy\.com|edx\.org|pluralsight\.com|linkedin\.com\/learning|skillshare\.com|codecademy\.com|datacamp\.com|frontendmasters\.com|egghead\.io|laracasts\.com|oreilly\.com)/i.test(raw);
   };
 
-  const loginStudyLinks = currentHub.notes.filter(
-    n => n.category === "url" && n.url && isSafeHttpUrl(n.url) && (n.requiresLogin || n.isReadingAssignment)
+  const loginStudyLinks = sortReadingLinksForStudy(
+    currentHub.notes.filter(
+      n => n.category === "url" && n.url && isSafeHttpUrl(n.url) && (n.requiresLogin || n.isReadingAssignment || n.linkSubtype === "website_reading")
+    )
   );
+  const dueReadingLinksCount = loginStudyLinks.filter(l => isReadingLinkDue(l)).length;
 
   const handleExtractFromUrl = async (params: {
     url: string;
@@ -1278,16 +1294,27 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     });
   };
 
+  const handleRateReadingLink = (noteId: string, rating: SrsRating) => {
+    const updatedNotes = currentHub.notes.map(n =>
+      n.id === noteId ? applySrsRatingToReadingLink(n, rating) : n
+    );
+    saveHub({
+      ...currentHub,
+      notes: updatedNotes
+    });
+  };
+
   const handleToggleLinkAssignment = (noteId: string) => {
     const nowIso = new Date().toISOString();
     const updatedNotes = currentHub.notes.map(n => {
       if (n.id !== noteId) return n;
-      const nextDone = !n.reviewCompleted;
+      if (isReadingLinkDue(n)) {
+        return applySrsRatingToReadingLink(n, "good");
+      }
       return {
         ...n,
-        reviewCompleted: nextDone,
-        lastStudiedAt: nextDone ? nowIso : n.lastStudiedAt,
-        studyCount: nextDone ? (n.studyCount || 0) + 1 : n.studyCount,
+        reviewCompleted: false,
+        nextReviewAt: nowIso,
         updatedAt: nowIso
       };
     });
@@ -1302,8 +1329,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     saveHub({
       ...currentHub,
       notes: currentHub.notes.map(n =>
-        n.category === "url" && n.requiresLogin
-          ? { ...n, reviewCompleted: false, updatedAt: nowIso }
+        n.category === "url" && (n.requiresLogin || n.isReadingAssignment || n.linkSubtype === "website_reading")
+          ? { ...n, reviewCompleted: false, nextReviewAt: nowIso, updatedAt: nowIso }
           : n
       )
     });
@@ -1802,13 +1829,72 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   };
 
   const handleToggleCardMastery = (cardId: string) => {
-    const updatedCards = currentHub.flashcards.map(c => 
-      c.id === cardId ? { ...c, mastered: !c.mastered, lastReviewedAt: new Date().toISOString() } : c
+    const nowIso = new Date().toISOString();
+    const updatedCards = currentHub.flashcards.map(c => {
+      if (c.id !== cardId) return c;
+      if (!c.mastered) {
+        return applySrsRatingToFlashcard(c, "easy");
+      }
+      return {
+        ...c,
+        mastered: false,
+        nextReviewAt: nowIso,
+        srsIntervalDays: 0,
+        srsReps: 0,
+        lastReviewedAt: nowIso
+      };
+    });
+    saveHub({
+      ...currentHub,
+      flashcards: updatedCards
+    });
+  };
+
+  const handleRateFlashcard = (cardId: string, rating: SrsRating) => {
+    const nowMs = Date.now();
+    const updatedCards = currentHub.flashcards.map(c =>
+      c.id === cardId ? applySrsRatingToFlashcard(c, rating, nowMs) : c
     );
     saveHub({
       ...currentHub,
       flashcards: updatedCards
     });
+    setIsCardFlipped(false);
+
+    if (flashcardQueueMode === "all") {
+      const nextQueue = sortFlashcardsForStudy(updatedCards, nowMs);
+      if (nextQueue.length > 0) {
+        setCurrentFlashcardIndex(prev => (prev + 1) % nextQueue.length);
+      } else {
+        setCurrentFlashcardIndex(0);
+      }
+    } else {
+      const nextDueQueue = sortFlashcardsForStudy(
+        updatedCards.filter(c => isFlashcardDue(c, nowMs)),
+        nowMs
+      );
+      if (nextDueQueue.length === 0) {
+        setCurrentFlashcardIndex(0);
+      } else {
+        setCurrentFlashcardIndex(prev => Math.min(prev, nextDueQueue.length - 1));
+      }
+    }
+  };
+
+  const handleResetAllFlashcardsDue = () => {
+    const nowIso = new Date().toISOString();
+    const updatedCards = currentHub.flashcards.map(c => ({
+      ...c,
+      nextReviewAt: nowIso,
+      srsLastRating: undefined
+    }));
+    saveHub({
+      ...currentHub,
+      flashcards: updatedCards
+    });
+    setFlashcardQueueMode("due");
+    setCurrentFlashcardIndex(0);
+    setIsCardFlipped(false);
   };
 
   const handleDeleteFlashcard = (cardId: string) => {
@@ -1880,7 +1966,48 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
   const totalFlashcards = currentHub.flashcards.length;
   const masteredFlashcards = currentHub.flashcards.filter(f => f.mastered).length;
+  const dueFlashcards = sortFlashcardsForStudy(
+    currentHub.flashcards.filter(f => isFlashcardDue(f))
+  );
+  const dueFlashcardsCount = dueFlashcards.length;
+  const allSortedFlashcards = sortFlashcardsForStudy(currentHub.flashcards);
+  const displayedFlashcards = flashcardQueueMode === "due" ? dueFlashcards : allSortedFlashcards;
+  const safeFlashcardIndex =
+    displayedFlashcards.length > 0
+      ? Math.min(currentFlashcardIndex, displayedFlashcards.length - 1)
+      : 0;
+  const activeFlashcard = displayedFlashcards[safeFlashcardIndex] || null;
   const masteryScore = currentHub.overallMasteryScore || 0;
+
+  React.useEffect(() => {
+    if (!isOpen || activeTab !== "flashcards" || isAddingFlashcard || !activeFlashcard) return;
+    const handleKey = (ev: KeyboardEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+        return;
+      }
+      if (ev.code === "Space") {
+        ev.preventDefault();
+        setIsCardFlipped(prev => !prev);
+      } else if (isCardFlipped) {
+        if (ev.key === "1") {
+          ev.preventDefault();
+          handleRateFlashcard(activeFlashcard.id, "again");
+        } else if (ev.key === "2") {
+          ev.preventDefault();
+          handleRateFlashcard(activeFlashcard.id, "hard");
+        } else if (ev.key === "3") {
+          ev.preventDefault();
+          handleRateFlashcard(activeFlashcard.id, "good");
+        } else if (ev.key === "4") {
+          ev.preventDefault();
+          handleRateFlashcard(activeFlashcard.id, "easy");
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [isOpen, activeTab, isAddingFlashcard, activeFlashcard?.id, isCardFlipped, flashcardQueueMode, currentFlashcardIndex]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/50 dark:bg-black/80 backdrop-blur-md animate-fadeIn">
@@ -1941,6 +2068,11 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
               <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                 ({currentHub.notes.length})
               </span>
+              {dueReadingLinksCount > 0 && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-cyan-100 text-cyan-800 dark:bg-cyan-500/20 dark:text-cyan-300 tabular-nums">
+                  {dueReadingLinksCount} due
+                </span>
+              )}
             </button>
 
             <button
@@ -1971,6 +2103,11 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
               <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                 ({masteredFlashcards}/{totalFlashcards})
               </span>
+              {dueFlashcardsCount > 0 && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 tabular-nums">
+                  {dueFlashcardsCount} due
+                </span>
+              )}
             </button>
 
             <button
@@ -2147,7 +2284,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         { id: "questions", label: "Practice Questions" },
                         { id: "definitions", label: "Definitions" },
                         { id: "tables_code", label: "Tables & Code" },
-                        { id: "links", label: "Links & Videos" }
+                        { id: "links", label: dueReadingLinksCount > 0 ? `Links & Videos (${dueReadingLinksCount} due)` : "Links & Videos" }
                       ] as const
                     ).map((grp) => {
                       const isActive = selectedNoteCategory === "all" && selectedNoteGroup === grp.id;
@@ -4349,31 +4486,37 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               )}
                             </div>
                           </div>
-                        ) : note.category === "url" && note.url && isSafeHttpUrl(note.url) ? (
+                        ) : note.category === "url" && note.url && isSafeHttpUrl(note.url) ? (() => {
+                          const readingDue = formatReadingDueBadge(note);
+                          const readingPreviews = previewSrsIntervals(note, "reading");
+                          const isTrackedReading = Boolean(note.requiresLogin || note.isReadingAssignment || note.linkSubtype === "website_reading");
+                          return (
                           <div className="space-y-2.5">
-                            {(note.requiresLogin || note.isReadingAssignment) && (
+                            {isTrackedReading && (
                               <div className={`p-2.5 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${
-                                note.reviewCompleted
+                                !readingDue.isDue
                                   ? "bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950/30 dark:border-emerald-700/35 dark:text-emerald-200"
                                   : note.linkSubtype === "website_reading"
                                   ? "bg-cyan-50 border-cyan-200 text-cyan-900 dark:bg-cyan-950/35 dark:border-cyan-700/40 dark:text-cyan-200"
                                   : "bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/35 dark:border-amber-700/40 dark:text-amber-200"
                               }`}>
                                 <span>
-                                  {note.reviewCompleted
-                                    ? `Studied${note.studyCount ? ` (${note.studyCount}x)` : ""} — ready for next review`
+                                  {!readingDue.isDue
+                                    ? `Reviewed${note.studyCount ? ` (${note.studyCount}x)` : ""} — scheduled via Anki spacing`
                                     : note.linkSubtype === "website_reading"
-                                    ? "Website Reading Assignment"
+                                    ? `Website Reading${note.studyCount ? ` (${note.studyCount}x)` : ""} — ready for spaced re-read`
                                     : "Study / Review Assignment — login required"}
                                 </span>
                                 <span className={`px-1.5 py-0.5 rounded font-semibold uppercase text-[9px] shrink-0 ${
-                                  note.reviewCompleted
+                                  !readingDue.isDue
                                     ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                                    : readingDue.tone === "relearn"
+                                    ? "bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-300"
                                     : note.linkSubtype === "website_reading"
                                     ? "bg-cyan-100 text-cyan-800 dark:bg-cyan-500/20 dark:text-cyan-300"
                                     : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
                                 }`}>
-                                  {note.reviewCompleted ? "Studied ✓" : "Assigned"}
+                                  {readingDue.label}
                                 </span>
                               </div>
                             )}
@@ -4391,8 +4534,34 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                 <FormattedStudyText text={note.urlNotes} />
                               </div>
                             )}
+                            {isTrackedReading && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+                                  Anki Schedule:
+                                </span>
+                                {(
+                                  [
+                                    { key: "again", label: "Again", cls: "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 dark:border-rose-700/40 dark:text-rose-200" },
+                                    { key: "hard", label: "Hard", cls: "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 dark:border-amber-700/40 dark:text-amber-200" },
+                                    { key: "good", label: "Good", cls: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 dark:border-emerald-700/40 dark:text-emerald-200" },
+                                    { key: "easy", label: "Easy", cls: "bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-800 dark:bg-cyan-950/40 dark:hover:bg-cyan-900/50 dark:border-cyan-700/40 dark:text-cyan-200" }
+                                  ] as const
+                                ).map(btn => (
+                                  <button
+                                    key={btn.key}
+                                    type="button"
+                                    onClick={() => handleRateReadingLink(note.id, btn.key)}
+                                    className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${btn.cls}`}
+                                    title={`Schedule next reading review in ${readingPreviews[btn.key]}`}
+                                  >
+                                    <span>{btn.label}</span>
+                                    <span className="opacity-75 font-mono">· {readingPreviews[btn.key]}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                             <div className="flex flex-wrap items-center gap-2 pt-1">
-                              {(note.requiresLogin || note.isReadingAssignment) && (
+                              {isTrackedReading && (
                                 <>
                                   <a
                                     href={note.url}
@@ -4401,7 +4570,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                     className="keep-white px-2.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 !text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
                                   >
                                     <span>
-                                      {note.reviewCompleted
+                                      {!readingDue.isDue
                                         ? "Review Link"
                                         : note.linkSubtype === "website_reading"
                                         ? "Go Read Link"
@@ -4409,24 +4578,16 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                     </span>
                                     <ExternalLink className="w-3 h-3" />
                                   </a>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleLinkAssignment(note.id)}
-                                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                                      note.reviewCompleted
-                                        ? "bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-slate-100 dark:bg-emerald-950/60 dark:border-emerald-700/40 dark:text-emerald-300 dark:hover:bg-slate-900 dark:hover:text-slate-200"
-                                        : "bg-slate-100 border-slate-300 text-slate-800 hover:border-emerald-500 hover:text-emerald-800 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200 dark:hover:border-emerald-600/50 dark:hover:text-emerald-300"
-                                    }`}
-                                  >
-                                    <CheckCircle2 className="w-3 h-3" />
-                                    <span>
-                                      {note.reviewCompleted
-                                        ? "Assign Again"
-                                        : note.linkSubtype === "website_reading"
-                                        ? "Mark Read"
-                                        : "Mark Studied"}
-                                    </span>
-                                  </button>
+                                  {!readingDue.isDue && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleLinkAssignment(note.id)}
+                                      className="px-2.5 py-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer bg-slate-100 border-slate-300 text-slate-800 hover:border-amber-500 hover:text-amber-800 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200"
+                                    >
+                                      <RotateCw className="w-3 h-3" />
+                                      <span>Queue Due Now</span>
+                                    </button>
+                                  )}
                                 </>
                               )}
                               {(!note.requiresLogin || note.urlNotes) && (
@@ -4470,7 +4631,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               </button>
                             </div>
                           </div>
-                        ) : note.category === "table" ? (
+                          );
+                        })() : note.category === "table" ? (
                           (() => {
                             const tableData = resolveNoteTableData(note);
                             return tableData ? (
@@ -5354,7 +5516,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
                   {/* Assigned Links for Study & Review in Tester */}
                   {(loginPromptLink || loginStudyLinks.length > 0) && (() => {
-                    const pendingCount = loginStudyLinks.filter(l => !l.reviewCompleted).length;
+                    const pendingCount = dueReadingLinksCount;
                     return (
                       <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 dark:bg-amber-950/25 dark:border-amber-600/40 space-y-3">
                         <div className="flex items-start justify-between gap-2">
@@ -5365,7 +5527,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                 <h4 className="text-sm font-semibold text-amber-950 dark:text-amber-200">
                                   {loginPromptLink
                                     ? `Study Assignment: "${loginPromptLink.title}"`
-                                    : "Assigned Links to Study & Review"}
+                                    : "Reading & Study Links (Anki Spaced Review)"}
                                 </h4>
                                 {loginStudyLinks.length > 0 && (
                                   <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
@@ -5373,13 +5535,13 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                       ? "bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/30"
                                       : "bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30"
                                   }`}>
-                                    {pendingCount > 0 ? `${pendingCount} pending` : "All studied ✓"}
+                                    {pendingCount > 0 ? `${pendingCount} due now` : "All caught up ✓"}
                                   </span>
                                 )}
                               </div>
                               <p className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">
                                 {loginPromptLink?.note ||
-                                  "These saved lessons require signing in. Open an assigned link to study or review directly, then check it off:"}
+                                  "Open a link to read/study, then rate recall (Again / Hard / Good / Easy) to schedule its next due date:"}
                               </p>
                             </div>
                           </div>
@@ -5390,7 +5552,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                 onClick={handleResetAllLinkAssignments}
                                 className="text-[11px] font-medium text-amber-800 hover:text-amber-950 dark:text-amber-300 dark:hover:text-amber-200 underline cursor-pointer whitespace-nowrap"
                               >
-                                Re-assign all
+                                Queue all due
                               </button>
                             )}
                             {loginPromptLink && (
@@ -5421,51 +5583,80 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         )}
 
                         {loginStudyLinks.length > 0 && (
-                          <div className="space-y-1.5">
-                            {loginStudyLinks.map(linkNote => (
-                              <div
-                                key={linkNote.id}
-                                className={`flex items-center justify-between gap-3 px-3 py-2 rounded-lg border transition-colors ${
-                                  linkNote.reviewCompleted
-                                    ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/20 dark:border-emerald-700/35"
-                                    : "bg-white border-amber-200 dark:bg-slate-900/75 dark:border-amber-700/30"
-                                }`}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleLinkAssignment(linkNote.id)}
-                                  className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
+                          <div className="space-y-2">
+                            {loginStudyLinks.map(linkNote => {
+                              const dueBadge = formatReadingDueBadge(linkNote);
+                              const previews = previewSrsIntervals(linkNote, "reading");
+                              return (
+                                <div
+                                  key={linkNote.id}
+                                  className={`px-3 py-2.5 rounded-lg border transition-colors space-y-2 ${
+                                    !dueBadge.isDue
+                                      ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/20 dark:border-emerald-700/35"
+                                      : "bg-white border-amber-200 dark:bg-slate-900/75 dark:border-amber-700/30"
+                                  }`}
                                 >
-                                  <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors ${
-                                    linkNote.reviewCompleted
-                                      ? "keep-white bg-emerald-600 border-emerald-600 text-white !text-white dark:bg-emerald-500 dark:border-emerald-500"
-                                      : "border-amber-500 group-hover:border-amber-600 dark:border-amber-400/60 dark:group-hover:border-amber-300"
-                                  }`}>
-                                    {linkNote.reviewCompleted && <Check className="w-3 h-3" />}
-                                  </span>
-                                  <span className={`text-xs font-medium truncate ${
-                                    linkNote.reviewCompleted ? "line-through text-slate-400" : "text-slate-900 dark:text-slate-100"
-                                  }`}>
-                                    {linkNote.title}
-                                  </span>
-                                  {(linkNote.studyCount || 0) > 0 && (
-                                    <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
-                                      Studied {linkNote.studyCount}x
-                                    </span>
-                                  )}
-                                </button>
+                                  <div className="flex items-center justify-between gap-3">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleLinkAssignment(linkNote.id)}
+                                      className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
+                                    >
+                                      <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors ${
+                                        !dueBadge.isDue
+                                          ? "keep-white bg-emerald-600 border-emerald-600 text-white !text-white dark:bg-emerald-500 dark:border-emerald-500"
+                                          : "border-amber-500 group-hover:border-amber-600 dark:border-amber-400/60 dark:group-hover:border-amber-300"
+                                      }`}>
+                                        {!dueBadge.isDue && <Check className="w-3 h-3" />}
+                                      </span>
+                                      <span className={`text-xs font-medium truncate ${
+                                        !dueBadge.isDue ? "line-through text-slate-500 dark:text-slate-400" : "text-slate-900 dark:text-slate-100"
+                                      }`}>
+                                        {linkNote.title}
+                                      </span>
+                                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                                        !dueBadge.isDue
+                                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                                          : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                                      }`}>
+                                        {dueBadge.label}
+                                      </span>
+                                    </button>
 
-                                <a
-                                  href={linkNote.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                                >
-                                  <span>{linkNote.reviewCompleted ? "Review Link" : "Go Study"}</span>
-                                  <ExternalLink className="w-3 h-3 shrink-0" />
-                                </a>
-                              </div>
-                            ))}
+                                    <a
+                                      href={linkNote.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                                    >
+                                      <span>{!dueBadge.isDue ? "Review Link" : linkNote.linkSubtype === "website_reading" ? "Go Read" : "Go Study"}</span>
+                                      <ExternalLink className="w-3 h-3 shrink-0" />
+                                    </a>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                                    {(
+                                      [
+                                        { key: "again", label: "Again", cls: "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-700/40 dark:text-rose-200" },
+                                        { key: "hard", label: "Hard", cls: "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-700/40 dark:text-amber-200" },
+                                        { key: "good", label: "Good", cls: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-700/40 dark:text-emerald-200" },
+                                        { key: "easy", label: "Easy", cls: "bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-800 dark:bg-cyan-950/40 dark:border-cyan-700/40 dark:text-cyan-200" }
+                                      ] as const
+                                    ).map(btn => (
+                                      <button
+                                        key={btn.key}
+                                        type="button"
+                                        onClick={() => handleRateReadingLink(linkNote.id, btn.key)}
+                                        className={`px-2 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${btn.cls}`}
+                                      >
+                                        <span>{btn.label}</span>
+                                        <span className="opacity-75 font-mono">{previews[btn.key]}</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -5779,7 +5970,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
           {activeTab === "flashcards" && (
             <div className="max-w-2xl mx-auto space-y-6">
               {loginStudyLinks.length > 0 && (() => {
-                const pendingReviewCount = loginStudyLinks.filter(l => !l.reviewCompleted).length;
+                const pendingReviewCount = dueReadingLinksCount;
                 return (
                   <div className="p-4 rounded-xl bg-cyan-50 border border-cyan-200 dark:bg-cyan-950/30 dark:border-cyan-600/35 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
@@ -5788,18 +5979,18 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <h4 className="text-xs font-semibold text-cyan-950 dark:text-cyan-200">
-                              Link Study &amp; Review Assignments
+                              Reading &amp; Study Links (Anki Queue)
                             </h4>
                             <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
                               pendingReviewCount > 0
                                 ? "bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/30"
                                 : "bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30"
                             }`}>
-                              {pendingReviewCount > 0 ? `${pendingReviewCount} to review` : "All reviewed ✓"}
+                              {pendingReviewCount > 0 ? `${pendingReviewCount} due to review` : "All caught up ✓"}
                             </span>
                           </div>
                           <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                            Login-required lessons — open to review directly, then check them off:
+                            Open a website/lesson link, then pick Again / Hard / Good / Easy to set when it returns:
                           </p>
                         </div>
                       </div>
@@ -5809,50 +6000,84 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           onClick={handleResetAllLinkAssignments}
                           className="text-[11px] font-medium text-cyan-700 hover:text-cyan-900 dark:text-cyan-300 dark:hover:text-cyan-200 underline cursor-pointer whitespace-nowrap shrink-0"
                         >
-                          Review again
+                          Queue all due
                         </button>
                       )}
                     </div>
-                    <div className="space-y-1.5">
-                      {loginStudyLinks.map(linkNote => (
-                        <div
-                          key={linkNote.id}
-                          className={`flex items-center justify-between gap-3 px-3 py-2 rounded-lg border transition-colors ${
-                            linkNote.reviewCompleted
-                              ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/20 dark:border-emerald-700/35"
-                              : "bg-white border-cyan-200 dark:bg-slate-900/75 dark:border-cyan-700/35"
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleToggleLinkAssignment(linkNote.id)}
-                            className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
+                    <div className="space-y-2">
+                      {loginStudyLinks.map(linkNote => {
+                        const dueBadge = formatReadingDueBadge(linkNote);
+                        const previews = previewSrsIntervals(linkNote, "reading");
+                        return (
+                          <div
+                            key={linkNote.id}
+                            className={`px-3 py-2 rounded-lg border transition-colors space-y-2 ${
+                              !dueBadge.isDue
+                                ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/20 dark:border-emerald-700/35"
+                                : "bg-white border-cyan-200 dark:bg-slate-900/75 dark:border-cyan-700/35"
+                            }`}
                           >
-                            <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors ${
-                              linkNote.reviewCompleted
-                                ? "keep-white bg-emerald-600 border-emerald-600 text-white !text-white dark:bg-emerald-500 dark:border-emerald-500"
-                                : "border-cyan-500 group-hover:border-cyan-600 dark:border-cyan-400/60 dark:group-hover:border-cyan-300"
-                            }`}>
-                              {linkNote.reviewCompleted && <Check className="w-3 h-3" />}
-                            </span>
-                            <span className={`text-xs font-medium truncate ${
-                              linkNote.reviewCompleted ? "line-through text-slate-400" : "text-slate-900 dark:text-slate-100"
-                            }`}>
-                              {linkNote.title}
-                            </span>
-                          </button>
+                            <div className="flex items-center justify-between gap-3">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleLinkAssignment(linkNote.id)}
+                                className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
+                              >
+                                <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors ${
+                                  !dueBadge.isDue
+                                    ? "keep-white bg-emerald-600 border-emerald-600 text-white !text-white dark:bg-emerald-500 dark:border-emerald-500"
+                                    : "border-cyan-500 group-hover:border-cyan-600 dark:border-cyan-400/60 dark:group-hover:border-cyan-300"
+                                }`}>
+                                  {!dueBadge.isDue && <Check className="w-3 h-3" />}
+                                </span>
+                                <span className={`text-xs font-medium truncate ${
+                                  !dueBadge.isDue ? "line-through text-slate-500 dark:text-slate-400" : "text-slate-900 dark:text-slate-100"
+                                }`}>
+                                  {linkNote.title}
+                                </span>
+                                <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                                  !dueBadge.isDue
+                                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                                    : "bg-cyan-100 text-cyan-800 dark:bg-cyan-500/20 dark:text-cyan-300"
+                                }`}>
+                                  {dueBadge.label}
+                                </span>
+                              </button>
 
-                          <a
-                            href={linkNote.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                          >
-                            <span>{linkNote.reviewCompleted ? "Review" : "Go Study"}</span>
-                            <ExternalLink className="w-3 h-3 shrink-0" />
-                          </a>
-                        </div>
-                      ))}
+                              <a
+                                href={linkNote.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                              >
+                                <span>{!dueBadge.isDue ? "Review" : linkNote.linkSubtype === "website_reading" ? "Go Read" : "Go Study"}</span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </a>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                              {(
+                                [
+                                  { key: "again", label: "Again", cls: "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-700/40 dark:text-rose-200" },
+                                  { key: "hard", label: "Hard", cls: "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-700/40 dark:text-amber-200" },
+                                  { key: "good", label: "Good", cls: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-700/40 dark:text-emerald-200" },
+                                  { key: "easy", label: "Easy", cls: "bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-800 dark:bg-cyan-950/40 dark:border-cyan-700/40 dark:text-cyan-200" }
+                                ] as const
+                              ).map(btn => (
+                                <button
+                                  key={btn.key}
+                                  type="button"
+                                  onClick={() => handleRateReadingLink(linkNote.id, btn.key)}
+                                  className={`px-2 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${btn.cls}`}
+                                >
+                                  <span>{btn.label}</span>
+                                  <span className="opacity-75 font-mono">{previews[btn.key]}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -5926,7 +6151,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                   <Layers className="w-12 h-12 text-emerald-500/60 dark:text-emerald-400/40 mx-auto mb-3" />
                   <h4 className="text-base font-semibold text-slate-800 dark:text-slate-200">No flashcards in this deck yet</h4>
                   <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto mt-1 mb-5">
-                    Click "AI Generate Guide" in the notes tab to auto-populate cards, or click "New Card" to create your own recall cards.
+                    Click "AI Guide" in the notes tab to auto-populate cards, or click "New Card" to create your own Anki recall cards.
                   </p>
                   <button
                     onClick={() => setIsAddingFlashcard(true)}
@@ -5937,112 +6162,267 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                   </button>
                 </div>
               ) : (
-                <div className="space-y-6">
-                  {/* Progress Header */}
-                  <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
-                    <span>
-                      Card {currentFlashcardIndex + 1} of {totalFlashcards}
-                    </span>
-                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                      {masteredFlashcards} Mastered ({Math.round((masteredFlashcards / totalFlashcards) * 100)}%)
-                    </span>
-                  </div>
-
-                  {/* 3D Flip Card */}
-                  {(() => {
-                    const card = currentHub.flashcards[currentFlashcardIndex];
-                    if (!card) return null;
-
-                    return (
-                      <div
-                        onClick={() => setIsCardFlipped(!isCardFlipped)}
-                        className={`min-h-[260px] p-8 rounded-2xl border cursor-pointer transition-all duration-300 flex flex-col justify-between shadow-lg dark:shadow-2xl relative select-none ${
-                          isCardFlipped
-                            ? "bg-emerald-50/60 border-emerald-400 shadow-emerald-500/10 dark:bg-[#181d33] dark:border-emerald-500/50 dark:shadow-emerald-950/20"
-                            : "bg-white border-violet-200 hover:border-violet-400 dark:bg-[#141727] dark:border-violet-900/40 dark:hover:border-violet-700/60"
+                <div className="space-y-5">
+                  {/* Anki Queue Mode Toggle & Deck Stats */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#141727] border border-slate-200 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFlashcardQueueMode("due");
+                          setCurrentFlashcardIndex(0);
+                          setIsCardFlipped(false);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          flashcardQueueMode === "due"
+                            ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs"
+                            : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
                         }`}
                       >
-                        <div className="flex items-center justify-between">
-                          <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-mono uppercase font-bold tracking-wider ${
-                            isCardFlipped 
-                              ? "bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800" 
-                              : "bg-violet-100 text-violet-800 border border-violet-300 dark:bg-violet-950 dark:text-violet-300 dark:border-violet-800"
-                          }`}>
-                            {isCardFlipped ? "ANSWER / BACK" : "QUESTION / FRONT"}
-                          </span>
+                        Due Today ({dueFlashcardsCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFlashcardQueueMode("all");
+                          setCurrentFlashcardIndex(0);
+                          setIsCardFlipped(false);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          flashcardQueueMode === "all"
+                            ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs"
+                            : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                        }`}
+                      >
+                        All Cards ({totalFlashcards})
+                      </button>
+                    </div>
 
-                          {card.mastered && (
-                            <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700 flex items-center gap-1">
-                              <CheckCircle2 className="w-3 h-3" />
-                              <span>Mastered</span>
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="my-auto py-6 text-center">
-                          <p className="text-lg sm:text-xl font-medium text-slate-900 dark:text-white leading-relaxed">
-                            {isCardFlipped ? card.back : card.front}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center justify-between text-xs text-slate-500 pt-3 border-t border-slate-200 dark:border-slate-800/60">
-                          <span>Click card to flip</span>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteFlashcard(card.id);
-                            }}
-                            className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  {/* Navigation & Mastery Controls */}
-                  <div className="flex items-center justify-between gap-3">
-                    <button
-                      onClick={() => {
-                        setIsCardFlipped(false);
-                        setCurrentFlashcardIndex(prev => Math.max(0, prev - 1));
-                      }}
-                      disabled={currentFlashcardIndex === 0}
-                      className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 dark:border-transparent dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-300 disabled:opacity-40"
-                    >
-                      Previous
-                    </button>
-
-                    {(() => {
-                      const card = currentHub.flashcards[currentFlashcardIndex];
-                      if (!card) return null;
-                      return (
+                    <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                        {masteredFlashcards}/{totalFlashcards} Mastered ({Math.round((masteredFlashcards / totalFlashcards) * 100)}%)
+                      </span>
+                      {dueFlashcardsCount === 0 && (
                         <button
-                          onClick={() => handleToggleCardMastery(card.id)}
-                          className={`px-5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all ${
-                            card.mastered
-                              ? "bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-rose-950/60 dark:hover:text-rose-300 dark:hover:border-rose-800"
-                              : "keep-white bg-emerald-600 hover:bg-emerald-500 text-white !text-white shadow-lg shadow-emerald-500/20 dark:shadow-emerald-950/40"
+                          type="button"
+                          onClick={handleResetAllFlashcardsDue}
+                          className="text-[11px] font-medium text-violet-700 hover:text-violet-900 dark:text-violet-300 dark:hover:text-violet-200 underline cursor-pointer"
+                        >
+                          Practice All Now
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {displayedFlashcards.length === 0 ? (
+                    <div className="text-center py-14 px-5 border border-emerald-200 dark:border-emerald-800/40 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/15 space-y-3">
+                      <CheckCircle2 className="w-11 h-11 text-emerald-600 dark:text-emerald-400 mx-auto" />
+                      <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                        All Caught Up for Today!
+                      </h4>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 max-w-md mx-auto">
+                        You've completed every flashcard due right now. Cards will automatically return here when their Anki interval arrives.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFlashcardQueueMode("all");
+                            setCurrentFlashcardIndex(0);
+                            setIsCardFlipped(false);
+                          }}
+                          className="keep-white px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white !text-white cursor-pointer"
+                        >
+                          Review All Cards ({totalFlashcards})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleResetAllFlashcardsDue}
+                          className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-xs font-semibold text-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
+                        >
+                          Queue All Due Today
+                        </button>
+                      </div>
+                    </div>
+                  ) : activeFlashcard && (() => {
+                    const card = activeFlashcard;
+                    const badge = formatFlashcardDueBadge(card);
+                    const intervalPreviews = previewSrsIntervals(card, "flashcard");
+
+                    return (
+                      <>
+                        {/* Card Counter */}
+                        <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+                          <span>
+                            {flashcardQueueMode === "due" ? "Due Card" : "Card"} {safeFlashcardIndex + 1} of {displayedFlashcards.length}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {typeof card.srsReps === "number" && card.srsReps > 0 && (
+                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Streak: {card.srsReps}
+                                {typeof card.srsEaseFactor === "number" ? ` · Ease ${card.srsEaseFactor.toFixed(2)}` : ""}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* 3D Flip Card */}
+                        <div
+                          onClick={() => setIsCardFlipped(!isCardFlipped)}
+                          className={`min-h-[260px] p-8 rounded-2xl border cursor-pointer transition-all duration-300 flex flex-col justify-between shadow-lg dark:shadow-2xl relative select-none ${
+                            isCardFlipped
+                              ? "bg-emerald-50/60 border-emerald-400 shadow-emerald-500/10 dark:bg-[#181d33] dark:border-emerald-500/50 dark:shadow-emerald-950/20"
+                              : "bg-white border-violet-200 hover:border-violet-400 dark:bg-[#141727] dark:border-violet-900/40 dark:hover:border-violet-700/60"
                           }`}
                         >
-                          <CheckCircle2 className="w-4 h-4" />
-                          <span>{card.mastered ? "Mark for Review" : "Mark as Mastered"}</span>
-                        </button>
-                      );
-                    })()}
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-mono uppercase font-bold tracking-wider ${
+                              isCardFlipped
+                                ? "bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800"
+                                : "bg-violet-100 text-violet-800 border border-violet-300 dark:bg-violet-950 dark:text-violet-300 dark:border-violet-800"
+                            }`}>
+                              {isCardFlipped ? "ANSWER / BACK" : "QUESTION / FRONT"}
+                            </span>
 
-                    <button
-                      onClick={() => {
-                        setIsCardFlipped(false);
-                        setCurrentFlashcardIndex(prev => Math.min(totalFlashcards - 1, prev + 1));
-                      }}
-                      disabled={currentFlashcardIndex >= totalFlashcards - 1}
-                      className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 dark:border-transparent dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-300 disabled:opacity-40"
-                    >
-                      Next
-                    </button>
-                  </div>
+                            <div className="flex items-center gap-1.5">
+                              <span className={`text-[10px] px-2 py-0.5 rounded font-semibold border ${
+                                badge.tone === "relearn"
+                                  ? "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-700/50"
+                                  : badge.isDue
+                                  ? "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-700/50"
+                                  : "bg-cyan-100 text-cyan-800 border-cyan-300 dark:bg-cyan-950/70 dark:text-cyan-300 dark:border-cyan-700/50"
+                              }`}>
+                                {badge.label}
+                              </span>
+                              {card.mastered && (
+                                <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700 flex items-center gap-1">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>Mastered</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="my-auto py-6 text-center">
+                            <p className="text-lg sm:text-xl font-medium text-slate-900 dark:text-white leading-relaxed whitespace-pre-wrap">
+                              {isCardFlipped ? card.back : card.front}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center justify-between text-xs text-slate-500 pt-3 border-t border-slate-200 dark:border-slate-800/60">
+                            <span>
+                              {isCardFlipped
+                                ? "Rate recall below (keys 1–4) or click to flip back"
+                                : "Click card or press Space to reveal answer"}
+                            </span>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteFlashcard(card.id);
+                              }}
+                              className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Anki 4-Button Rating Bar (when flipped) or Flip Prompt */}
+                        {isCardFlipped ? (
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => handleRateFlashcard(card.id, "again")}
+                                className="px-3 py-2.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-900 dark:border-rose-700/50 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-200 flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
+                              >
+                                <span className="text-xs font-bold">1 · Again</span>
+                                <span className="text-[11px] font-mono opacity-80">{intervalPreviews.again}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleRateFlashcard(card.id, "hard")}
+                                className="px-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 dark:text-amber-200 flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
+                              >
+                                <span className="text-xs font-bold">2 · Hard</span>
+                                <span className="text-[11px] font-mono opacity-80">{intervalPreviews.hard}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleRateFlashcard(card.id, "good")}
+                                className="px-3 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 dark:border-emerald-700/50 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 dark:text-emerald-200 flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
+                              >
+                                <span className="text-xs font-bold">3 · Good</span>
+                                <span className="text-[11px] font-mono opacity-80">{intervalPreviews.good}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleRateFlashcard(card.id, "easy")}
+                                className="px-3 py-2.5 rounded-xl border border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-900 dark:border-cyan-700/50 dark:bg-cyan-950/50 dark:hover:bg-cyan-900/60 dark:text-cyan-200 flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
+                              >
+                                <span className="text-xs font-bold">4 · Easy</span>
+                                <span className="text-[11px] font-mono opacity-80">{intervalPreviews.easy}</span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex justify-center">
+                            <button
+                              type="button"
+                              onClick={() => setIsCardFlipped(true)}
+                              className="keep-white px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white !text-white shadow-md shadow-violet-500/20 dark:shadow-violet-950/40 inline-flex items-center gap-2 cursor-pointer"
+                            >
+                              <RotateCw className="w-3.5 h-3.5" />
+                              <span>Show Answer (Space)</span>
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Navigation & Manual Mastery Fallback Controls */}
+                        <div className="flex items-center justify-between gap-3 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsCardFlipped(false);
+                              setCurrentFlashcardIndex(prev => Math.max(0, prev - 1));
+                            }}
+                            disabled={safeFlashcardIndex === 0}
+                            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 dark:border-transparent dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
+                          >
+                            Previous
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCardMastery(card.id)}
+                            className={`px-4 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
+                              card.mastered
+                                ? "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700/50"
+                                : "bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800 dark:border-slate-700 dark:text-slate-300"
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{card.mastered ? "Reset Mastered" : "Instant Master"}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsCardFlipped(false);
+                              setCurrentFlashcardIndex(prev => Math.min(displayedFlashcards.length - 1, prev + 1));
+                            }}
+                            disabled={safeFlashcardIndex >= displayedFlashcards.length - 1}
+                            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 dark:border-transparent dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
+                          >
+                            Next
+                          </button>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               )}
             </div>
@@ -6100,7 +6480,9 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                     <span className="text-xs font-semibold uppercase">Flashcards</span>
                   </div>
                   <p className="text-2xl font-bold text-slate-900 dark:text-white">{masteredFlashcards}/{totalFlashcards}</p>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block">Cards mastered</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block">
+                    Cards mastered{dueFlashcardsCount > 0 ? ` · ${dueFlashcardsCount} due` : " · All due done"}
+                  </span>
                 </div>
               </div>
 

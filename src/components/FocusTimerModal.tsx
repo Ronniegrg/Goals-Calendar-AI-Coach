@@ -20,6 +20,8 @@ import {
   Check,
   Radio,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   ListOrdered,
   Trash2,
   Sliders,
@@ -56,8 +58,16 @@ import {
   GripVertical,
   ArrowRight
 } from "lucide-react";
-import { SessionSubStep, CustomSessionTemplate, Goal, CalendarEvent, GoalKnowledgeHub, StudyArtifactNote, KnowledgeTestArtifact, KnowledgeQuestion, GoalStepType, ReadingRecommendationItem } from "../types";
+import { SessionSubStep, CustomSessionTemplate, Goal, CalendarEvent, GoalKnowledgeHub, StudyArtifactNote, KnowledgeTestArtifact, KnowledgeQuestion, GoalStepType, ReadingRecommendationItem, SrsRating } from "../types";
 import { isStepActive, isKnowledgeTesterStep, reorderSteps, subTaskToSessionSubStep } from "../lib/stepOrdering";
+import {
+  applySrsRatingToReadingLink,
+  formatReadingDueBadge,
+  isFlashcardDue,
+  isReadingLinkDue,
+  previewSrsIntervals,
+  sortReadingLinksForStudy
+} from "../lib/spacedRepetition";
 import { soundscapeEngine, SoundscapeType } from "../lib/soundscapes";
 import { GoalKnowledgeHubModal } from "./GoalKnowledgeHubModal";
 import {
@@ -498,6 +508,7 @@ export function triggerFocusTimer(params: {
   color?: string;
   previousSessionNote?: string;
   subSteps?: SessionSubStep[];
+  initialStepId?: string;
   autoStart?: boolean;
   openModal?: boolean;
 }) {
@@ -727,6 +738,7 @@ export default function FocusTimerModal({
   const [showKnowledgeHubModal, setShowKnowledgeHubModal] = useState(false);
   const [knowledgeHubInitialTab, setKnowledgeHubInitialTab] = useState<"notes" | "tester" | "flashcards" | "overview">("notes");
   const [knowledgeHubInitialNoteId, setKnowledgeHubInitialNoteId] = useState<string | null>(null);
+  const [showAnkiQueue, setShowAnkiQueue] = useState(false);
 
   // Embedded Self Test Step Runner State
   const [showSelfTestPanel, setShowSelfTestPanel] = useState(false);
@@ -880,6 +892,9 @@ export default function FocusTimerModal({
 
   const manualStepJumpRef = useRef<boolean>(false);
 
+  const goalsRef = useRef(goals);
+  goalsRef.current = goals;
+
   const onCompleteRef = useRef(onCompleteSession);
   onCompleteRef.current = onCompleteSession;
 
@@ -915,6 +930,42 @@ export default function FocusTimerModal({
     return goals.find(g => g.id === timerState.goalId || g.name.toLowerCase() === timerState.title.toLowerCase());
   }, [goals, timerState?.goalId, timerState?.title]);
 
+  // Keep open/paused timer subSteps synchronized with latest activeGoal step carryover notes
+  useEffect(() => {
+    if (!activeGoal) return;
+    const goalPool = [...(activeGoal.subtasks || []), ...(activeGoal.subSteps || [])];
+    if (goalPool.length === 0) return;
+
+    setTimerState((prev) => {
+      if (!prev || !prev.subSteps || prev.subSteps.length === 0) return prev;
+      let changed = false;
+      const syncedSteps = prev.subSteps.map((s) => {
+        const normTitle = s.title.trim().toLowerCase();
+        const match = goalPool.find(
+          g => g.id === s.id || (normTitle && g.title.trim().toLowerCase() === normTitle)
+        );
+        if (!match) return s;
+        const nextNote = match.carryoverNote;
+        const nextDate = match.carryoverNoteDate;
+        if (nextNote !== s.carryoverNote || nextDate !== s.carryoverNoteDate) {
+          changed = true;
+          return {
+            ...s,
+            carryoverNote: nextNote,
+            carryoverNoteDate: nextDate
+          };
+        }
+        return s;
+      });
+      if (!changed) return prev;
+      const nextState = { ...prev, subSteps: syncedSteps };
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
+      } catch {}
+      return nextState;
+    });
+  }, [activeGoal]);
+
   const incompleteChapters = useMemo(() => {
     return activeGoal?.chapters?.filter(c => !c.completed) || [];
   }, [activeGoal?.chapters]);
@@ -945,10 +996,17 @@ export default function FocusTimerModal({
 
   const loginStudyLinks = useMemo(() => {
     if (!activeGoal?.knowledgeHub?.notes) return [];
-    return activeGoal.knowledgeHub.notes.filter(
-      n => n.category === "url" && n.url && isSafeHttpUrl(n.url) && (n.requiresLogin || n.isReadingAssignment)
+    return sortReadingLinksForStudy(
+      activeGoal.knowledgeHub.notes.filter(
+        n => n.category === "url" && n.url && isSafeHttpUrl(n.url) && (n.requiresLogin || n.isReadingAssignment || n.linkSubtype === "website_reading")
+      )
     );
   }, [activeGoal?.knowledgeHub?.notes]);
+
+  const dueFlashcardsCount = useMemo(() => {
+    const cards = activeGoal?.knowledgeHub?.flashcards || [];
+    return cards.filter(c => isFlashcardDue(c)).length;
+  }, [activeGoal?.knowledgeHub?.flashcards]);
 
   const persistGoalKnowledgeHub = (goalId: string, updatedHub: GoalKnowledgeHub) => {
     if (onUpdateGoalKnowledgeHub) {
@@ -964,17 +1022,29 @@ export default function FocusTimerModal({
     } catch {}
   };
 
+  const handleRateLiveReadingLink = (noteId: string, rating: SrsRating) => {
+    if (!activeGoal?.knowledgeHub) return;
+    const updatedNotes = activeGoal.knowledgeHub.notes.map(n =>
+      n.id === noteId ? applySrsRatingToReadingLink(n, rating) : n
+    );
+    persistGoalKnowledgeHub(activeGoal.id, {
+      ...activeGoal.knowledgeHub,
+      notes: updatedNotes
+    });
+  };
+
   const handleToggleLiveLinkAssignment = (noteId: string) => {
     if (!activeGoal?.knowledgeHub) return;
     const nowIso = new Date().toISOString();
     const updatedNotes = activeGoal.knowledgeHub.notes.map(n => {
       if (n.id !== noteId) return n;
-      const nextDone = !n.reviewCompleted;
+      if (isReadingLinkDue(n)) {
+        return applySrsRatingToReadingLink(n, "good");
+      }
       return {
         ...n,
-        reviewCompleted: nextDone,
-        lastStudiedAt: nextDone ? nowIso : n.lastStudiedAt,
-        studyCount: nextDone ? (n.studyCount || 0) + 1 : n.studyCount,
+        reviewCompleted: false,
+        nextReviewAt: nowIso,
         updatedAt: nowIso
       };
     });
@@ -992,7 +1062,7 @@ export default function FocusTimerModal({
         title: n.title,
         url: n.url!,
         requiresLogin: Boolean(n.requiresLogin),
-        reviewCompleted: Boolean(n.reviewCompleted),
+        reviewCompleted: !isReadingLinkDue(n),
         studyCount: n.studyCount || 0
       }));
     if (activeGoal?.resourceLink && isSafeHttpUrl(activeGoal.resourceLink)) {
@@ -2098,10 +2168,21 @@ export default function FocusTimerModal({
         detail.goalId,
         detail.title,
         durationMinutes,
-        goals
+        goalsRef.current
       );
 
-      setBottomNoteTargetStepId("");
+      const computeStepJumpSec = (stepsList?: SessionSubStep[], targetStepId?: string): number => {
+        if (!targetStepId || !stepsList || stepsList.length === 0) return 0;
+        const activeOnly = stepsList.filter(s => isStepActive(s));
+        let offset = 0;
+        for (const st of activeOnly) {
+          if (st.id === targetStepId) return offset;
+          offset += Math.max(1, Number(st.durationMinutes) || 10) * 60;
+        }
+        return 0;
+      };
+
+      setBottomNoteTargetStepId(detail.initialStepId || "");
       setEditingStepNoteId(null);
       setBottomStepSavedToast(null);
 
@@ -2117,8 +2198,11 @@ export default function FocusTimerModal({
         if (!wantsExplicitFreshStart && matchesCurrent && prev && prev.timeRemaining < prev.totalSec && !prev.isCompleted) {
           const now = Date.now();
           const isRunning = shouldAutoStart ? true : prev.isRunning;
-          const targetEndTime = isRunning 
-            ? (prev.targetEndTime || (now + prev.timeRemaining * 1000))
+          const nextSteps = resolvedSteps || detail.subSteps || prev.subSteps;
+          const jumpSec = detail.initialStepId ? computeStepJumpSec(nextSteps, detail.initialStepId) : -1;
+          const nextRemaining = jumpSec >= 0 ? Math.max(1, prev.totalSec - jumpSec) : prev.timeRemaining;
+          const targetEndTime = isRunning
+            ? (jumpSec >= 0 ? (now + nextRemaining * 1000) : (prev.targetEndTime || (now + nextRemaining * 1000)))
             : prev.targetEndTime;
           const startedAt = prev.startedAt || (isRunning ? now : null);
 
@@ -2127,10 +2211,11 @@ export default function FocusTimerModal({
             isOpen: openModal ? true : prev.isOpen,
             isMinimized: openModal ? false : prev.isMinimized,
             isRunning,
+            timeRemaining: nextRemaining,
             targetEndTime,
             startedAt,
             previousSessionNote: detail.previousSessionNote !== undefined ? detail.previousSessionNote : prev.previousSessionNote,
-            subSteps: resolvedSteps || detail.subSteps || prev.subSteps
+            subSteps: nextSteps
           };
           localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
           return updated;
@@ -2140,7 +2225,9 @@ export default function FocusTimerModal({
         const now = Date.now();
 
         if (saved && saved.timeRemaining > 0 && saved.timeRemaining < saved.totalSec) {
-          const remaining = saved.timeRemaining;
+          const nextSteps = resolvedSteps || saved.subSteps || detail.subSteps;
+          const jumpSec = detail.initialStepId ? computeStepJumpSec(nextSteps, detail.initialStepId) : -1;
+          const remaining = jumpSec >= 0 ? Math.max(1, saved.totalSec - jumpSec) : saved.timeRemaining;
           const isRunning = shouldAutoStart;
           const targetEndTime = isRunning ? now + remaining * 1000 : null;
           const startedAt = isRunning ? now : null;
@@ -2148,7 +2235,7 @@ export default function FocusTimerModal({
           const restoredTimer: ActiveTimerData = {
             title: saved.title || detail.title || "Focus Session",
             totalSec: saved.totalSec,
-            timeRemaining: saved.timeRemaining,
+            timeRemaining: remaining,
             targetEndTime,
             startedAt,
             lastPausedAt: null,
@@ -2162,7 +2249,7 @@ export default function FocusTimerModal({
             sessionTakeawayNote: saved.sessionTakeawayNote || "",
             isMinimized: !openModal,
             isOpen: openModal,
-            subSteps: resolvedSteps || saved.subSteps || detail.subSteps,
+            subSteps: nextSteps,
             sessionStartedAt: saved.sessionStartedAt || now,
             savedNoteStepKeys: saved.savedNoteStepKeys || []
           };
@@ -2171,7 +2258,10 @@ export default function FocusTimerModal({
         }
 
         const isRunning = shouldAutoStart;
-        const targetEndTime = isRunning ? now + initialSec * 1000 : null;
+        const freshSteps = resolvedSteps || detail.subSteps;
+        const jumpSec = computeStepJumpSec(freshSteps, detail.initialStepId);
+        const startRemainingSec = jumpSec > 0 ? Math.max(1, initialSec - jumpSec) : initialSec;
+        const targetEndTime = isRunning ? now + startRemainingSec * 1000 : null;
         const startedAt = isRunning ? now : null;
 
         // Auto-resolve eventId if not explicitly provided, but matching today's scheduled session
@@ -2211,7 +2301,7 @@ export default function FocusTimerModal({
         const newTimer: ActiveTimerData = {
           title: detail.title || "Focus Session",
           totalSec: initialSec,
-          timeRemaining: initialSec,
+          timeRemaining: startRemainingSec,
           targetEndTime,
           startedAt,
           lastPausedAt: null,
@@ -2225,7 +2315,7 @@ export default function FocusTimerModal({
           sessionTakeawayNote: "",
           isMinimized: !openModal,
           isOpen: openModal,
-          subSteps: resolvedSteps || detail.subSteps,
+          subSteps: freshSteps,
           sessionStartedAt: now,
           savedNoteStepKeys: []
         };
@@ -2658,19 +2748,6 @@ export default function FocusTimerModal({
           completedSessionStartedAt = prev.sessionStartedAt || prev.startedAt || undefined;
           finishedTitle = prev.title;
 
-          const savedSet = new Set(completedSavedStepKeys.map(k => k.toLowerCase()));
-          const startMs = completedSessionStartedAt || 0;
-          const cleanedSubSteps = prev.subSteps?.map(s => {
-            const normKey = `title:${s.title.trim().toLowerCase()}`;
-            const noteMs = s.carryoverNoteDate ? new Date(s.carryoverNoteDate).getTime() : 0;
-            const kept = Boolean(
-              s.carryoverNote &&
-              s.carryoverNote.trim() &&
-              (savedSet.has(s.id.toLowerCase()) || savedSet.has(normKey) || (startMs > 0 && noteMs >= startMs))
-            );
-            return kept ? s : { ...s, carryoverNote: undefined, carryoverNoteDate: undefined };
-          });
-
           const completedState: ActiveTimerData = {
             ...prev,
             timeRemaining: 0,
@@ -2679,7 +2756,7 @@ export default function FocusTimerModal({
             isCompletionLogged: true,
             isOpen: true,
             isMinimized: false,
-            subSteps: cleanedSubSteps
+            subSteps: prev.subSteps
           };
           localStorage.setItem(STORAGE_KEY, JSON.stringify(completedState));
           clearSavedProgress(prev.goalId, prev.eventId, prev.title);
@@ -3410,7 +3487,7 @@ export default function FocusTimerModal({
   };
 
   const handleDraftAddSelfTestPhase = () => {
-    const pendingLoginLink = loginStudyLinks.find(l => !l.reviewCompleted) || loginStudyLinks[0] || goalLinkOptions[0];
+    const pendingLoginLink = loginStudyLinks.find(l => isReadingLinkDue(l)) || loginStudyLinks[0] || goalLinkOptions[0];
     setDraftSubSteps((prev) => [
       ...prev,
       {
@@ -4138,90 +4215,168 @@ export default function FocusTimerModal({
           </div>
         )}
 
-        {/* Study & Review Assignment Links Banner */}
-        {loginStudyLinks.length > 0 && (() => {
-          const pendingLinksCount = loginStudyLinks.filter(l => !l.reviewCompleted).length;
+        {/* Study & Review Assignment Links + Anki Flashcards Banner (Collapsible) */}
+        {(loginStudyLinks.length > 0 || dueFlashcardsCount > 0) && (() => {
+          const pendingLinksCount = loginStudyLinks.filter(l => isReadingLinkDue(l)).length;
           return (
-            <div className="mb-3 p-3 bg-cyan-950/35 border border-cyan-500/35 rounded-xl text-xs space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2 min-w-0">
-                  <Link2 className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="font-semibold text-cyan-200">
-                        Study &amp; Review {loginStudyLinks.length === 1 ? "Assignment" : "Assignments"}
-                      </p>
+            <div className="mb-3 rounded-xl bg-cyan-50/90 border border-cyan-200 dark:bg-cyan-950/35 dark:border-cyan-500/35 text-xs overflow-hidden transition-colors">
+              <div className="px-3 py-2.5 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAnkiQueue(prev => !prev)}
+                  aria-expanded={showAnkiQueue}
+                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer group"
+                >
+                  <Link2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                  <div className="flex items-center gap-2 flex-wrap min-w-0">
+                    <span className="font-semibold text-cyan-950 dark:text-cyan-200 truncate">
+                      Anki Study &amp; Reading Queue
+                    </span>
+                    {loginStudyLinks.length > 0 && (
                       <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
                         pendingLinksCount > 0
-                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                          : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                          ? "bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/30"
+                          : "bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30"
                       }`}>
-                        {pendingLinksCount > 0 ? `${pendingLinksCount} to study` : "All studied ✓"}
+                        {pendingLinksCount > 0 ? `${pendingLinksCount} ${pendingLinksCount === 1 ? "link" : "links"} due` : "All links caught up ✓"}
                       </span>
-                    </div>
-                    <p className="text-[11px] text-slate-300 mt-0.5">
-                      Assigned {loginStudyLinks.length === 1 ? "link" : "links"} — open to read/study, then check off:
-                    </p>
+                    )}
+                    {dueFlashcardsCount > 0 && activeGoal && (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setKnowledgeHubInitialTab("flashcards");
+                          setShowKnowledgeHubModal(true);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setKnowledgeHubInitialTab("flashcards");
+                            setShowKnowledgeHubModal(true);
+                          }
+                        }}
+                        className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:hover:bg-emerald-500/30 dark:text-emerald-200 dark:border-emerald-400/35 cursor-pointer transition-colors"
+                      >
+                        ⚡ {dueFlashcardsCount} flashcards due ↗
+                      </span>
+                    )}
                   </div>
-                </div>
-                {activeGoal && (
-                  <button
-                    type="button"
-                    onClick={() => setShowKnowledgeHubModal(true)}
-                    className="text-[11px] font-medium text-cyan-300 hover:text-cyan-200 whitespace-nowrap shrink-0 underline cursor-pointer"
-                  >
-                    Open Hub
-                  </button>
-                )}
-              </div>
+                </button>
 
-              <div className="space-y-1.5">
-                {loginStudyLinks.map(linkNote => (
-                  <div
-                    key={linkNote.id}
-                    className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border transition-colors ${
-                      linkNote.reviewCompleted
-                        ? "bg-emerald-950/25 border-emerald-700/30"
-                        : "bg-slate-900/70 border-cyan-500/25"
-                    }`}
-                  >
+                <div className="flex items-center gap-2 shrink-0">
+                  {activeGoal && (
                     <button
                       type="button"
-                      onClick={() => handleToggleLiveLinkAssignment(linkNote.id)}
-                      className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
-                      title={linkNote.reviewCompleted ? "Click to assign for review again" : "Mark assignment as studied"}
+                      onClick={() => {
+                        setKnowledgeHubInitialTab(dueFlashcardsCount > 0 && pendingLinksCount === 0 ? "flashcards" : "notes");
+                        setShowKnowledgeHubModal(true);
+                      }}
+                      className="text-[11px] font-medium text-cyan-700 hover:text-cyan-900 dark:text-cyan-300 dark:hover:text-cyan-200 whitespace-nowrap underline cursor-pointer"
                     >
-                      <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors ${
-                        linkNote.reviewCompleted
-                          ? "bg-emerald-500 border-emerald-500 text-white"
-                          : "border-cyan-400/60 group-hover:border-cyan-300"
-                      }`}>
-                        {linkNote.reviewCompleted && <Check className="w-3 h-3" />}
-                      </span>
-                      <span className={`text-[11px] font-medium truncate ${
-                        linkNote.reviewCompleted ? "line-through text-slate-400" : "text-slate-100"
-                      }`}>
-                        {linkNote.title}
-                      </span>
-                      {(linkNote.studyCount || 0) > 0 && (
-                        <span className="text-[10px] text-slate-400 shrink-0 tabular-nums">
-                          ({linkNote.studyCount}x)
-                        </span>
-                      )}
+                      Open Hub
                     </button>
-
-                    <a
-                      href={linkNote.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
-                    >
-                      <span>{linkNote.reviewCompleted ? "Review" : linkNote.linkSubtype === "website_reading" ? "Go read" : "Go study"}</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </a>
-                  </div>
-                ))}
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowAnkiQueue(prev => !prev)}
+                    aria-label={showAnkiQueue ? "Collapse Anki Study & Reading Queue" : "Expand Anki Study & Reading Queue"}
+                    className="p-1 rounded-lg text-cyan-700 hover:bg-cyan-200/60 dark:text-cyan-300 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    {showAnkiQueue ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
               </div>
+
+              {showAnkiQueue && loginStudyLinks.length > 0 && (
+                <div className="px-3 pb-3 pt-1.5 border-t border-cyan-200/80 dark:border-cyan-500/20 space-y-2 animate-fade-in">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Open a reading/study link, then rate recall (Again / Hard / Good / Easy) to schedule its next review:
+                  </p>
+                  <div className="space-y-1.5">
+                    {loginStudyLinks.map(linkNote => {
+                      const dueBadge = formatReadingDueBadge(linkNote);
+                      const previews = previewSrsIntervals(linkNote, "reading");
+                      return (
+                        <div
+                          key={linkNote.id}
+                          className={`px-2.5 py-2 rounded-lg border transition-colors space-y-1.5 ${
+                            !dueBadge.isDue
+                              ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/25 dark:border-emerald-700/30"
+                              : "bg-white border-cyan-200 dark:bg-slate-900/70 dark:border-cyan-500/25"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleLiveLinkAssignment(linkNote.id)}
+                              className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
+                              title={!dueBadge.isDue ? "Click to queue for reading now" : "Mark read (Good)"}
+                            >
+                              <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors ${
+                                !dueBadge.isDue
+                                  ? "keep-white bg-emerald-600 border-emerald-600 text-white !text-white dark:bg-emerald-500 dark:border-emerald-500"
+                                  : "border-cyan-500 group-hover:border-cyan-600 dark:border-cyan-400/60 dark:group-hover:border-cyan-300"
+                              }`}>
+                                {!dueBadge.isDue && <Check className="w-3 h-3" />}
+                              </span>
+                              <span className={`text-[11px] font-medium truncate ${
+                                !dueBadge.isDue ? "line-through text-slate-400" : "text-slate-900 dark:text-slate-100"
+                              }`}>
+                                {linkNote.title}
+                              </span>
+                              <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                                !dueBadge.isDue
+                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                                  : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                              }`}>
+                                {dueBadge.label}
+                              </span>
+                            </button>
+
+                            <a
+                              href={linkNote.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="keep-white inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
+                            >
+                              <span>{!dueBadge.isDue ? "Review" : linkNote.linkSubtype === "website_reading" ? "Go read" : "Go study"}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1 pl-6">
+                            {(
+                              [
+                                { key: "again", label: "Again", cls: "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 dark:border-rose-500/35 dark:text-rose-200" },
+                                { key: "hard", label: "Hard", cls: "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 dark:border-amber-500/35 dark:text-amber-200" },
+                                { key: "good", label: "Good", cls: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 dark:border-emerald-500/35 dark:text-emerald-200" },
+                                { key: "easy", label: "Easy", cls: "bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-800 dark:bg-cyan-500/15 dark:hover:bg-cyan-500/25 dark:border-cyan-500/35 dark:text-cyan-200" }
+                              ] as const
+                            ).map(btn => (
+                              <button
+                                key={btn.key}
+                                type="button"
+                                onClick={() => handleRateLiveReadingLink(linkNote.id, btn.key)}
+                                className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${btn.cls}`}
+                              >
+                                <span>{btn.label}</span>
+                                <span className="opacity-75 font-mono">{previews[btn.key]}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           );
         })()}
@@ -5266,6 +5421,75 @@ export default function FocusTimerModal({
               </div>
             </div>
 
+            {/* Where You Left Off: Prominent Callout for ANY Step Carryover Notes */}
+            {(() => {
+              const notedSteps = subStepsWithOffsets.filter(
+                s => s.carryoverNote && s.carryoverNote.trim().length > 0
+              );
+              if (notedSteps.length === 0) return null;
+              return (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                      <StickyNote className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Where You Left Off ({notedSteps.length} Step {notedSteps.length === 1 ? "Note" : "Notes"})</span>
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 max-h-32 overflow-y-auto pr-0.5">
+                    {notedSteps.map((ns) => {
+                      const isCurrentPhase = activeStepInfo?.id === ns.id;
+                      return (
+                        <div
+                          key={`where_left_off_${ns.id}`}
+                          className={`px-2 py-1.5 rounded-lg border flex items-start justify-between gap-2 text-[11px] ${
+                            isCurrentPhase
+                              ? "bg-amber-500/15 border-amber-400/50"
+                              : "bg-black/30 border-amber-500/20"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-200 font-mono text-[9px] font-bold">
+                                Step {ns.index + 1}
+                              </span>
+                              <span className="font-bold text-slate-100 truncate">{ns.title}</span>
+                            </div>
+                            <p className="italic text-amber-100/95 leading-snug break-words">
+                              "{ns.carryoverNote}"
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingStepNoteId(ns.id);
+                                setEditingStepNoteText(ns.carryoverNote || "");
+                                handleJumpToSubStep(ns.index);
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-amber-200 text-[9px] font-bold cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            {!isCurrentPhase && (
+                              <button
+                                type="button"
+                                onClick={() => handleJumpToSubStep(ns.index)}
+                                className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[9px] font-bold cursor-pointer flex items-center gap-0.5"
+                                title={`Jump directly to Step ${ns.index + 1}`}
+                              >
+                                <span>Jump</span>
+                                <ChevronRight className="w-2.5 h-2.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Active Phase Focus Pill Banner */}
             {(() => {
               const isSelfTestPhase = isKnowledgeTesterStep(activeStepInfo);
@@ -5280,7 +5504,8 @@ export default function FocusTimerModal({
                     title: stepLinkTitle,
                     url: stepLinkUrl,
                     isSavedNote: Boolean(assignedNoteObj),
-                    reviewCompleted: assignedNoteObj ? Boolean(assignedNoteObj.reviewCompleted) : Boolean(reviewedCustomStepLinkIds[activeStepInfo.id]),
+                    noteObj: assignedNoteObj,
+                    reviewCompleted: assignedNoteObj ? !isReadingLinkDue(assignedNoteObj) : Boolean(reviewedCustomStepLinkIds[activeStepInfo.id]),
                     studyCount: assignedNoteObj?.studyCount || 0
                   }]
                 : loginStudyLinks.map(l => ({
@@ -5288,7 +5513,8 @@ export default function FocusTimerModal({
                     title: l.title,
                     url: l.url!,
                     isSavedNote: true,
-                    reviewCompleted: Boolean(l.reviewCompleted),
+                    noteObj: l,
+                    reviewCompleted: !isReadingLinkDue(l),
                     studyCount: l.studyCount || 0
                   }));
 
@@ -5411,6 +5637,60 @@ export default function FocusTimerModal({
                     </div>
                   </div>
 
+                  {/* Active Step Inline Note Editor or Saved Note Callout (right under Active Phase Header) */}
+                  {editingStepNoteId === activeStepInfo.id ? (
+                    <div className="space-y-1.5 pt-1.5 border-t border-white/10">
+                      <textarea
+                        rows={2}
+                        autoFocus
+                        value={editingStepNoteText}
+                        onChange={(e) => setEditingStepNoteText(e.target.value)}
+                        placeholder={`Where to pick up next time for "${activeStepInfo.title}"...`}
+                        className="w-full text-[11px] p-2 rounded-lg bg-slate-950/80 border border-amber-500/45 text-amber-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        {activeStepInfo.carryoverNote ? (
+                          <button
+                            type="button"
+                            onClick={() => handleSaveModalStepNote(activeStepInfo.id, activeStepInfo.title, "")}
+                            className="text-[10px] font-semibold text-rose-400 hover:text-rose-300 cursor-pointer"
+                          >
+                            Clear Note
+                          </button>
+                        ) : <span />}
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingStepNoteId(null)}
+                            className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-white cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveModalStepNote(activeStepInfo.id, activeStepInfo.title, editingStepNoteText)}
+                            className="px-2.5 py-0.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>Save Step Note</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : activeStepInfo.carryoverNote ? (
+                    <div
+                      onClick={() => {
+                        setEditingStepNoteId(activeStepInfo.id);
+                        setEditingStepNoteText(activeStepInfo.carryoverNote || "");
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200/95 flex items-start justify-between gap-2 cursor-pointer hover:bg-amber-500/15 transition"
+                      title="Click to edit carryover note for this step"
+                    >
+                      <span className="italic leading-snug break-words">📝 "{activeStepInfo.carryoverNote}"</span>
+                      <span className="text-[9px] text-amber-300 underline font-bold shrink-0">Edit</span>
+                    </div>
+                  ) : null}
+
                   {/* Embedded Self Test Step Runner (Login Link Review + Material MCQs) */}
                   {isSelfTestPhase && showSelfTestPanel && (
                     <div className="pt-2 border-t border-violet-500/25 space-y-3 animate-fade-in">
@@ -5424,52 +5704,88 @@ export default function FocusTimerModal({
                             </span>
                           </div>
                           <div className="space-y-1.5">
-                            {linksToPrompt.map(lk => (
+                            {linksToPrompt.map(lk => {
+                              const dueBadge = lk.noteObj ? formatReadingDueBadge(lk.noteObj) : null;
+                              const previews = lk.noteObj ? previewSrsIntervals(lk.noteObj, "reading") : null;
+                              return (
                               <div
                                 key={lk.id}
-                                className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] ${
+                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] space-y-1.5 ${
                                   lk.reviewCompleted
                                     ? "bg-emerald-950/25 border-emerald-700/35"
                                     : "bg-slate-900/75 border-cyan-500/25"
                                 }`}
                               >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (lk.isSavedNote) {
-                                      handleToggleLiveLinkAssignment(lk.id);
-                                    } else {
-                                      setReviewedCustomStepLinkIds(prev => ({
-                                        ...prev,
-                                        [activeStepInfo.id]: !prev[activeStepInfo.id]
-                                      }));
-                                    }
-                                  }}
-                                  className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
-                                >
-                                  <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
-                                    lk.reviewCompleted
-                                      ? "bg-emerald-500 border-emerald-500 text-white"
-                                      : "border-cyan-400/60 group-hover:border-cyan-300"
-                                  }`}>
-                                    {lk.reviewCompleted && <Check className="w-3 h-3" />}
-                                  </span>
-                                  <span className={`font-medium truncate ${
-                                    lk.reviewCompleted ? "line-through text-slate-400" : "text-slate-100"
-                                  }`}>
-                                    {lk.title}
-                                  </span>
-                                </button>
-                                <a
-                                  href={lk.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-semibold whitespace-nowrap shrink-0"
-                                >
-                                  <span>{lk.reviewCompleted ? "Reviewed ↗" : "Go read / review ↗"}</span>
-                                </a>
+                                <div className="flex items-center justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (lk.isSavedNote) {
+                                        handleToggleLiveLinkAssignment(lk.id);
+                                      } else {
+                                        setReviewedCustomStepLinkIds(prev => ({
+                                          ...prev,
+                                          [activeStepInfo.id]: !prev[activeStepInfo.id]
+                                        }));
+                                      }
+                                    }}
+                                    className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
+                                  >
+                                    <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                                      lk.reviewCompleted
+                                        ? "bg-emerald-500 border-emerald-500 text-white"
+                                        : "border-cyan-400/60 group-hover:border-cyan-300"
+                                    }`}>
+                                      {lk.reviewCompleted && <Check className="w-3 h-3" />}
+                                    </span>
+                                    <span className={`font-medium truncate ${
+                                      lk.reviewCompleted ? "line-through text-slate-400" : "text-slate-100"
+                                    }`}>
+                                      {lk.title}
+                                    </span>
+                                    {dueBadge && (
+                                      <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                                        !dueBadge.isDue ? "bg-emerald-500/20 text-emerald-300" : "bg-amber-500/20 text-amber-300"
+                                      }`}>
+                                        {dueBadge.label}
+                                      </span>
+                                    )}
+                                  </button>
+                                  <a
+                                    href={lk.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-semibold whitespace-nowrap shrink-0"
+                                  >
+                                    <span>{lk.reviewCompleted ? "Reviewed ↗" : "Go read / review ↗"}</span>
+                                  </a>
+                                </div>
+
+                                {lk.isSavedNote && previews && (
+                                  <div className="flex flex-wrap items-center gap-1 pl-6">
+                                    {(
+                                      [
+                                        { key: "again", label: "Again", cls: "bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/35 text-rose-200" },
+                                        { key: "hard", label: "Hard", cls: "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-200" },
+                                        { key: "good", label: "Good", cls: "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-200" },
+                                        { key: "easy", label: "Easy", cls: "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/35 text-cyan-200" }
+                                      ] as const
+                                    ).map(btn => (
+                                      <button
+                                        key={btn.key}
+                                        type="button"
+                                        onClick={() => handleRateLiveReadingLink(lk.id, btn.key)}
+                                        className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${btn.cls}`}
+                                      >
+                                        <span>{btn.label}</span>
+                                        <span className="opacity-75 font-mono">{previews[btn.key]}</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         </div>
                       )}
@@ -5936,59 +6252,7 @@ export default function FocusTimerModal({
                     </div>
                   )}
 
-                  {/* Active Step Inline Note Editor or Saved Note Callout */}
-                  {editingStepNoteId === activeStepInfo.id ? (
-                    <div className="space-y-1.5 pt-1.5 border-t border-white/10">
-                      <textarea
-                        rows={2}
-                        autoFocus
-                        value={editingStepNoteText}
-                        onChange={(e) => setEditingStepNoteText(e.target.value)}
-                        placeholder={`Session carryover note for "${activeStepInfo.title}"...`}
-                        className="w-full text-[11px] p-2 rounded-lg bg-slate-950/80 border border-amber-500/45 text-amber-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
-                      />
-                      <div className="flex items-center justify-between gap-2">
-                        {activeStepInfo.carryoverNote ? (
-                          <button
-                            type="button"
-                            onClick={() => handleSaveModalStepNote(activeStepInfo.id, activeStepInfo.title, "")}
-                            className="text-[10px] font-semibold text-rose-400 hover:text-rose-300 cursor-pointer"
-                          >
-                            Clear Note
-                          </button>
-                        ) : <span />}
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setEditingStepNoteId(null)}
-                            className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-white cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSaveModalStepNote(activeStepInfo.id, activeStepInfo.title, editingStepNoteText)}
-                            className="px-2.5 py-0.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-                          >
-                            <Check className="w-3 h-3" />
-                            <span>Save Step Note</span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ) : activeStepInfo.carryoverNote ? (
-                    <div
-                      onClick={() => {
-                        setEditingStepNoteId(activeStepInfo.id);
-                        setEditingStepNoteText(activeStepInfo.carryoverNote || "");
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200/95 flex items-start justify-between gap-2 cursor-pointer hover:bg-amber-500/15 transition"
-                      title="Click to edit carryover note for this step"
-                    >
-                      <span className="italic leading-snug break-words">📝 "{activeStepInfo.carryoverNote}"</span>
-                      <span className="text-[9px] text-amber-300 underline font-bold shrink-0">Edit</span>
-                    </div>
-                  ) : null}
+                  {/* Active Step Inline Note Editor moved above Self-Test Panel */}
                 </div>
               );
             })()}
@@ -6050,14 +6314,15 @@ export default function FocusTimerModal({
                                 setEditingStepNoteText(step.carryoverNote || "");
                               }
                             }}
-                            className={`p-1 rounded transition cursor-pointer ${
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer flex items-center gap-1 ${
                               step.carryoverNote || isEditingThisStepNote
-                                ? "bg-amber-500/20 text-amber-300 border border-amber-500/35"
-                                : "text-slate-400 hover:text-amber-300 hover:bg-white/10"
+                                ? "bg-amber-500/20 text-amber-300 border-amber-500/35"
+                                : "bg-white/5 text-slate-300 hover:text-amber-300 border-white/10 hover:border-amber-400/40"
                             }`}
                             title={step.carryoverNote ? "Edit step carryover note" : "Add carryover note for this step"}
                           >
-                            <StickyNote className="w-3 h-3" />
+                            <StickyNote className="w-3 h-3 text-amber-400" />
+                            <span>{step.carryoverNote ? "Note" : "+ Note"}</span>
                           </button>
 
                           <span className="text-[10px] font-mono text-indigo-300 font-semibold shrink-0 bg-white/5 px-1.5 py-0.5 rounded">

@@ -109,6 +109,8 @@ export interface Goal {
   knowledgeHub?: GoalKnowledgeHub; // Stored study notes, tests, and flashcards
 }
 
+export type SrsRating = "again" | "hard" | "good" | "easy";
+
 export interface StudyArtifactNote {
   id: string;
   title: string;
@@ -135,6 +137,12 @@ export interface StudyArtifactNote {
   reviewCompleted?: boolean;
   lastStudiedAt?: string;
   studyCount?: number;
+  nextReviewAt?: string;
+  srsIntervalDays?: number;
+  srsEaseFactor?: number;
+  srsReps?: number;
+  srsLapses?: number;
+  srsLastRating?: SrsRating;
   chapterId?: string;
   chapterTitle?: string;
   keyTerms?: string[];
@@ -193,6 +201,12 @@ export interface FlashcardItem {
   chapterTitle?: string;
   mastered: boolean;
   lastReviewedAt?: string;
+  nextReviewAt?: string;
+  srsIntervalDays?: number;
+  srsEaseFactor?: number;
+  srsReps?: number;
+  srsLapses?: number;
+  srsLastRating?: SrsRating;
 }
 
 export interface GoalKnowledgeHub {
