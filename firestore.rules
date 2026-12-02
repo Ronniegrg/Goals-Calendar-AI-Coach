@@ -98,7 +98,9 @@ service cloud.firestore {
           'durationMinutes', 'timePreference', 'completedCount', 'color',
           'customTimeStart', 'customTimeEnd', 'subtasks', 'subSteps', 'icon',
           'lastSessionNote', 'lastSessionNoteDate', 'description', 'priority',
-          'energyLevel', 'isPaused', 'pauseReason', 'pauseUntil', 'pausedAt',
+          'energyLevel', 'schedulingMode', 'dynamicTimingStrategy', 'dynamicReason',
+          'lastDynamicAdjustedAt', 'dynamicAdjustments', 'isPaused', 'pauseReason',
+          'pauseUntil', 'pausedAt',
           'resourceLink', 'resourceLabel', 'targetTotalHours', 'targetCompletionDate',
           'targetExamDate', 'targetExamTitle', 'chapters', 'enableKnowledgeHub',
           'overallMasteryScore', 'lastTestedAt', 'clientCreatedAt', 'createdAt', 'updatedAt'
@@ -125,6 +127,11 @@ service cloud.firestore {
         isOptionalString(data, 'description', 4000) &&
         isOptionalString(data, 'priority', 32) &&
         isOptionalString(data, 'energyLevel', 32) &&
+        (!('schedulingMode' in data) || (data.schedulingMode is string && data.schedulingMode in ['static', 'dynamic'])) &&
+        isOptionalMap(data, 'dynamicTimingStrategy') &&
+        isOptionalString(data, 'dynamicReason', 1000) &&
+        isOptionalString(data, 'lastDynamicAdjustedAt', 64) &&
+        isOptionalList(data, 'dynamicAdjustments', 12) &&
         isOptionalBool(data, 'isPaused') &&
         isOptionalString(data, 'pauseReason', 500) &&
         isOptionalString(data, 'pauseUntil', 64) &&
@@ -168,7 +175,7 @@ service cloud.firestore {
         data.category is string && data.category in [
           'concept', 'cheat_sheet', 'code_snippet', 'summary', 'formula', 'table',
           'qa', 'fill_in_blank', 'multiple_choice', 'multiple_select', 'true_false',
-          'definition', 'url'
+          'definition', 'reading_passage', 'url'
         ] &&
         data.content is string && data.content.size() <= 120000 &&
         isOptionalList(data, 'tableHeaders', 20) &&
@@ -437,7 +444,9 @@ service cloud.firestore {
             'name', 'type', 'category', 'weeklyTarget', 'durationMinutes', 'timePreference',
             'completedCount', 'color', 'customTimeStart', 'customTimeEnd', 'subtasks',
             'subSteps', 'icon', 'lastSessionNote', 'lastSessionNoteDate', 'description',
-            'priority', 'energyLevel', 'isPaused', 'pauseReason', 'pauseUntil', 'pausedAt',
+            'priority', 'energyLevel', 'schedulingMode', 'dynamicTimingStrategy',
+            'dynamicReason', 'lastDynamicAdjustedAt', 'dynamicAdjustments', 'isPaused',
+            'pauseReason', 'pauseUntil', 'pausedAt',
             'resourceLink', 'resourceLabel', 'targetTotalHours', 'targetCompletionDate',
             'targetExamDate', 'targetExamTitle', 'chapters', 'enableKnowledgeHub',
             'overallMasteryScore', 'lastTestedAt', 'clientCreatedAt', 'updatedAt'

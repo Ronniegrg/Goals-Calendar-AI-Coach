@@ -54,7 +54,7 @@ import {
   readImageFileAsDataUrl,
   stripInlineBase64ImagesFromText
 } from "../lib/screenshotCapture";
-import { persistImageAsset, persistImageAssets } from "../lib/mediaStorage";
+import { persistImageAsset, persistImageAssets, resolveImageRefsToDataUrls } from "../lib/mediaStorage";
 import { StudyMediaImage } from "./StudyMediaImage";
 import { checkFillInBlankGuess, resolveFillInBlankDraft, splitFillInBlankSegments } from "../lib/fillInBlank";
 import {
@@ -86,6 +86,12 @@ import { DuplicateWarningBanner, HighlightedDuplicateText } from "./DuplicateWar
 import { TableNoteEditor, StudyNoteTableView } from "./TableNoteEditor";
 import { FormattedStudyText, StudyNoteTextEditor } from "./StudyNoteTextEditor";
 import {
+  SmartQuestionPastePanel,
+  ParsedQuestionDraft,
+  buildStudyArtifactNoteFromParsedQuestion
+} from "./SmartQuestionPastePanel";
+import { ReadingPassageReaderModal } from "./ReadingPassageReaderModal";
+import {
   createEmptyTableHeaders,
   createEmptyTableRows,
   formatTableAsMarkdown,
@@ -99,6 +105,7 @@ import {
   formatReadingDueBadge,
   isFlashcardDue,
   isReadingLinkDue,
+  isTrackedReadingNote,
   previewSrsIntervals,
   sortFlashcardsForStudy,
   sortReadingLinksForStudy
@@ -111,6 +118,7 @@ interface GoalKnowledgeHubModalProps {
   onUpdateKnowledgeHub: (goalId: string, updatedHub: GoalKnowledgeHub) => void;
   initialTab?: "notes" | "tester" | "flashcards" | "overview";
   initialNoteId?: string | null;
+  initialTestId?: string | null;
 }
 
 export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
@@ -119,7 +127,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   onClose,
   onUpdateKnowledgeHub,
   initialTab = "notes",
-  initialNoteId = null
+  initialNoteId = null,
+  initialTestId = null
 }) => {
   if (!isOpen) return null;
 
@@ -141,6 +150,14 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const [jumpedFromTestReview, setJumpedFromTestReview] = useState(false);
 
   React.useEffect(() => {
+    if (isOpen && initialTestId) {
+      const targetTest = currentHub.tests.find(t => t.id === initialTestId);
+      setActiveTab("tester");
+      if (targetTest) {
+        startTest(targetTest);
+      }
+      return;
+    }
     if (isOpen && initialNoteId) {
       setActiveTab("notes");
       setSelectedNoteCategory("all");
@@ -152,7 +169,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     } else if (isOpen && initialTab) {
       setActiveTab(initialTab);
     }
-  }, [isOpen, initialTab, initialNoteId]);
+  }, [isOpen, initialTab, initialNoteId, initialTestId]);
 
   React.useEffect(() => {
     if (!isOpen || activeTab !== "notes" || !highlightedNoteId) return;
@@ -198,6 +215,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const [newNoteUrlContext, setNewNoteUrlContext] = useState("");
   const [newNoteRequiresLogin, setNewNoteRequiresLogin] = useState(false);
   const [newNoteAssignReading, setNewNoteAssignReading] = useState(true);
+  const [newNoteCreatePassageQuiz, setNewNoteCreatePassageQuiz] = useState(false);
   const [extractOnHubUrlSave, setExtractOnHubUrlSave] = useState(true);
   const [newNoteKeyTerms, setNewNoteKeyTerms] = useState("");
   const [newNoteChapter, setNewNoteChapter] = useState("");
@@ -206,9 +224,20 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const [isProcessingPastedImages, setIsProcessingPastedImages] = useState(false);
   const [hubScreenshotNotice, setHubScreenshotNotice] = useState<string | null>(null);
   const [lightboxScreenshotUrl, setLightboxScreenshotUrl] = useState<string | null>(null);
+  const [activeReaderNoteId, setActiveReaderNoteId] = useState<string | null>(null);
+  const [generatingPassageTestNoteId, setGeneratingPassageTestNoteId] = useState<string | null>(null);
+  const [readerQuizError, setReaderQuizError] = useState<string | null>(null);
   const hubScreenshotFileInputRef = React.useRef<HTMLInputElement>(null);
   const hubUploadImageFileInputRef = React.useRef<HTMLInputElement>(null);
+  const newNoteTitleRef = React.useRef<HTMLInputElement>(null);
+  const newNoteQuestionRef = React.useRef<HTMLTextAreaElement>(null);
   const newNoteBlankPromptRef = React.useRef<HTMLTextAreaElement>(null);
+  const newNoteTermRef = React.useRef<HTMLInputElement>(null);
+  const newNoteChoiceInputRefs = React.useRef<(HTMLInputElement | null)[]>([]);
+  const pendingHubChoiceFocusIdxRef = React.useRef<number | null>(null);
+  const shouldFocusHubNoteInputRef = React.useRef(false);
+  const prevIsAddingNoteRef = React.useRef(false);
+  const [showHubSmartPaste, setShowHubSmartPaste] = React.useState(false);
   const [copiedNoteId, setCopiedNoteId] = useState<string | null>(null);
   const [hiddenQaNoteAnswers, setHiddenQaNoteAnswers] = useState<Record<string, boolean>>({});
   const [revealedBlankAnswers, setRevealedBlankAnswers] = useState<Record<string, boolean>>({});
@@ -491,10 +520,13 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
   const loginStudyLinks = sortReadingLinksForStudy(
     currentHub.notes.filter(
-      n => n.category === "url" && n.url && isSafeHttpUrl(n.url) && (n.requiresLogin || n.isReadingAssignment || n.linkSubtype === "website_reading")
+      n => isTrackedReadingNote(n) && (n.category !== "url" || isSafeHttpUrl(n.url))
     )
   );
   const dueReadingLinksCount = loginStudyLinks.filter(l => isReadingLinkDue(l)).length;
+  const activeReaderNote = activeReaderNoteId
+    ? currentHub.notes.find(n => n.id === activeReaderNoteId) || null
+    : null;
 
   const handleExtractFromUrl = async (params: {
     url: string;
@@ -824,6 +856,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     if (cat === "true_false") return "True / False";
     if (cat === "definition") return "Definition";
     if (cat === "table") return "Table";
+    if (cat === "reading_passage") return "Reading Passage";
     if (cat === "url") return "URL / Video";
     if (cat === "all") return "All";
     return cat.replace("_", " ");
@@ -869,6 +902,97 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     }
     return (note.answer || "").trim().toLowerCase() === "false" ? 1 : 0;
   };
+
+  const focusFirstHubNoteInput = (category: StudyArtifactNote["category"] | "reading_url") => {
+    requestAnimationFrame(() => {
+      if (category === "fill_in_blank") {
+        newNoteBlankPromptRef.current?.focus();
+      } else if (
+        category === "qa" ||
+        category === "multiple_choice" ||
+        category === "multiple_select" ||
+        category === "true_false"
+      ) {
+        newNoteQuestionRef.current?.focus();
+      } else if (category === "definition") {
+        newNoteTermRef.current?.focus();
+      } else {
+        newNoteTitleRef.current?.focus();
+      }
+    });
+  };
+
+  React.useEffect(() => {
+    const justOpened = isAddingNote && !prevIsAddingNoteRef.current;
+    prevIsAddingNoteRef.current = isAddingNote;
+    if (!isAddingNote) {
+      shouldFocusHubNoteInputRef.current = false;
+      setShowHubSmartPaste(false);
+      return;
+    }
+    if (justOpened || shouldFocusHubNoteInputRef.current) {
+      shouldFocusHubNoteInputRef.current = false;
+      focusFirstHubNoteInput(newNoteCategory);
+    }
+  }, [isAddingNote, newNoteCategory]);
+
+  const handleApplyHubSmartPaste = (draft: ParsedQuestionDraft) => {
+    if (draft.questionType === "definition") {
+      setNewNoteTerm(draft.term || draft.question || draft.title || "");
+      setNewNoteDefinition(draft.definition || draft.content || draft.explanation || "");
+    } else if (draft.questionType === "concept") {
+      setNewNoteTitle(draft.title || draft.term || draft.question || "");
+      setNewNoteContent(draft.content || draft.definition || draft.explanation || "");
+    } else {
+      setNewNoteQuestion(draft.question);
+      setNewNoteExplanation(draft.explanation);
+      setNewNoteMcqOptions(draft.options.length >= 2 ? draft.options : ["", "", "", ""]);
+      setNewNoteMcqCorrectIndex(draft.correctOptionIndex);
+      setNewNoteMultiSelectIndices(
+        draft.correctOptionIndices.length > 0 ? draft.correctOptionIndices : [0]
+      );
+      setNewNoteTrueFalseAnswer(draft.trueFalseAnswer);
+    }
+    setAllowDuplicateHubNoteSave(false);
+    setBlockedDuplicateHubSave(false);
+    setShowHubSmartPaste(false);
+    shouldFocusHubNoteInputRef.current = true;
+    setNewNoteCategory(draft.questionType);
+  };
+
+  const handleSaveHubSmartPasteDirect = (draft: ParsedQuestionDraft): boolean => {
+    const newNote = buildStudyArtifactNoteFromParsedQuestion(draft, newNoteChapter.trim() || undefined);
+    const nextHub: GoalKnowledgeHub = {
+      ...currentHub,
+      notes: [newNote, ...currentHub.notes]
+    };
+    saveHub(nextHub);
+    const label =
+      draft.questionType === "definition"
+        ? "Definition"
+        : draft.questionType === "concept"
+        ? "Concept Breakdown"
+        : draft.questionType === "true_false"
+        ? "True / False question"
+        : draft.questionType === "multiple_select"
+        ? "Multiple Select question"
+        : "Multiple Choice question";
+    setAiNotice(`${label} saved to Study Hub!`);
+    setTimeout(() => setAiNotice(null), 4000);
+    return true;
+  };
+
+  React.useEffect(() => {
+    const idx = pendingHubChoiceFocusIdxRef.current;
+    if (idx === null) return;
+    requestAnimationFrame(() => {
+      const target = newNoteChoiceInputRefs.current[idx];
+      if (target) {
+        target.focus();
+        pendingHubChoiceFocusIdxRef.current = null;
+      }
+    });
+  }, [newNoteMcqOptions.length]);
 
   const insertBlankIntoHubPrompt = () => {
     const el = newNoteBlankPromptRef.current;
@@ -1042,6 +1166,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     const isTrueFalse = newNoteCategory === "true_false";
     const isDefinition = newNoteCategory === "definition";
     const isTable = newNoteCategory === "table";
+    const isReadingPassage = newNoteCategory === "reading_passage";
     const isReadingUrl = newNoteCategory === "reading_url";
     const isUrl = newNoteCategory === "url" || isReadingUrl;
     const hasScreenshots = newNoteScreenshots.length > 0;
@@ -1092,6 +1217,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
         setTimeout(() => setAiNotice(null), 4000);
         return;
       }
+    } else if (isReadingPassage) {
+      if (!newNoteContent.trim() && !hasScreenshots) return;
     } else if ((!newNoteTitle.trim() || !newNoteContent.trim()) && !hasScreenshots) {
       return;
     }
@@ -1151,7 +1278,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     }
 
     const markLoginRequired = isUrl && !isReadingUrl && (newNoteRequiresLogin || (isLikelyLoginProtectedUrl(trimmedUrl) && !trimmedUrlContext));
-    const markReadingAssignment = isReadingUrl ? newNoteAssignReading : false;
+    const markReadingAssignment = (isReadingUrl || isReadingPassage) ? newNoteAssignReading : false;
 
     const choiceSource = isMultipleSelect ? resolvedMulti?.cleanedOptions : resolvedMcq?.cleanedOptions;
     const mcqChoicesFormatted = choiceSource && choiceSource.length > 0
@@ -1177,6 +1304,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
         ? trimmedTerm
         : isTable
         ? (newNoteTitle.trim() || "Study Reference Table")
+        : isReadingPassage
+        ? (newNoteTitle.trim() || `Reading Passage (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`)
         : isUrl
         ? (newNoteTitle.trim() || defaultUrlTitle)
         : (newNoteTitle.trim() || "Screenshot Note"),
@@ -1197,6 +1326,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
         ? `${trimmedTerm}: ${trimmedDefinition}`
         : isUrl
         ? (trimmedUrlContext ? `${trimmedUrl}\n\n${trimmedUrlContext}` : trimmedUrl)
+        : isReadingPassage
+        ? (newNoteContent.trim() || "Attached reading page image")
         : (newNoteContent.trim() || "Attached screenshot"),
       tableHeaders: isTable && resolvedTable?.hasContent ? resolvedTable.headers : undefined,
       tableRows: isTable && resolvedTable?.hasContent ? resolvedTable.rows : undefined,
@@ -1237,6 +1368,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       updatedAt: new Date().toISOString()
     };
 
+    const shouldCreatePassageQuiz = isReadingPassage && newNoteCreatePassageQuiz;
     const nextHub: GoalKnowledgeHub = {
       ...currentHub,
       notes: [note, ...currentHub.notes]
@@ -1259,6 +1391,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     setNewNoteUrl("");
     setNewNoteUrlContext("");
     setNewNoteRequiresLogin(false);
+    setNewNoteCreatePassageQuiz(false);
     setNewNoteKeyTerms("");
     setNewNoteChapter("");
     setNewNoteScreenshots([]);
@@ -1267,7 +1400,12 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     setBlockedDuplicateHubSave(false);
     setIsAddingNote(false);
 
-    if (isUrl && extractOnHubUrlSave && (!markLoginRequired || trimmedUrlContext.length > 0)) {
+    if (shouldCreatePassageQuiz) {
+      await handleGenerateTestFromPassage(note, {
+        startImmediately: true,
+        hubOverride: nextHub
+      });
+    } else if (isUrl && extractOnHubUrlSave && (!markLoginRequired || trimmedUrlContext.length > 0)) {
       await handleExtractFromUrl({
         url: trimmedUrl,
         userNotes: trimmedUrlContext,
@@ -1329,7 +1467,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     saveHub({
       ...currentHub,
       notes: currentHub.notes.map(n =>
-        n.category === "url" && (n.requiresLogin || n.isReadingAssignment || n.linkSubtype === "website_reading")
+        isTrackedReadingNote(n)
           ? { ...n, reviewCompleted: false, nextReviewAt: nowIso, updatedAt: nowIso }
           : n
       )
@@ -1432,6 +1570,77 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     setTestUserMultiAnswers({});
     setIsTestCompleted(false);
     setPreviewReviewNoteId(null);
+  };
+
+  const handleGenerateTestFromPassage = async (
+    note: StudyArtifactNote,
+    options?: { startImmediately?: boolean; hubOverride?: GoalKnowledgeHub }
+  ) => {
+    if (generatingPassageTestNoteId) return;
+    setGeneratingPassageTestNoteId(note.id);
+    setReaderQuizError(null);
+    setAiNotice(
+      note.screenshots && note.screenshots.length > 0
+        ? `Reading "${note.title}" (text + ${note.screenshots.length} page image${note.screenshots.length > 1 ? "s" : ""}) and writing practice questions...`
+        : `Reading "${note.title}" and writing practice questions...`
+    );
+
+    try {
+      const resolvedImages = note.screenshots?.length
+        ? await resolveImageRefsToDataUrls(note.screenshots, 6)
+        : [];
+
+      const res = await fetch("/api/coach/generate-from-passage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: note.title || "Reading Passage",
+          goalTitle: goal.name,
+          goalCategory: goal.category || "General",
+          chapterTitle:
+            note.chapterTitle ||
+            (goal.chapters && goal.chapters.find(c => !c.completed)?.title) ||
+            (goal.chapters && goal.chapters[0]?.title) ||
+            "",
+          content: note.content || "",
+          images: resolvedImages,
+          questionCount: 6
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.test) {
+        const errMsg = data?.error || "Could not create practice questions from this Reading Passage.";
+        setReaderQuizError(errMsg);
+        setAiNotice(errMsg);
+        setTimeout(() => setAiNotice(null), res.status === 429 || res.status === 503 ? 8500 : 5500);
+        return;
+      }
+
+      const newTest: KnowledgeTestArtifact = data.test;
+      const workingHub = options?.hubOverride || currentHub;
+      saveHub({
+        ...workingHub,
+        tests: [newTest, ...workingHub.tests]
+      });
+
+      setActiveReaderNoteId(null);
+      if (options?.startImmediately !== false) {
+        setActiveTab("tester");
+        startTest(newTest);
+      }
+
+      setAiNotice(`Created ${newTest.questions.length} quiz questions from "${note.title}"!`);
+      setTimeout(() => setAiNotice(null), 5000);
+    } catch (err) {
+      console.warn("Reading passage quiz generation failed:", err);
+      const errMsg = "Could not create practice questions from this Reading Passage. Please try again.";
+      setReaderQuizError(errMsg);
+      setAiNotice(errMsg);
+      setTimeout(() => setAiNotice(null), 5000);
+    } finally {
+      setGeneratingPassageTestNoteId(null);
+    }
   };
 
   const handleSelectOption = (optIndex: number) => {
@@ -1923,7 +2132,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       return ["table", "code_snippet"].includes(category);
     }
     if (selectedNoteGroup === "links") {
-      return category === "url";
+      return ["url", "reading_passage"].includes(category);
     }
     return true;
   };
@@ -2284,7 +2493,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         { id: "questions", label: "Practice Questions" },
                         { id: "definitions", label: "Definitions" },
                         { id: "tables_code", label: "Tables & Code" },
-                        { id: "links", label: dueReadingLinksCount > 0 ? `Links & Videos (${dueReadingLinksCount} due)` : "Links & Videos" }
+                        { id: "links", label: dueReadingLinksCount > 0 ? `Reading & Links (${dueReadingLinksCount} due)` : "Reading & Links" }
                       ] as const
                     ).map((grp) => {
                       const isActive = selectedNoteCategory === "all" && selectedNoteGroup === grp.id;
@@ -2333,6 +2542,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                       <option value="multiple_select">Multiple Select</option>
                       <option value="true_false">True / False</option>
                       <option value="definition">Definition</option>
+                      <option value="reading_passage">Reading Passage</option>
                       <option value="url">URL / Video</option>
                     </select>
 
@@ -2623,25 +2833,52 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                   }}
                   className="w-full max-w-3xl my-auto p-6 rounded-2xl bg-white dark:bg-[#16192a] border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4 animate-fadeIn"
                 >
-                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-violet-900/30 pb-3">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-violet-900/30 pb-3">
                     <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                       <FileText className="w-4 h-4 text-violet-600 dark:text-violet-400" />
                       Create New Study Material Artifact
                     </h3>
-                    <button
-                      type="button"
-                      onClick={() => setIsAddingNote(false)}
-                      className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowHubSmartPaste(prev => !prev)}
+                        className={`px-2.5 py-1 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                          showHubSmartPaste
+                            ? "keep-white bg-violet-600 border-violet-600 text-white !text-white shadow-xs"
+                            : "bg-slate-50 dark:bg-slate-900/80 border-violet-300 dark:border-violet-500/40 text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-500/15"
+                        }`}
+                        title="Paste any question & choices — AI detects type and answer with preview"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <span>AI Paste Q</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsAddingNote(false)}
+                        className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
+
+                  {showHubSmartPaste && (
+                    <SmartQuestionPastePanel
+                      goalTitle={goal.name}
+                      goalCategory={goal.category}
+                      onApplyToForm={handleApplyHubSmartPaste}
+                      onSaveDirect={handleSaveHubSmartPasteDirect}
+                      onClose={() => setShowHubSmartPaste(false)}
+                    />
+                  )}
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     {newNoteCategory !== "qa" && newNoteCategory !== "fill_in_blank" && newNoteCategory !== "multiple_choice" && newNoteCategory !== "multiple_select" && newNoteCategory !== "true_false" && newNoteCategory !== "definition" && (
                       <div className="md:col-span-2 space-y-1">
                         <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                          {newNoteCategory === "reading_url"
+                          {newNoteCategory === "reading_passage"
+                            ? "Book / Article Title (Optional)"
+                            : newNoteCategory === "reading_url"
                             ? "Article / Website Title (Optional)"
                             : newNoteCategory === "url"
                             ? "Resource Title (Optional)"
@@ -2650,9 +2887,12 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                             : "Artifact Title"}
                         </label>
                         <input
+                          ref={newNoteTitleRef}
                           type="text"
                           placeholder={
-                            newNoteCategory === "reading_url"
+                            newNoteCategory === "reading_passage"
+                              ? "e.g. Ch. 4: TCP/IP Deep Dive or Textbook p. 112 (Optional)"
+                              : newNoteCategory === "reading_url"
                               ? "e.g. MDN HTTP Guide or Reading Chapter (auto-detected if blank)"
                               : newNoteCategory === "url"
                               ? "e.g. CompTIA Security+ DNS Lecture (auto-detected if blank)"
@@ -2662,7 +2902,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           }
                           value={newNoteTitle}
                           onChange={e => setNewNoteTitle(e.target.value)}
-                          required={newNoteCategory !== "url" && newNoteCategory !== "reading_url" && newNoteCategory !== "table" && newNoteScreenshots.length === 0}
+                          required={newNoteCategory !== "url" && newNoteCategory !== "reading_url" && newNoteCategory !== "reading_passage" && newNoteCategory !== "table" && newNoteScreenshots.length === 0}
                           className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/60 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500"
                         />
                       </div>
@@ -2686,6 +2926,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                             setIsUploadingInNotes(true);
                             return;
                           }
+                          shouldFocusHubNoteInputRef.current = true;
                           setNewNoteCategory(e.target.value as StudyArtifactNote["category"] | "reading_url");
                         }}
                         className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/60 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/45"
@@ -2702,6 +2943,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         <option value="multiple_select">Multiple Select (Check All)</option>
                         <option value="true_false">True / False Question</option>
                         <option value="definition">Definition</option>
+                        <option value="reading_passage">Reading Passage (Book / Article Text &amp; Images)</option>
                         <option value="url">Video / Resource URL</option>
                         <option value="reading_url">Website Reading Link (Regular URL)</option>
                         <option value="video_upload">Upload Video / Text</option>
@@ -2717,6 +2959,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           <span>Question</span>
                         </label>
                         <textarea
+                          ref={newNoteQuestionRef}
                           rows={2}
                           placeholder="Write your study question..."
                           value={newNoteQuestion}
@@ -2828,6 +3071,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           <span>Multiple Choice Question</span>
                         </label>
                         <textarea
+                          ref={newNoteQuestionRef}
                           rows={2}
                           placeholder="e.g. Which port does DNS use by default?"
                           value={newNoteQuestion}
@@ -2846,7 +3090,13 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           {newNoteMcqOptions.length < 6 && (
                             <button
                               type="button"
-                              onClick={() => setNewNoteMcqOptions(prev => [...prev, ""])}
+                              onClick={() => {
+                                setNewNoteMcqOptions(prev => {
+                                  if (prev.length >= 6) return prev;
+                                  pendingHubChoiceFocusIdxRef.current = prev.length;
+                                  return [...prev, ""];
+                                });
+                              }}
                               className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 dark:text-indigo-300 dark:hover:text-indigo-200 cursor-pointer"
                             >
                               + Add Choice
@@ -2871,6 +3121,9 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                   {String.fromCharCode(65 + idx)}
                                 </button>
                                 <input
+                                  ref={(el) => {
+                                    newNoteChoiceInputRefs.current[idx] = el;
+                                  }}
                                   type="text"
                                   placeholder={`Choice ${String.fromCharCode(65 + idx)}${idx >= 2 ? " (optional if >=2 filled)" : ""}`}
                                   value={opt}
@@ -2929,6 +3182,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           <span>Multiple Select Question (Select All That Apply)</span>
                         </label>
                         <textarea
+                          ref={newNoteQuestionRef}
                           rows={2}
                           placeholder="e.g. Which of the following protocols operate at the Transport layer? (Select all that apply)"
                           value={newNoteQuestion}
@@ -2947,7 +3201,13 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           {newNoteMcqOptions.length < 6 && (
                             <button
                               type="button"
-                              onClick={() => setNewNoteMcqOptions(prev => [...prev, ""])}
+                              onClick={() => {
+                                setNewNoteMcqOptions(prev => {
+                                  if (prev.length >= 6) return prev;
+                                  pendingHubChoiceFocusIdxRef.current = prev.length;
+                                  return [...prev, ""];
+                                });
+                              }}
                               className="text-xs font-semibold text-blue-600 hover:text-blue-800 dark:text-blue-300 dark:hover:text-blue-200 cursor-pointer"
                             >
                               + Add Choice
@@ -2987,6 +3247,9 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                   <span>{String.fromCharCode(65 + idx)}</span>
                                 </button>
                                 <input
+                                  ref={(el) => {
+                                    newNoteChoiceInputRefs.current[idx] = el;
+                                  }}
                                   type="text"
                                   placeholder={`Choice ${String.fromCharCode(65 + idx)}${idx >= 2 ? " (optional if >=2 filled)" : ""}`}
                                   value={opt}
@@ -3047,6 +3310,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           <span>True / False Statement</span>
                         </label>
                         <textarea
+                          ref={newNoteQuestionRef}
                           rows={2}
                           placeholder="e.g. UDP guarantees ordered, reliable packet delivery."
                           value={newNoteQuestion}
@@ -3111,6 +3375,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           <span>Term / Concept</span>
                         </label>
                         <input
+                          ref={newNoteTermRef}
                           type="text"
                           placeholder="e.g. Zero Trust Architecture"
                           value={newNoteTerm}
@@ -3244,14 +3509,46 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                       }}
                     />
                   ) : (
-                    <StudyNoteTextEditor
-                      label="Content (Lists & Markdown Supported)"
-                      rows={6}
-                      placeholder="Write structured notes, bulleted lists (- item), numbered steps (1. item), key equations, or code syntax..."
-                      value={newNoteContent}
-                      onChange={setNewNoteContent}
-                      required={newNoteScreenshots.length === 0}
-                    />
+                    <div className="space-y-2.5">
+                      <StudyNoteTextEditor
+                        label={
+                          newNoteCategory === "reading_passage"
+                            ? "Reading Passage Text (Paste whole page text — Lists & Markdown Preserved)"
+                            : "Content (Lists & Markdown Supported)"
+                        }
+                        rows={newNoteCategory === "reading_passage" ? 8 : 6}
+                        placeholder={
+                          newNoteCategory === "reading_passage"
+                            ? "Paste full page reading text from a book, PDF, or article... Ctrl+V also imports copied page images."
+                            : "Write structured notes, bulleted lists (- item), numbered steps (1. item), key equations, or code syntax..."
+                        }
+                        value={newNoteContent}
+                        onChange={setNewNoteContent}
+                        required={newNoteScreenshots.length === 0}
+                      />
+                      {newNoteCategory === "reading_passage" && (
+                        <div className="space-y-1.5 pt-0.5">
+                          <label className="flex items-center gap-2 text-xs text-cyan-700 dark:text-cyan-300 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={newNoteAssignReading}
+                              onChange={e => setNewNoteAssignReading(e.target.checked)}
+                              className="rounded border-cyan-400 text-cyan-600 focus:ring-cyan-500"
+                            />
+                            <span>Add to Anki Reading Queue (remind me to re-read via spaced repetition)</span>
+                          </label>
+                          <label className="flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={newNoteCreatePassageQuiz}
+                              onChange={e => setNewNoteCreatePassageQuiz(e.target.checked)}
+                              className="rounded border-indigo-400 text-indigo-600 focus:ring-indigo-500"
+                            />
+                            <span>Also create AI practice quiz from this reading after saving</span>
+                          </label>
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   {/* Screenshot Capture & Paste Strip (All Note Types) */}
@@ -3626,7 +3923,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                   ? "text-sky-700 dark:text-sky-300"
                                   : note.category === "table"
                                   ? "text-emerald-700 dark:text-emerald-300"
-                                  : note.category === "url"
+                                  : note.category === "reading_passage" || note.category === "url"
                                   ? "text-cyan-700 dark:text-cyan-300"
                                   : "text-violet-700 dark:text-violet-300"
                               }`}>
@@ -4643,7 +4940,102 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               </div>
                             );
                           })()
-                        ) : note.category === "code_snippet" ? (
+                        ) : note.category === "reading_passage" ? (() => {
+                          const readingDue = formatReadingDueBadge(note);
+                          const readingPreviews = previewSrsIntervals(note, "reading");
+                          const isTrackedPassage = Boolean(note.isReadingAssignment);
+                          return (
+                            <div className="space-y-2.5">
+                              {isTrackedPassage && (
+                                <div className={`p-2.5 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${
+                                  !readingDue.isDue
+                                    ? "bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950/30 dark:border-emerald-700/35 dark:text-emerald-200"
+                                    : "bg-cyan-50 border-cyan-200 text-cyan-900 dark:bg-cyan-950/35 dark:border-cyan-700/40 dark:text-cyan-200"
+                                }`}>
+                                  <span>
+                                    {!readingDue.isDue
+                                      ? `Read${note.studyCount ? ` (${note.studyCount}x)` : ""} — scheduled via Anki spacing`
+                                      : `Reading Passage${note.studyCount ? ` (${note.studyCount}x)` : ""} — ready for spaced re-read`}
+                                  </span>
+                                  <span className={`px-1.5 py-0.5 rounded font-semibold uppercase text-[9px] shrink-0 ${
+                                    !readingDue.isDue
+                                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                                      : readingDue.tone === "relearn"
+                                      ? "bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-300"
+                                      : "bg-cyan-100 text-cyan-800 dark:bg-cyan-500/20 dark:text-cyan-300"
+                                  }`}>
+                                    {readingDue.label}
+                                  </span>
+                                </div>
+                              )}
+                              <div className="max-h-60 overflow-y-auto pr-1 custom-scrollbar bg-slate-50 dark:bg-slate-950/40 p-3 rounded-lg border border-slate-200 dark:border-slate-900">
+                                <FormattedStudyText text={note.content} />
+                              </div>
+                              {isTrackedPassage && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+                                    Anki Schedule:
+                                  </span>
+                                  {(
+                                    [
+                                      { key: "again", label: "Again", cls: "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 dark:border-rose-700/40 dark:text-rose-200" },
+                                      { key: "hard", label: "Hard", cls: "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 dark:border-amber-700/40 dark:text-amber-200" },
+                                      { key: "good", label: "Good", cls: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 dark:border-emerald-700/40 dark:text-emerald-200" },
+                                      { key: "easy", label: "Easy", cls: "bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-800 dark:bg-cyan-950/40 dark:hover:bg-cyan-900/50 dark:border-cyan-700/40 dark:text-cyan-200" }
+                                    ] as const
+                                  ).map(btn => (
+                                    <button
+                                      key={btn.key}
+                                      type="button"
+                                      onClick={() => handleRateReadingLink(note.id, btn.key)}
+                                      className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${btn.cls}`}
+                                      title={`Schedule next reading review in ${readingPreviews[btn.key]}`}
+                                    >
+                                      <span>{btn.label}</span>
+                                      <span className="opacity-75 font-mono">· {readingPreviews[btn.key]}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveReaderNoteId(note.id)}
+                                  className="keep-white px-2.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 !text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                                >
+                                  <BookOpen className="w-3 h-3" />
+                                  <span>{!readingDue.isDue ? "Open Reader" : "Read Passage"}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(generatingPassageTestNoteId)}
+                                  onClick={() => void handleGenerateTestFromPassage(note, { startImmediately: true })}
+                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-900 dark:bg-indigo-600/25 dark:hover:bg-indigo-600/40 dark:border-indigo-500/35 dark:text-indigo-200 text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+                                  title="Create AI practice test questions from this passage and any attached page images"
+                                >
+                                  {generatingPassageTestNoteId === note.id ? (
+                                    <Loader2 className="w-3 h-3 text-indigo-600 dark:text-indigo-300 animate-spin" />
+                                  ) : (
+                                    <Brain className="w-3 h-3 text-indigo-600 dark:text-indigo-300" />
+                                  )}
+                                  <span>
+                                    {generatingPassageTestNoteId === note.id ? "Creating Quiz..." : "Test Me from Reading"}
+                                  </span>
+                                </button>
+                                {isTrackedPassage && !readingDue.isDue && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleLinkAssignment(note.id)}
+                                    className="px-2.5 py-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer bg-slate-100 border-slate-300 text-slate-800 hover:border-amber-500 hover:text-amber-800 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200"
+                                  >
+                                    <RotateCw className="w-3 h-3" />
+                                    <span>Queue Due Now</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })() : note.category === "code_snippet" ? (
                           <pre className="text-xs font-mono text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed max-h-56 overflow-y-auto pr-1 custom-scrollbar bg-slate-50 dark:bg-slate-950/40 p-3 rounded-lg border border-slate-200 dark:border-slate-900">
                             {note.content}
                           </pre>
@@ -5623,15 +6015,26 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                       </span>
                                     </button>
 
-                                    <a
-                                      href={linkNote.url}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                                    >
-                                      <span>{!dueBadge.isDue ? "Review Link" : linkNote.linkSubtype === "website_reading" ? "Go Read" : "Go Study"}</span>
-                                      <ExternalLink className="w-3 h-3 shrink-0" />
-                                    </a>
+                                    {linkNote.category === "reading_passage" ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setActiveReaderNoteId(linkNote.id)}
+                                        className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                                      >
+                                        <BookOpen className="w-3 h-3 shrink-0" />
+                                        <span>{!dueBadge.isDue ? "Re-read" : "Read Passage"}</span>
+                                      </button>
+                                    ) : (
+                                      <a
+                                        href={linkNote.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                                      >
+                                        <span>{!dueBadge.isDue ? "Review Link" : linkNote.linkSubtype === "website_reading" ? "Go Read" : "Go Study"}</span>
+                                        <ExternalLink className="w-3 h-3 shrink-0" />
+                                      </a>
+                                    )}
                                   </div>
 
                                   <div className="flex flex-wrap items-center gap-1.5 pl-6">
@@ -6044,15 +6447,26 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                 </span>
                               </button>
 
-                              <a
-                                href={linkNote.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                              >
-                                <span>{!dueBadge.isDue ? "Review" : linkNote.linkSubtype === "website_reading" ? "Go Read" : "Go Study"}</span>
-                                <ExternalLink className="w-3 h-3 shrink-0" />
-                              </a>
+                              {linkNote.category === "reading_passage" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveReaderNoteId(linkNote.id)}
+                                  className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                                >
+                                  <BookOpen className="w-3 h-3 shrink-0" />
+                                  <span>{!dueBadge.isDue ? "Re-read" : "Read Passage"}</span>
+                                </button>
+                              ) : (
+                                <a
+                                  href={linkNote.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                                >
+                                  <span>{!dueBadge.isDue ? "Review" : linkNote.linkSubtype === "website_reading" ? "Go Read" : "Go Study"}</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                </a>
+                              )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-1.5 pl-6">
@@ -6556,6 +6970,23 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
         </div>
       </div>
+
+      {/* In-App Reading Passage Reader */}
+      {activeReaderNote && (
+        <ReadingPassageReaderModal
+          note={activeReaderNote}
+          onClose={() => {
+            setActiveReaderNoteId(null);
+            setReaderQuizError(null);
+          }}
+          onRate={handleRateReadingLink}
+          onQueueDue={handleToggleLinkAssignment}
+          onZoomImage={(src) => setLightboxScreenshotUrl(src)}
+          onGenerateTest={(n) => void handleGenerateTestFromPassage(n, { startImmediately: true })}
+          isGeneratingTest={generatingPassageTestNoteId === activeReaderNote.id}
+          error={readerQuizError}
+        />
+      )}
 
       {/* Fullscreen Screenshot Lightbox Preview */}
       {lightboxScreenshotUrl && (

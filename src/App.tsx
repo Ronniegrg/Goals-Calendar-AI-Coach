@@ -24,7 +24,7 @@ import ActiveExecutionHUD from "./components/ActiveExecutionHUD";
 import AIScheduleController from "./components/AIScheduleController";
 import { StreakShieldModal } from "./components/StreakShieldModal";
 import WeeklyHabitReportModal from "./components/WeeklyHabitReportModal";
-import { Goal, CalendarEvent, AvailabilityWindow, AppNotification, CoachMessage, CoachChatSession, SyncData, GoalType, TimePreference, AutopilotMode, AutopilotPacing, DailyBurnoutLimits, GoalKnowledgeHub, StudyArtifactNote } from "./types";
+import { Goal, CalendarEvent, AvailabilityWindow, AppNotification, CoachMessage, CoachChatSession, SyncData, GoalType, TimePreference, AutopilotMode, AutopilotPacing, DailyBurnoutLimits, GoalKnowledgeHub, StudyArtifactNote, DynamicAdjustmentEntry } from "./types";
 import { 
   sanitizeAndOptimizeSchedule, 
   deduplicateDailyGoalEvents, 
@@ -33,8 +33,10 @@ import {
   autonomousSelfHealCalendar,
   handleLifeHappenedToday,
   runUnifiedAutoScheduler,
+  enforceWeeklyTargetQuotas,
   getPriorityScore as getSchedulePriorityScore 
 } from "./lib/scheduleOptimizer";
+import { analyzeUserStudyFlow, computeDynamicGoalSignals } from "./lib/studyFlow";
 import { UserEnergyProfile, DEFAULT_USER_ENERGY_PROFILE } from "./lib/energyProfile";
 import { goalsHaveUnmigratedMedia, offloadGoalMediaDataUrls } from "./lib/mediaStorage";
 import { auth, basicGoogleProvider, testFirestoreConnection } from "./lib/firebase";
@@ -2189,6 +2191,15 @@ export default function App() {
         localStorage.setItem("last_completed_session", JSON.stringify(completedData));
         window.dispatchEvent(new CustomEvent("session_completed_event", { detail: completedData }));
       } catch {}
+
+      setTimeout(() => {
+        void runDynamicGoalRebalance({
+          triggerSource: "session_completed",
+          focusGoalId: targetGoal?.id,
+          goalsSnapshot: goalsRef.current,
+          eventsSnapshot: eventsRef.current
+        });
+      }, 450);
     }
 
     setTimeout(() => {
@@ -2496,6 +2507,15 @@ export default function App() {
       setTimeout(() => {
         syncToCloud(nextGoals, nextEvents, availability, notifications, coachMessages);
       }, 50);
+
+      setTimeout(() => {
+        void runDynamicGoalRebalance({
+          triggerSource: "session_completed",
+          focusGoalId: targetGoal?.id,
+          goalsSnapshot: goalsRef.current,
+          eventsSnapshot: eventsRef.current
+        });
+      }, 500);
     });
   };
 
@@ -2646,6 +2666,8 @@ export default function App() {
       updatedFields.customTimeStart !== undefined ||
       updatedFields.customTimeEnd !== undefined ||
       updatedFields.durationMinutes !== undefined ||
+      updatedFields.schedulingMode !== undefined ||
+      updatedFields.dynamicTimingStrategy !== undefined ||
       (updatedFields.weeklyTarget !== undefined && updatedFields.weeklyTarget !== targetGoal.weeklyTarget);
 
     const hasPhaseChanges = updatedFields.subSteps !== undefined || updatedFields.subtasks !== undefined;
@@ -2871,8 +2893,248 @@ export default function App() {
     syncToCloud(nextGoals, nextEvents, availability, notifications, coachMessages);
   };
 
+  const isRebalancingDynamicRef = useRef<boolean>(false);
+
+  const runDynamicGoalRebalance = async ({
+    triggerSource = "manual_reeval",
+    focusGoalId,
+    manual = false,
+    goalsSnapshot,
+    eventsSnapshot
+  }: {
+    triggerSource?: "session_completed" | "quiz_completed" | "manual_reeval";
+    focusGoalId?: string;
+    manual?: boolean;
+    goalsSnapshot?: Goal[];
+    eventsSnapshot?: CalendarEvent[];
+  } = {}) => {
+    if (isRebalancingDynamicRef.current) return;
+
+    const currentGoals = goalsSnapshot || goalsRef.current;
+    const currentEvents = eventsSnapshot || eventsRef.current;
+    const activeDynamicGoals = currentGoals.filter((g) => g.schedulingMode === "dynamic" && !g.isPaused);
+
+    if (activeDynamicGoals.length === 0) {
+      if (manual) {
+        triggerSystemNotification(
+          "Dynamic AI Coach",
+          "No active Dynamic Goals found to evaluate yet.",
+          "sync"
+        );
+      }
+      return;
+    }
+
+    const flowProfile = analyzeUserStudyFlow({
+      events: currentEvents,
+      goals: currentGoals,
+      availability: availabilityRef.current,
+      energyProfile: energyProfileRef.current,
+      burnoutLimits: burnoutLimitsRef.current
+    });
+
+    const allSignals = computeDynamicGoalSignals(currentGoals, currentEvents, flowProfile);
+    const dynamicSignals = allSignals.filter((s) => s.schedulingMode === "dynamic");
+
+    if (!manual) {
+      const nowMs = Date.now();
+      const cooldown24h = 24 * 3600 * 1000;
+      const cooldown2h = 2 * 3600 * 1000;
+
+      const eligible = dynamicSignals.some((sig) => {
+        const lastMs = sig.lastDynamicAdjustedAt ? new Date(sig.lastDynamicAdjustedAt).getTime() : 0;
+        const elapsed = Number.isFinite(lastMs) && lastMs > 0 ? nowMs - lastMs : Infinity;
+        if (elapsed >= cooldown24h) return true;
+        if (
+          triggerSource === "quiz_completed" &&
+          sig.goalId === focusGoalId &&
+          (sig.priority === "critical" || sig.priority === "important") &&
+          sig.recentQuizScore !== null &&
+          sig.recentQuizScore < 75 &&
+          elapsed >= cooldown2h
+        ) {
+          return true;
+        }
+        return false;
+      });
+
+      if (!eligible) return;
+    }
+
+    isRebalancingDynamicRef.current = true;
+    try {
+      const res = await fetch("/api/coach/rebalance-dynamic-goals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dynamicGoalSignals: dynamicSignals,
+          allGoalsSummary: allSignals.map((s) => ({
+            goalId: s.goalId,
+            goalName: s.goalName,
+            priority: s.priority,
+            weeklyTarget: s.currentWeeklyTarget,
+            durationMinutes: s.durationMinutes,
+            schedulingMode: s.schedulingMode,
+            consistencyPercent: s.consistencyPercent,
+            overallMasteryScore: s.overallMasteryScore
+          })),
+          studyFlowProfile: flowProfile,
+          triggerSource,
+          focusGoalId: focusGoalId || ""
+        })
+      });
+
+      if (!res.ok) {
+        if (manual) {
+          const errData = await res.json().catch(() => ({}));
+          triggerSystemNotification(
+            "Dynamic Pace Check",
+            errData?.error || "Could not reach AI Coach for dynamic pace check right now.",
+            "warning"
+          );
+        }
+        return;
+      }
+
+      const data = await res.json();
+      const adjustments: Array<{
+        goalId: string;
+        recommendedWeeklyTarget: number;
+        deltaReason: string;
+        triggerSignal: string;
+        timingUpdate?: Goal["dynamicTimingStrategy"];
+      }> = Array.isArray(data?.adjustments) ? data.adjustments : [];
+
+      if (adjustments.length === 0) {
+        if (manual) {
+          triggerSystemNotification(
+            "Dynamic Pace Optimal",
+            data?.summaryMessage || "Your Dynamic Goals are already optimally paced for Priority, Consistency & Study Flow.",
+            "success"
+          );
+        }
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const latestGoals = [...goalsRef.current];
+      let nextEvents = [...eventsRef.current];
+      const changedDescriptions: string[] = [];
+
+      const updatedGoals = latestGoals.map((g) => {
+        const adj = adjustments.find((a) => a.goalId === g.id);
+        if (!adj) return g;
+
+        const prevTarget = g.weeklyTarget;
+        const newTarget = Math.max(1, Math.min(7, Math.round(adj.recommendedWeeklyTarget || prevTarget)));
+        const priorityAtChange = g.priority || "normal";
+
+        const logEntry: DynamicAdjustmentEntry = {
+          date: nowIso,
+          previousTarget: prevTarget,
+          newTarget,
+          priorityAtChange,
+          reason: adj.deltaReason,
+          triggerSignal: adj.triggerSignal
+        };
+
+        const nextHistory = [logEntry, ...(g.dynamicAdjustments || [])].slice(0, 12);
+        if (newTarget !== prevTarget) {
+          changedDescriptions.push(
+            `${g.name} (${priorityAtChange.toUpperCase()}): ${prevTarget}x → ${newTarget}x/wk`
+          );
+        } else if (adj.timingUpdate) {
+          changedDescriptions.push(`${g.name}: weekday/weekend flow timing refined`);
+        }
+
+        return {
+          ...g,
+          weeklyTarget: newTarget,
+          dynamicTimingStrategy: adj.timingUpdate || g.dynamicTimingStrategy,
+          dynamicReason: adj.deltaReason,
+          lastDynamicAdjustedAt: nowIso,
+          dynamicAdjustments: nextHistory
+        };
+      });
+
+      // Synchronize calendar events for each adjusted goal
+      const { prunedEvents } = enforceWeeklyTargetQuotas(nextEvents, updatedGoals);
+      nextEvents = prunedEvents;
+
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+
+      for (const adj of adjustments) {
+        const updatedGoal = updatedGoals.find((g) => g.id === adj.goalId);
+        if (!updatedGoal) continue;
+
+        if (adj.timingUpdate) {
+          nextEvents = nextEvents.filter((ev) => {
+            if (ev.goalId !== adj.goalId || ev.completed) return true;
+            return new Date(ev.start).getTime() < todayStart.getTime();
+          });
+        }
+
+        const unified = runUnifiedAutoScheduler({
+          goals: updatedGoals,
+          events: nextEvents,
+          availability: availabilityRef.current,
+          energyProfile: energyProfileRef.current,
+          burnoutLimits: burnoutLimitsRef.current,
+          horizonDays: 14,
+          targetGoalId: adj.goalId
+        });
+        nextEvents = unified.optimizedEvents;
+      }
+
+      goalsRef.current = updatedGoals;
+      eventsRef.current = nextEvents;
+      setGoals(updatedGoals);
+      setEvents(nextEvents);
+
+      const summaryNotice =
+        changedDescriptions.length > 0
+          ? `${changedDescriptions.join(" · ")}${data?.summaryMessage ? ` — ${data.summaryMessage}` : ""}`
+          : data?.summaryMessage || "Dynamic goal schedule updated.";
+
+      triggerSystemNotification(
+        "AI Coach Dynamic Schedule Adjusted",
+        summaryNotice,
+        "sync"
+      );
+
+      syncToCloud(
+        updatedGoals,
+        nextEvents,
+        availabilityRef.current,
+        notificationsRef.current,
+        coachMessagesRef.current
+      );
+    } catch (err) {
+      console.warn("[DynamicGoals] Rebalance failed:", err);
+    } finally {
+      isRebalancingDynamicRef.current = false;
+    }
+  };
+
   const handleUpdateGoalKnowledgeHub = (goalId: string, updatedHub: GoalKnowledgeHub) => {
+    const prevGoal = goalsRef.current.find((g) => g.id === goalId);
     handleEditGoal(goalId, { knowledgeHub: updatedHub });
+
+    const testJustFinished =
+      Boolean(updatedHub?.lastTestedAt) &&
+      updatedHub.lastTestedAt !== prevGoal?.knowledgeHub?.lastTestedAt;
+
+    if (testJustFinished) {
+      setTimeout(() => {
+        void runDynamicGoalRebalance({
+          triggerSource: "quiz_completed",
+          focusGoalId: goalId,
+          goalsSnapshot: goalsRef.current,
+          eventsSnapshot: eventsRef.current
+        });
+      }, 500);
+    }
   };
 
   const handleSaveStepCarryoverNote = (
@@ -3716,6 +3978,13 @@ export default function App() {
             onUpdateBurnoutLimits={handleSetBurnoutLimits}
             onUpdateGoalKnowledgeHub={handleUpdateGoalKnowledgeHub}
             onOptimizeSchedule={handleAutoScheduleAllGoals}
+            onReevaluateDynamicGoals={(goalId) =>
+              runDynamicGoalRebalance({
+                triggerSource: "manual_reeval",
+                focusGoalId: goalId,
+                manual: true
+              })
+            }
           />
         )}
 

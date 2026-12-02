@@ -43,16 +43,17 @@ import {
   StickyNote,
   ClipboardCheck,
   Link2,
-  GripVertical
+  GripVertical,
+  RefreshCw
 } from "lucide-react";
-import { Goal, GoalType, TimePreference, AvailabilityWindow, CalendarEvent, SubTask, SessionSubStep, GoalPriority, EnergyLevel, UserEnergyProfile, DailyBurnoutLimits, GoalKnowledgeHub, GoalStepType } from "../types";
+import { Goal, GoalType, TimePreference, AvailabilityWindow, CalendarEvent, SubTask, SessionSubStep, GoalPriority, EnergyLevel, UserEnergyProfile, DailyBurnoutLimits, GoalKnowledgeHub, GoalStepType, GoalSchedulingMode } from "../types";
 import { isStepActive, isKnowledgeTesterStep, reorderSteps, subTaskToSessionSubStep, sessionSubStepToSubTask } from "../lib/stepOrdering";
 import { GoalIconPicker, renderGoalIcon } from "../lib/goalIcons";
 import FocusTimerModal, { triggerFocusTimer, getSavedProgress } from "./FocusTimerModal";
 import GoalStartBriefingModal from "./GoalStartBriefingModal";
 import { GoalKnowledgeHubModal } from "./GoalKnowledgeHubModal";
 import { getStreakShieldBank } from "../lib/streakProtection";
-import { isFlashcardDue, isReadingLinkDue } from "../lib/spacedRepetition";
+import { isFlashcardDue, isReadingLinkDue, isTrackedReadingNote } from "../lib/spacedRepetition";
 import { 
   alignDailyEventsByPriority, 
   deduplicateDailyGoalEvents, 
@@ -61,6 +62,8 @@ import {
   runUnifiedAutoScheduler
 } from "../lib/scheduleOptimizer";
 import { inferGoalEnergyLevel, getEnergyBadgeData } from "../lib/energyProfile";
+import { analyzeUserStudyFlow, buildDefaultDynamicTimingFromFlow, formatDecimalHour } from "../lib/studyFlow";
+import DynamicGoalCoachPanel from "./DynamicGoalCoachPanel";
 import GoalRecommendationEngine from "./GoalRecommendationEngine";
 import HabitConsistencyHeatmap from "./HabitConsistencyHeatmap";
 import GoalCatalogBar from "./GoalCatalogBar";
@@ -203,6 +206,7 @@ interface GoalTrackerProps {
   onUpdateBurnoutLimits?: (limits: DailyBurnoutLimits) => void;
   onUpdateGoalKnowledgeHub?: (goalId: string, updatedHub: GoalKnowledgeHub) => void;
   onOptimizeSchedule?: () => void;
+  onReevaluateDynamicGoals?: (goalId?: string) => Promise<void> | void;
 }
 
 export default function GoalTracker({
@@ -230,11 +234,16 @@ export default function GoalTracker({
   burnoutLimits,
   onUpdateBurnoutLimits,
   onUpdateGoalKnowledgeHub,
-  onOptimizeSchedule
+  onOptimizeSchedule,
+  onReevaluateDynamicGoals
 }: GoalTrackerProps) {
   const streakBank = getStreakShieldBank();
   // Goal Form State
   const [showAddGoal, setShowAddGoal] = useState(false);
+  const [creationMode, setCreationMode] = useState<"manual" | "coach">("manual");
+  const [schedulingMode, setSchedulingMode] = useState<GoalSchedulingMode>("static");
+  const [expandedDynamicHistoryGoalId, setExpandedDynamicHistoryGoalId] = useState<string | null>(null);
+  const [reevaluatingGoalId, setReevaluatingGoalId] = useState<string | null>(null);
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [knowledgeHubGoal, setKnowledgeHubGoal] = useState<Goal | null>(null);
@@ -1345,6 +1354,20 @@ export default function GoalTracker({
     })) : undefined;
 
     if (editingGoalId) {
+      const existingGoal = goals.find((item) => item.id === editingGoalId);
+      const nextDynamicStrategy =
+        schedulingMode === "dynamic"
+          ? existingGoal?.dynamicTimingStrategy ||
+            buildDefaultDynamicTimingFromFlow(
+              analyzeUserStudyFlow({
+                events,
+                goals,
+                availability,
+                energyProfile,
+                burnoutLimits
+              })
+            )
+          : undefined;
       onEditGoal(editingGoalId, {
         name,
         type,
@@ -1365,6 +1388,8 @@ export default function GoalTracker({
         icon,
         priority,
         energyLevel,
+        schedulingMode,
+        ...(nextDynamicStrategy ? { dynamicTimingStrategy: nextDynamicStrategy } : {}),
         resourceLink: resourceLink.trim() || undefined,
         resourceLabel: resourceLabel.trim() || undefined,
         targetTotalHours: Number(targetTotalHours) || undefined,
@@ -1453,12 +1478,14 @@ export default function GoalTracker({
     setExpandedFormPhaseNoteIdx(null);
     setShowAddGoal(false);
     setEditingGoalId(null);
+    setSchedulingMode("static");
   };
 
   const handleAddNewGoalClick = () => {
     setFormError(null);
     if (editingGoalId) {
       setEditingGoalId(null);
+      setSchedulingMode("static");
       setName("");
       setCategory("");
       setWeeklyTarget(3);
@@ -1508,6 +1535,8 @@ export default function GoalTracker({
     setIcon("target");
     setPriority("normal");
     setEnergyLevel("moderate");
+    setSchedulingMode("static");
+    setCreationMode("manual");
     setResourceLink("");
     setResourceLabel("");
     setTargetTotalHours(40);
@@ -1536,6 +1565,8 @@ export default function GoalTracker({
 
   const handleStartEdit = (g: Goal) => {
     setEditingGoalId(g.id);
+    setCreationMode("manual");
+    setSchedulingMode(g.schedulingMode === "dynamic" ? "dynamic" : "static");
     setName(g.name);
     setType(g.type);
     setCategory(g.category);
@@ -1950,12 +1981,88 @@ export default function GoalTracker({
           </div>
         </div>
 
-        {/* Add Goal Form Container */}
+        {/* Add Goal Form / AI Coach Dynamic Goal Container */}
         {showAddGoal && (
-          <form id="add_goal_form_anchor" onSubmit={handleSubmitGoalForm} className="bg-white/5 p-4 rounded-xl mb-4 border border-white/10 space-y-3.5">
-            <h4 className="text-xs font-bold text-indigo-300 uppercase tracking-wider mb-2">
-              {editingGoalId ? `Editing Goal: ${name}` : 'Create New Goal'}
-            </h4>
+          <div id="add_goal_form_anchor" className="bg-white/5 p-4 rounded-xl mb-4 border border-white/10 space-y-3.5">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <h4 className="text-xs font-bold text-indigo-300 uppercase tracking-wider">
+                {editingGoalId ? `Editing Goal: ${name}` : "Create New Goal"}
+              </h4>
+
+              {!editingGoalId && (
+                <div className="inline-flex rounded-lg bg-[#0b0d17] border border-white/10 p-0.5">
+                  <button
+                    type="button"
+                    id="goal_mode_manual_btn"
+                    onClick={() => setCreationMode("manual")}
+                    className={`px-3 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                      creationMode === "manual"
+                        ? "bg-indigo-600 text-white"
+                        : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    Manual Form
+                  </button>
+                  <button
+                    type="button"
+                    id="goal_mode_coach_btn"
+                    onClick={() => setCreationMode("coach")}
+                    className={`px-3 py-1 rounded-md text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                      creationMode === "coach"
+                        ? "bg-emerald-600 text-white"
+                        : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    <Bot className="w-3.5 h-3.5" />
+                    <span>Discuss with AI Coach (Dynamic Goal)</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {creationMode === "coach" && !editingGoalId ? (
+              <DynamicGoalCoachPanel
+                goals={goals}
+                events={events}
+                availability={availability}
+                energyProfile={energyProfile}
+                burnoutLimits={burnoutLimits}
+                onAcceptGoal={(dynamicGoal) => {
+                  onAddGoal(dynamicGoal);
+                  handleCancelClick();
+                }}
+                onCancel={handleCancelClick}
+              />
+            ) : (
+              <form onSubmit={handleSubmitGoalForm} className="space-y-3.5">
+                {editingGoalId && (
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#0b0d17] border border-white/10 flex-wrap">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                      Scheduling Mode
+                    </span>
+                    <div className="inline-flex rounded-lg bg-black/40 border border-white/10 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setSchedulingMode("static")}
+                        className={`px-2.5 py-1 rounded text-[10px] font-bold cursor-pointer ${
+                          schedulingMode === "static" ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        Static Fixed Target
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSchedulingMode("dynamic")}
+                        className={`px-2.5 py-1 rounded text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+                          schedulingMode === "dynamic" ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        <Bot className="w-3 h-3" />
+                        <span>Dynamic AI Paced</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
             {formError && (
               <div className="text-xs text-rose-300 bg-rose-500/15 border border-rose-500/30 px-3.5 py-2 rounded-xl font-medium">
@@ -3040,6 +3147,8 @@ export default function GoalTracker({
               </div>
             </div>
           </form>
+            )}
+          </div>
         )}
 
         {/* Goals Grid Catalog Filtering & Controls */}
@@ -3239,33 +3348,117 @@ export default function GoalTracker({
                         {renderGoalIcon(g.icon, g.type, "w-4 h-4", { color: g.color })}
                       </div>
                       <span className="flex-1 min-w-0 truncate">{g.name}</span>
+                      {g.schedulingMode === "dynamic" && (
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded shrink-0">
+                          Dynamic · AI Paced
+                        </span>
+                      )}
                     </h4>
 
                     {/* Goal Description Parameters list details */}
                     <div className="text-[10px] text-slate-300 space-y-0.5 font-medium select-none pt-1">
-                      <p className="flex items-center gap-1">
+                      <p className="flex items-center gap-1 tabular-nums">
                         {renderGoalIcon(g.icon, g.type, "w-3.5 h-3.5 shrink-0", { color: g.color })}
                         {g.weeklyTarget} sessions per week
+                        {g.schedulingMode === "dynamic" && (
+                          <span className="text-emerald-300/90 font-semibold">(Coach-adjusted)</span>
+                        )}
                       </p>
-                      <p className="flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        {g.durationMinutes} mins each (
-                        {g.timePreference === TimePreference.EARLY_MORNING
-                          ? "Early Morning"
-                          : g.timePreference === TimePreference.MORNING
-                          ? "Morning"
-                          : g.timePreference === TimePreference.AFTERNOON
-                          ? "Afternoon"
-                          : g.timePreference === TimePreference.EVENING
-                          ? "Evening"
-                          : g.timePreference === TimePreference.NIGHT
-                          ? "Night"
-                          : g.timePreference === TimePreference.CUSTOM && g.customTimeStart && g.customTimeEnd
-                          ? `${g.customTimeStart} - ${g.customTimeEnd}`
-                          : "Any time"}
-                        )
+                      <p className="flex items-center gap-1 tabular-nums">
+                        <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        {g.schedulingMode === "dynamic" && g.dynamicTimingStrategy ? (
+                          <span>
+                            {g.durationMinutes}m · Wkdays ~{formatDecimalHour(g.dynamicTimingStrategy.weekdayPreferredHour)} · Wkends ~{formatDecimalHour(g.dynamicTimingStrategy.weekendPreferredHour)}
+                          </span>
+                        ) : (
+                          <span>
+                            {g.durationMinutes} mins each (
+                            {g.timePreference === TimePreference.EARLY_MORNING
+                              ? "Early Morning"
+                              : g.timePreference === TimePreference.MORNING
+                              ? "Morning"
+                              : g.timePreference === TimePreference.AFTERNOON
+                              ? "Afternoon"
+                              : g.timePreference === TimePreference.EVENING
+                              ? "Evening"
+                              : g.timePreference === TimePreference.NIGHT
+                              ? "Night"
+                              : g.timePreference === TimePreference.CUSTOM && g.customTimeStart && g.customTimeEnd
+                              ? `${g.customTimeStart} - ${g.customTimeEnd}`
+                              : "Any time"}
+                            )
+                          </span>
+                        )}
                       </p>
                     </div>
+
+                    {g.schedulingMode === "dynamic" && (
+                      <div className="mt-1.5 p-2 rounded-lg bg-emerald-950/20 border border-emerald-500/25 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[10px] text-emerald-200/90 leading-snug flex-1 min-w-0">
+                            {g.dynamicReason || "AI Coach adapts weekly frequency and weekday/weekend timing using Priority > Consistency & Quiz Mastery."}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {onReevaluateDynamicGoals && (
+                              <button
+                                type="button"
+                                disabled={reevaluatingGoalId === g.id}
+                                onClick={async () => {
+                                  setReevaluatingGoalId(g.id);
+                                  try {
+                                    await onReevaluateDynamicGoals(g.id);
+                                  } finally {
+                                    setReevaluatingGoalId(null);
+                                  }
+                                }}
+                                className="px-2 py-0.5 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/35 text-[9px] font-bold text-emerald-200 flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+                                title="Re-evaluate weekly sessions & study-flow timing with AI Coach"
+                              >
+                                <RefreshCw className={`w-2.5 h-2.5 ${reevaluatingGoalId === g.id ? "animate-spin" : ""}`} />
+                                <span>{reevaluatingGoalId === g.id ? "Evaluating..." : "Re-evaluate Pace"}</span>
+                              </button>
+                            )}
+                            {g.dynamicAdjustments && g.dynamicAdjustments.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedDynamicHistoryGoalId((prev) => (prev === g.id ? null : g.id))
+                                }
+                                className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[9px] font-semibold text-slate-300 cursor-pointer"
+                              >
+                                {expandedDynamicHistoryGoalId === g.id
+                                  ? "Hide Log"
+                                  : `Coach Log (${g.dynamicAdjustments.length})`}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {expandedDynamicHistoryGoalId === g.id && g.dynamicAdjustments && g.dynamicAdjustments.length > 0 && (
+                          <div className="pt-1.5 border-t border-white/10 space-y-1 max-h-28 overflow-y-auto">
+                            {g.dynamicAdjustments.map((entry, idx) => (
+                              <div key={idx} className="text-[9.5px] text-slate-300 flex items-start justify-between gap-2 bg-black/25 px-2 py-1 rounded">
+                                <div className="min-w-0">
+                                  <span className="font-bold text-emerald-300 tabular-nums">
+                                    {entry.previousTarget === 0
+                                      ? `Started ${entry.newTarget}x/wk`
+                                      : `${entry.previousTarget}x → ${entry.newTarget}x/wk`}
+                                  </span>
+                                  <span className="text-slate-400 mx-1">·</span>
+                                  <span className="uppercase text-[8.5px] font-bold text-slate-300">
+                                    {entry.priorityAtChange}
+                                  </span>
+                                  <p className="text-[9px] text-slate-400 leading-snug">{entry.reason}</p>
+                                </div>
+                                <span className="text-[8.5px] font-mono text-slate-500 shrink-0">
+                                  {new Date(entry.date).toLocaleDateString([], { month: "short", day: "numeric" })}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Target Exam / Milestone Countdown Widget */}
                     {g.targetExamDate && (() => {
@@ -3355,7 +3548,7 @@ export default function GoalTracker({
                       const flashcardsCount = hub?.flashcards?.length || 0;
                       const dueCardsCount = (hub?.flashcards || []).filter(c => isFlashcardDue(c)).length;
                       const dueReadingsCount = (hub?.notes || []).filter(
-                        n => n.category === "url" && n.url && (n.requiresLogin || n.isReadingAssignment || n.linkSubtype === "website_reading") && isReadingLinkDue(n)
+                        n => isTrackedReadingNote(n) && isReadingLinkDue(n)
                       ).length;
                       const totalSrsDue = dueCardsCount + dueReadingsCount;
                       const masteryScore = hub?.overallMasteryScore || 0;

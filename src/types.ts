@@ -19,6 +19,27 @@ export enum TimePreference {
 
 export type GoalPriority = "critical" | "important" | "normal";
 
+export type GoalSchedulingMode = "static" | "dynamic";
+
+export interface DynamicTimingStrategy {
+  weekdayStartHour: number;       // 0..23.75
+  weekdayEndHour: number;         // 0..24
+  weekdayPreferredHour: number;   // e.g. 19.0
+  weekendStartHour: number;       // 0..23.75
+  weekendEndHour: number;         // 0..24
+  weekendPreferredHour: number;   // e.g. 10.0
+  rationale?: string;
+}
+
+export interface DynamicAdjustmentEntry {
+  date: string;                   // ISO timestamp
+  previousTarget: number;
+  newTarget: number;
+  priorityAtChange: GoalPriority;
+  reason: string;
+  triggerSignal: string;          // "consistency_drop" | "high_mastery" | "quiz_dip" | "priority_protection" | "manual_reeval" | "initial_approval"
+}
+
 export type EnergyLevel = "deep_focus" | "moderate" | "light_recharge";
 
 export interface EnergyZone {
@@ -94,6 +115,11 @@ export interface Goal {
   description?: string;
   priority?: GoalPriority;
   energyLevel?: EnergyLevel; // deep_focus | moderate | light_recharge
+  schedulingMode?: GoalSchedulingMode;
+  dynamicTimingStrategy?: DynamicTimingStrategy;
+  dynamicReason?: string;
+  lastDynamicAdjustedAt?: string;
+  dynamicAdjustments?: DynamicAdjustmentEntry[];
   isPaused?: boolean;
   pauseReason?: string;
   pauseUntil?: string;
@@ -114,7 +140,7 @@ export type SrsRating = "again" | "hard" | "good" | "easy";
 export interface StudyArtifactNote {
   id: string;
   title: string;
-  category: "concept" | "cheat_sheet" | "code_snippet" | "summary" | "formula" | "table" | "qa" | "fill_in_blank" | "multiple_choice" | "multiple_select" | "true_false" | "definition" | "url";
+  category: "concept" | "cheat_sheet" | "code_snippet" | "summary" | "formula" | "table" | "qa" | "fill_in_blank" | "multiple_choice" | "multiple_select" | "true_false" | "definition" | "reading_passage" | "url";
   content: string; // Markdown or formatted text
   tableHeaders?: string[];
   tableRows?: string[][];

@@ -191,6 +191,16 @@ export function isFlashcardDue(card: FlashcardItem, nowMs: number = Date.now()):
   return !card.mastered;
 }
 
+export function isTrackedReadingNote(note: StudyArtifactNote): boolean {
+  if (note.category === "reading_passage") {
+    return Boolean(note.isReadingAssignment);
+  }
+  if (note.category === "url" && note.url) {
+    return Boolean(note.requiresLogin || note.isReadingAssignment || note.linkSubtype === "website_reading");
+  }
+  return false;
+}
+
 export function isReadingLinkDue(note: StudyArtifactNote, nowMs: number = Date.now()): boolean {
   if (!note.reviewCompleted) {
     return true;

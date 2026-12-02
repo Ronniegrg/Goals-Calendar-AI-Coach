@@ -61,6 +61,7 @@ const VALID_NOTE_CATEGORIES = new Set([
   "multiple_select",
   "true_false",
   "definition",
+  "reading_passage",
   "url"
 ]);
 
@@ -731,6 +732,11 @@ function assembleWorkspaceFromDocs(
       description: data.description,
       priority: data.priority,
       energyLevel: data.energyLevel,
+      schedulingMode: data.schedulingMode === "dynamic" ? "dynamic" : data.schedulingMode === "static" ? "static" : undefined,
+      dynamicTimingStrategy: data.dynamicTimingStrategy && typeof data.dynamicTimingStrategy === "object" ? data.dynamicTimingStrategy : undefined,
+      dynamicReason: data.dynamicReason,
+      lastDynamicAdjustedAt: data.lastDynamicAdjustedAt,
+      dynamicAdjustments: Array.isArray(data.dynamicAdjustments) ? data.dynamicAdjustments.slice(0, 12) : undefined,
       isPaused: data.isPaused,
       pauseReason: data.pauseReason,
       pauseUntil: data.pauseUntil,
@@ -1070,6 +1076,36 @@ export async function syncWorkspaceToFirestore(
         description: clampOptionalString(goal.description, 4000),
         priority: clampOptionalString(goal.priority, 32),
         energyLevel: clampOptionalString(goal.energyLevel, 32),
+        schedulingMode:
+          goal.schedulingMode === "dynamic" || goal.schedulingMode === "static"
+            ? goal.schedulingMode
+            : undefined,
+        dynamicTimingStrategy: goal.dynamicTimingStrategy
+          ? {
+              weekdayStartHour: clampNumber(goal.dynamicTimingStrategy.weekdayStartHour, 0, 23.75, 17),
+              weekdayEndHour: clampNumber(goal.dynamicTimingStrategy.weekdayEndHour, 0.25, 24, 21),
+              weekdayPreferredHour: clampNumber(goal.dynamicTimingStrategy.weekdayPreferredHour, 0, 23.75, 18.5),
+              weekendStartHour: clampNumber(goal.dynamicTimingStrategy.weekendStartHour, 0, 23.75, 9),
+              weekendEndHour: clampNumber(goal.dynamicTimingStrategy.weekendEndHour, 0.25, 24, 15),
+              weekendPreferredHour: clampNumber(goal.dynamicTimingStrategy.weekendPreferredHour, 0, 23.75, 10.5),
+              rationale: clampOptionalString(goal.dynamicTimingStrategy.rationale, 300)
+            }
+          : undefined,
+        dynamicReason: clampOptionalString(goal.dynamicReason, 1000),
+        lastDynamicAdjustedAt: clampOptionalString(goal.lastDynamicAdjustedAt, 64),
+        dynamicAdjustments: Array.isArray(goal.dynamicAdjustments)
+          ? goal.dynamicAdjustments.slice(0, 12).map((entry) => ({
+              date: clampString(entry.date, 64, new Date().toISOString()),
+              previousTarget: clampNumber(entry.previousTarget, 0, 50, 1),
+              newTarget: clampNumber(entry.newTarget, 0, 50, 1),
+              priorityAtChange:
+                entry.priorityAtChange === "critical" || entry.priorityAtChange === "important"
+                  ? entry.priorityAtChange
+                  : "normal",
+              reason: clampString(entry.reason, 400, "AI Coach dynamic update"),
+              triggerSignal: clampString(entry.triggerSignal, 64, "manual_reeval")
+            }))
+          : undefined,
         isPaused: typeof goal.isPaused === "boolean" ? goal.isPaused : undefined,
         pauseReason: clampOptionalString(goal.pauseReason, 500),
         pauseUntil: clampOptionalString(goal.pauseUntil, 64),

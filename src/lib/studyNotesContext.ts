@@ -140,6 +140,9 @@ export function formatStudyMaterialForPrompt(
         }
         return `${idx + 1}. [Table] ${n.title}: ${(n.content || "").slice(0, 550)}`;
       }
+      if (n.category === "reading_passage") {
+        return `${idx + 1}. [Reading Passage: ${n.title}] ${(n.content || "").slice(0, 1200)}`;
+      }
       if (n.category === "url") {
         return `${idx + 1}. [Resource: ${n.title}] ${
           n.urlNotes || n.content || ""

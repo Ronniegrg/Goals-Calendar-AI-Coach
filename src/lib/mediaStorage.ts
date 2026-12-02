@@ -186,6 +186,53 @@ export async function resolveMediaBlobWithCloudFallback(src: string): Promise<Bl
 }
 
 /**
+ * Resolves up to `maxImages` note image references (`data:image/...`, `fsimg://`, `idb://`, `/api/media/...`)
+ * into base64 data URLs so multimodal backend routes (like passage quiz generation) can inspect page images.
+ */
+export async function resolveImageRefsToDataUrls(
+  srcs: string[] | undefined,
+  maxImages = 6
+): Promise<string[]> {
+  if (!Array.isArray(srcs) || srcs.length === 0) return [];
+  const results: string[] = [];
+
+  for (const raw of srcs) {
+    if (results.length >= maxImages) break;
+    if (typeof raw !== "string") continue;
+    const src = raw.trim();
+    if (!src) continue;
+
+    if (/^data:image\/(png|jpeg|jpg|webp|gif|bmp);base64,/i.test(src)) {
+      results.push(src);
+      continue;
+    }
+
+    try {
+      let blob = await resolveMediaBlobWithCloudFallback(src);
+      if (!blob && (src.startsWith("/api/media/") || src.startsWith("http://") || src.startsWith("https://"))) {
+        const resp = await fetch(src);
+        if (resp.ok) {
+          blob = await resp.blob();
+          if (src.startsWith("/api/media/") && blob) {
+            await saveBlobToIndexedDB(src, blob);
+          }
+        }
+      }
+      if (blob && /^image\//i.test(blob.type || "image/jpeg")) {
+        const dataUrl = await blobToDataUrl(blob);
+        if (/^data:image\/(png|jpeg|jpg|webp|gif|bmp);base64,/i.test(dataUrl)) {
+          results.push(dataUrl);
+        }
+      }
+    } catch {
+      // Skip unresolvable or cross-origin blocked images gracefully
+    }
+  }
+
+  return results;
+}
+
+/**
  * Stores a captured/pasted image outside localStorage and JSON payloads:
  * - Saves to Firestore `/users/{uid}/media/{mediaId}` (`fsimg://<id>`) when signed in for cross-device sync
  * - Saves to dedicated server storage (`/api/media/<id>.<ext>`)

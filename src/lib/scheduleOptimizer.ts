@@ -170,8 +170,40 @@ export function getGoalMinStartHour(goal?: Goal): number | null {
 export function getGoalTimeWindowBounds(
   availStart: number,
   availEnd: number,
-  goal?: Goal
-): { start: number; end: number; hasExplicitPreference: boolean } {
+  goal?: Goal,
+  day?: Date
+): { start: number; end: number; hasExplicitPreference: boolean; dynamicPreferredHour?: number } {
+  if (goal?.schedulingMode === "dynamic" && goal.dynamicTimingStrategy && day) {
+    const dow = day.getDay();
+    const isWeekend = dow === 0 || dow === 6;
+    const dynStart = isWeekend
+      ? goal.dynamicTimingStrategy.weekendStartHour
+      : goal.dynamicTimingStrategy.weekdayStartHour;
+    const dynEnd = isWeekend
+      ? goal.dynamicTimingStrategy.weekendEndHour
+      : goal.dynamicTimingStrategy.weekdayEndHour;
+    const dynPreferred = isWeekend
+      ? goal.dynamicTimingStrategy.weekendPreferredHour
+      : goal.dynamicTimingStrategy.weekdayPreferredHour;
+
+    const clampedStart = Math.max(availStart, dynStart);
+    const clampedEnd = Math.min(availEnd, dynEnd);
+    if (clampedEnd > clampedStart) {
+      return {
+        start: clampedStart,
+        end: clampedEnd,
+        hasExplicitPreference: true,
+        dynamicPreferredHour: dynPreferred
+      };
+    }
+    return {
+      start: availStart,
+      end: availEnd,
+      hasExplicitPreference: false,
+      dynamicPreferredHour: dynPreferred
+    };
+  }
+
   if (!goal || !goal.timePreference || goal.timePreference === TimePreference.ANY) {
     return { start: availStart, end: availEnd, hasExplicitPreference: false };
   }
@@ -286,7 +318,18 @@ export function deduplicateDailyGoalEvents(
 /**
  * Checks whether a given decimal hour falls within the goal's preferred time window
  */
-export function isHourInGoalPreference(hour: number, goal?: Goal): boolean {
+export function isHourInGoalPreference(hour: number, goal?: Goal, day?: Date): boolean {
+  if (goal?.schedulingMode === "dynamic" && goal.dynamicTimingStrategy && day) {
+    const dow = day.getDay();
+    const isWeekend = dow === 0 || dow === 6;
+    const startH = isWeekend
+      ? goal.dynamicTimingStrategy.weekendStartHour
+      : goal.dynamicTimingStrategy.weekdayStartHour;
+    const endH = isWeekend
+      ? goal.dynamicTimingStrategy.weekendEndHour
+      : goal.dynamicTimingStrategy.weekdayEndHour;
+    return hour >= startH - 0.25 && hour < endH + 0.25;
+  }
   if (!goal || !goal.timePreference || goal.timePreference === TimePreference.ANY) return true;
   if (goal.timePreference === TimePreference.EARLY_MORNING) return hour >= 5 && hour < 8.5;
   if (goal.timePreference === TimePreference.MORNING) return hour >= 8 && hour < 12.5;
@@ -442,7 +485,7 @@ export function findBestSlotForGoalSession({
       endMs: new Date(ev.end).getTime()
     }));
 
-  const tier1Bounds = getGoalTimeWindowBounds(availBounds.startHour, availBounds.endHour, goal);
+  const tier1Bounds = getGoalTimeWindowBounds(availBounds.startHour, availBounds.endHour, goal, day);
 
   // Collect candidate decimal hours: 15-minute grid + exact post-buffer start times after existing events
   const candidateHourSet = new Set<number>();
@@ -519,6 +562,11 @@ export function findBestSlotForGoalSession({
     if (mins === 0) score += 8;
     else if (mins === 30) score += 5;
     else score += 2;
+
+    // Study-flow proximity bonus for dynamic goals matching user's weekday vs weekend peak hour
+    if (typeof tier1Bounds.dynamicPreferredHour === "number") {
+      score += Math.max(0, 36 - Math.abs(h - tier1Bounds.dynamicPreferredHour) * 9);
+    }
 
     // Earlier-in-window tie-breaker scaled by priority/deadline urgency
     score += (24 - h) * (0.15 + priorityInfo.totalScore * 0.08);
@@ -610,8 +658,8 @@ export function alignDailyEventsByPriority(
           const durA = new Date(evtA.end).getTime() - dateA.getTime();
           const durB = new Date(evtB.end).getTime() - dateB.getTime();
 
-          const canBTakeSlotA = isHourInGoalPreference(hourA, gB);
-          const canATakeSlotB = isHourInGoalPreference(hourB, gA);
+          const canBTakeSlotA = isHourInGoalPreference(hourA, gB, dateA);
+          const canATakeSlotB = isHourInGoalPreference(hourB, gA, dateB);
 
           // Also ensure swapped durations don't collide with fixed events or neighbors
           const newBEnd = dateA.getTime() + durB;

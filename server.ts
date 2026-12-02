@@ -1661,8 +1661,8 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
         })
         .filter((q: any) => q.options.length >= 2);
 
-  // Detect if there are other note types (definitions, summaries, concepts, tables, Q&A, fill-in-the-blank, etc.)
-  const hasRichNoteContext = /\[(Definition|Q&A|Fill-in-the-Blank|Multiple Select|Table|concept|cheat_sheet|code_snippet|summary|formula|Resource:)/i.test(safeContext);
+  // Detect if there are other note types (definitions, summaries, concepts, tables, Q&A, fill-in-the-blank, reading passages, etc.)
+  const hasRichNoteContext = /\[(Definition|Q&A|Fill-in-the-Blank|Multiple Select|Table|Reading Passage:|concept|cheat_sheet|code_snippet|summary|formula|Resource:)/i.test(safeContext);
   const directCap =
     effectiveMode === "notes_only"
       ? (hasRichNoteContext ? Math.max(1, Math.ceil(clampedCount * 0.5)) : clampedCount)
@@ -3931,6 +3931,970 @@ Unified Algorithmic Baseline Suggestion: ${JSON.stringify({ diff: baseline.diff,
   }
 
   return res.json(baseline);
+});
+
+// 8. SMART PASTE PARSER (AUTO-DETECT MCQ, MULTI-SELECT, TRUE/FALSE, DEFINITION, OR CONCEPT)
+app.post("/api/coach/parse-question", async (req, res) => {
+  const {
+    rawText = "",
+    goalTitle = "Study Goal",
+    goalCategory = "General"
+  } = req.body || {};
+
+  const trimmedRaw = typeof rawText === "string" ? rawText.trim() : "";
+  if (trimmedRaw.length < 2) {
+    return res.status(400).json({ error: "Please paste a question, term, or study note first." });
+  }
+  if (trimmedRaw.length > 12000) {
+    return res.status(400).json({ error: "Pasted text is too long (maximum 12,000 characters)." });
+  }
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server." });
+  }
+
+  const systemPrompt = `You parse raw pasted study material (exam questions, terms, or study notes) into a clean structured item.
+Supported questionType values:
+1. "true_false": When the pasted text is a True/False statement or question (with or without explicit True/False options). Set options to ["True", "False"] and trueFalseAnswer to "true" or "false".
+2. "multiple_select": When the question asks for multiple answers (e.g., "Select all that apply", "Choose two", "Select 2", "Which two..."), OR when 2+ options are explicitly marked correct, OR when multiple provided choices are objectively required/correct. Put 2 to 6 clean options and list ALL correct 0-based indices in correctOptionIndices.
+3. "multiple_choice": When there are 2 to 6 answer options and exactly 1 correct answer. Put 2 to 6 clean options and set the 0-based index in correctOptionIndex.
+4. "definition": When the pasted text is a term + its definition (e.g. "Zero Trust: A security model..."), a glossary entry, a "What is X?" / "Define X" prompt without choices, OR a short standalone technical term/acronym (e.g. "DNS", "CIA Triad"). Set "term" to the concise term/concept name and "definition" to a clear, accurate 1-3 sentence definition (preserving pasted wording if provided, or writing a crisp study definition if only the term/prompt was pasted).
+5. "concept": When the pasted text is a multi-point study note, paragraph, lecture excerpt, comparison, or conceptual breakdown without multiple-choice options (or a broad "Explain X" topic). Set "title" to a crisp descriptive heading and "content" to well-structured, clean markdown study notes (bullet points / short sections) preserving all key details from the pasted text (or expanding clearly if only a topic title was pasted).
+
+Formatting & cleanup rules:
+- For quiz types ("multiple_choice", "multiple_select", "true_false"):
+  - Strip pasted answer-key lines (e.g. "Answer: B", "Correct Answer: A, C", "Explanation: ...") from "question" and "options".
+  - Strip leading option prefixes like "A.", "B)", "1.", "[ ]", "[x]", "*", or checkmarks from each option string.
+  - Preserve full meaning of the question stem and every choice.
+  - Provide a concise 1-2 sentence "explanation".
+- Answer / content origin ("answerSource"):
+  - Set "explicit_in_text" if the pasted text already contained the answer key (for quiz types) OR already included the definition / full note content (for definition / concept).
+  - Set "ai_inferred" if the AI solved/identified the correct answer(s), wrote the missing definition, or generated/structured the concept breakdown.
+- Rate confidence as "high", "medium", or "low".`;
+
+  const userPrompt = `Study Goal Context: "${String(goalTitle || "Study Goal").slice(0, 120)}" (${String(goalCategory || "General").slice(0, 80)})
+
+Pasted Text:
+"""
+${trimmedRaw}
+"""`;
+
+  try {
+    const result = await generateContentWithModelFallback({
+      models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      contents: userPrompt,
+      timeoutMs: 20000,
+      config: {
+        systemInstruction: systemPrompt,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            questionType: {
+              type: Type.STRING,
+              description: 'Must be "multiple_choice", "multiple_select", "true_false", "definition", or "concept".'
+            },
+            question: { type: Type.STRING },
+            options: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING }
+            },
+            correctOptionIndex: { type: Type.INTEGER },
+            correctOptionIndices: {
+              type: Type.ARRAY,
+              items: { type: Type.INTEGER }
+            },
+            trueFalseAnswer: {
+              type: Type.STRING,
+              description: 'Must be "true" or "false".'
+            },
+            term: { type: Type.STRING },
+            definition: { type: Type.STRING },
+            title: { type: Type.STRING },
+            content: { type: Type.STRING },
+            explanation: { type: Type.STRING },
+            answerSource: {
+              type: Type.STRING,
+              description: 'Must be "explicit_in_text" or "ai_inferred".'
+            },
+            confidence: {
+              type: Type.STRING,
+              description: 'Must be "high", "medium", or "low".'
+            }
+          },
+          required: ["questionType", "explanation", "answerSource", "confidence"]
+        }
+      }
+    });
+
+    const responseText = result?.text?.trim();
+    if (!responseText) {
+      return res.status(502).json({ error: "Gemini returned an empty response while parsing." });
+    }
+
+    const rawParsed = JSON.parse(responseText);
+
+    const detectedType: "multiple_choice" | "multiple_select" | "true_false" | "definition" | "concept" =
+      rawParsed?.questionType === "true_false"
+        ? "true_false"
+        : rawParsed?.questionType === "multiple_select"
+        ? "multiple_select"
+        : rawParsed?.questionType === "definition"
+        ? "definition"
+        : rawParsed?.questionType === "concept"
+        ? "concept"
+        : "multiple_choice";
+
+    const answerSource: "explicit_in_text" | "ai_inferred" =
+      rawParsed?.answerSource === "explicit_in_text" ? "explicit_in_text" : "ai_inferred";
+    const confidence: "high" | "medium" | "low" =
+      rawParsed?.confidence === "low" || rawParsed?.confidence === "medium"
+        ? rawParsed.confidence
+        : "high";
+
+    if (detectedType === "definition") {
+      const term = String(rawParsed?.term || rawParsed?.title || rawParsed?.question || "").trim();
+      const definition = String(rawParsed?.definition || rawParsed?.content || rawParsed?.explanation || "").trim();
+      if (!term || !definition) {
+        return res.status(422).json({ error: "Could not extract a term and definition from the pasted text." });
+      }
+      return res.json({
+        parsed: {
+          questionType: "definition",
+          question: term,
+          options: [],
+          correctOptionIndex: 0,
+          correctOptionIndices: [],
+          trueFalseAnswer: "true",
+          term,
+          definition,
+          title: term,
+          content: definition,
+          explanation: String(rawParsed?.explanation || "").trim(),
+          answerSource,
+          confidence
+        }
+      });
+    }
+
+    if (detectedType === "concept") {
+      const title = String(rawParsed?.title || rawParsed?.term || rawParsed?.question || "").trim();
+      const content = String(rawParsed?.content || rawParsed?.definition || rawParsed?.explanation || "").trim();
+      if (!title || !content) {
+        return res.status(422).json({ error: "Could not structure a concept title and breakdown from the pasted text." });
+      }
+      return res.json({
+        parsed: {
+          questionType: "concept",
+          question: title,
+          options: [],
+          correctOptionIndex: 0,
+          correctOptionIndices: [],
+          trueFalseAnswer: "true",
+          term: title,
+          definition: "",
+          title,
+          content,
+          explanation: String(rawParsed?.explanation || "").trim(),
+          answerSource,
+          confidence
+        }
+      });
+    }
+
+    const cleanedQuestion = String(rawParsed?.question || "").trim();
+    if (!cleanedQuestion) {
+      return res.status(422).json({ error: "Could not detect a clear question in the pasted text." });
+    }
+
+    const stripOptionPrefix = (opt: string) =>
+      opt
+        .trim()
+        .replace(/^(\[[ xX✓✔]?\]\s*)/, "")
+        .replace(/^([A-Fa-f][\).:\-]\s+|\d+[\).:\-]\s+|[•\-*✓✔]\s+)/, "")
+        .replace(/\s*(\(correct\)|\[correct\]|✓|✔)$/i, "")
+        .trim();
+
+    let options: string[] = Array.isArray(rawParsed?.options)
+      ? rawParsed.options.map((o: any) => stripOptionPrefix(String(o || ""))).filter(Boolean).slice(0, 6)
+      : [];
+
+    let trueFalseAnswer: "true" | "false" =
+      String(rawParsed?.trueFalseAnswer || "").trim().toLowerCase() === "false" ? "false" : "true";
+    let correctOptionIndex = 0;
+    let correctOptionIndices: number[] = [0];
+
+    if (detectedType === "true_false") {
+      options = ["True", "False"];
+      if (
+        rawParsed?.trueFalseAnswer !== "true" &&
+        rawParsed?.trueFalseAnswer !== "false" &&
+        Number(rawParsed?.correctOptionIndex) === 1
+      ) {
+        trueFalseAnswer = "false";
+      }
+      correctOptionIndex = trueFalseAnswer === "true" ? 0 : 1;
+      correctOptionIndices = [correctOptionIndex];
+    } else {
+      if (options.length < 2) {
+        return res.status(422).json({
+          error: "Could not detect at least 2 answer choices. Include the choices or switch to Definition, Concept, or True/False."
+        });
+      }
+      if (detectedType === "multiple_select") {
+        const rawIndices: number[] = Array.isArray(rawParsed?.correctOptionIndices)
+          ? rawParsed.correctOptionIndices
+              .map((n: any) => Number(n))
+              .filter((n: number) => Number.isInteger(n) && n >= 0 && n < options.length)
+          : [];
+        const uniqueSorted: number[] = Array.from(new Set<number>(rawIndices)).sort((a, b) => a - b);
+        if (uniqueSorted.length > 0) {
+          correctOptionIndices = uniqueSorted;
+        } else {
+          const fallbackIdx =
+            Number.isInteger(Number(rawParsed?.correctOptionIndex)) &&
+            Number(rawParsed.correctOptionIndex) >= 0 &&
+            Number(rawParsed.correctOptionIndex) < options.length
+              ? Number(rawParsed.correctOptionIndex)
+              : 0;
+          correctOptionIndices = [fallbackIdx];
+        }
+        correctOptionIndex = correctOptionIndices[0];
+      } else {
+        const idx = Number(rawParsed?.correctOptionIndex);
+        correctOptionIndex =
+          Number.isInteger(idx) && idx >= 0 && idx < options.length ? idx : 0;
+        correctOptionIndices = [correctOptionIndex];
+      }
+    }
+
+    return res.json({
+      parsed: {
+        questionType: detectedType,
+        question: cleanedQuestion,
+        options,
+        correctOptionIndex,
+        correctOptionIndices,
+        trueFalseAnswer,
+        term: "",
+        definition: "",
+        title: cleanedQuestion,
+        content: "",
+        explanation: String(rawParsed?.explanation || "").trim(),
+        answerSource,
+        confidence
+      }
+    });
+  } catch (err: any) {
+    if (isGeminiQuotaOrRateLimitError(err)) {
+      return res.status(429).json({
+        error: "Gemini API quota or rate limit exceeded (429 RESOURCE_EXHAUSTED). Please wait a moment and try again.",
+        code: "RESOURCE_EXHAUSTED"
+      });
+    }
+    if (isGeminiDemandOrTransientError(err)) {
+      return res.status(503).json({
+        error: "Gemini AI models are temporarily experiencing high demand (503). Please wait a few seconds and try again.",
+        code: "UNAVAILABLE"
+      });
+    }
+    if (isGeminiKeyError(err)) {
+      return res.status(401).json({
+        error: "Gemini API key is invalid or unauthorized. Check Settings > Secrets."
+      });
+    }
+    const rawMsg = String(err?.message || "");
+    return res.status(500).json({
+      error: rawMsg && !rawMsg.trim().startsWith("{") ? rawMsg : "Could not parse pasted question right now."
+    });
+  }
+});
+
+// 5h. READING PASSAGE - GENERATE PRACTICE TEST QUESTIONS FROM TEXT & ATTACHED PAGE IMAGES
+app.post("/api/coach/generate-from-passage", async (req, res) => {
+  const {
+    title = "Reading Passage",
+    goalTitle = "Study Goal",
+    goalCategory = "General",
+    chapterTitle = "",
+    content = "",
+    images = [],
+    questionCount = 6
+  } = req.body || {};
+
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server." });
+  }
+
+  const rawText = typeof content === "string" ? content.trim() : "";
+  const isPlaceholderOnly =
+    rawText === "Attached reading page image" || rawText === "Attached screenshot";
+  const cleanedText = isPlaceholderOnly ? "" : rawText.slice(0, 45000);
+
+  const imageParts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
+  if (Array.isArray(images)) {
+    for (const item of images.slice(0, 6)) {
+      if (typeof item !== "string") continue;
+      const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif|bmp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
+        item.trim()
+      );
+      if (!match) continue;
+      const mimeType = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
+      const base64Data = match[2].replace(/\s+/g, "");
+      if (base64Data.length > 0 && base64Data.length < 12 * 1024 * 1024) {
+        imageParts.push({
+          inlineData: {
+            mimeType,
+            data: base64Data
+          }
+        });
+      }
+    }
+  }
+
+  if (cleanedText.length < 15 && imageParts.length === 0) {
+    return res.status(400).json({
+      error: "This Reading Passage has no passage text or page images to generate questions from."
+    });
+  }
+
+  const clampedCount = Math.min(10, Math.max(3, Number(questionCount) || 6));
+  const safePassageTitle = String(title || "Reading Passage").trim().slice(0, 140) || "Reading Passage";
+  const safeGoalTitle = String(goalTitle || "Study Goal").trim().slice(0, 120) || "Study Goal";
+  const safeGoalCategory = String(goalCategory || "General").trim().slice(0, 80) || "General";
+  const safeChapterTitle = typeof chapterTitle === "string" ? chapterTitle.trim().slice(0, 120) : "";
+
+  const systemPrompt = `You are an expert educational assessment author creating high-yield practice test questions strictly grounded in a student's saved Reading Passage.
+Rules:
+1. Base EVERY question strictly on concepts, facts, definitions, procedures, diagrams, tables, or examples present in the provided Reading Passage text and/or attached page images.
+2. Create exactly ${clampedCount} distinct multiple-choice questions that test real comprehension and application rather than trivial word matching.
+3. If multiple page images and text are provided, read ALL page images carefully as well as the text so questions cover both text and visual page material.
+4. Each question MUST have:
+   - "question": a clear, self-contained question or scenario
+   - "options": exactly 4 plausible choices (1 clearly correct answer, 3 realistic distractors)
+   - "correctIndex": integer 0, 1, 2, or 3
+   - "explanation": concise 1-3 sentence explanation citing why the correct answer is right based on the reading
+   - "difficulty": "easy", "medium", or "hard"
+5. Keep "title" concise (e.g. "${safePassageTitle} — Reading Quiz").`;
+
+  const userPrompt = [
+    `Study Goal: "${safeGoalTitle}" (${safeGoalCategory})`,
+    safeChapterTitle ? `Chapter/Topic: "${safeChapterTitle}"` : "",
+    `Reading Passage Title: "${safePassageTitle}"`,
+    imageParts.length > 0
+      ? `Attached Page Images: ${imageParts.length} image(s) provided below.`
+      : "",
+    cleanedText
+      ? `\nReading Passage Text:\n"""\n${cleanedText}\n"""`
+      : "\n(No typed text provided — read the attached page image(s) directly to write the quiz questions.)",
+    `\nCreate ${clampedCount} multiple-choice practice questions from this Reading Passage.`
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const parts: any[] = [...imageParts, { text: userPrompt }];
+
+  try {
+    const result = await generateContentWithModelFallback({
+      models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      contents: [{ role: "user", parts }],
+      timeoutMs: 30000,
+      config: {
+        systemInstruction: systemPrompt,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            questions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  question: { type: Type.STRING },
+                  options: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING }
+                  },
+                  correctIndex: { type: Type.INTEGER },
+                  explanation: { type: Type.STRING },
+                  difficulty: { type: Type.STRING }
+                },
+                required: ["question", "options", "correctIndex", "explanation", "difficulty"]
+              }
+            }
+          },
+          required: ["title", "questions"]
+        }
+      }
+    });
+
+    const responseText = result?.text?.trim();
+    if (!responseText) {
+      return res.status(502).json({ error: "Gemini returned an empty response while generating reading questions." });
+    }
+
+    const parsed = JSON.parse(responseText);
+    const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions : [];
+    const nowStamp = Date.now();
+    const questions = rawQuestions
+      .slice(0, clampedCount)
+      .map((q: any, idx: number) => {
+        const opts = Array.isArray(q?.options)
+          ? q.options.map((o: any) => String(o || "").trim()).filter(Boolean).slice(0, 6)
+          : [];
+        if (opts.length < 2 || typeof q?.question !== "string" || !q.question.trim()) {
+          return null;
+        }
+        const rawIdx = Number(q.correctIndex);
+        const correctIndex =
+          Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < opts.length ? rawIdx : 0;
+        const diff =
+          q.difficulty === "easy" || q.difficulty === "hard" ? q.difficulty : "medium";
+        return {
+          id: `rq_${nowStamp}_${idx}`,
+          question: q.question.trim(),
+          options: opts,
+          correctIndex,
+          explanation:
+            typeof q.explanation === "string" && q.explanation.trim()
+              ? q.explanation.trim()
+              : "Derived from your saved Reading Passage.",
+          difficulty: diff,
+          sourceType: "note" as const,
+          sourceLabel: "From Reading Passage"
+        };
+      })
+      .filter(Boolean);
+
+    if (questions.length === 0) {
+      return res.status(502).json({ error: "Could not generate valid questions from this Reading Passage." });
+    }
+
+    const test = {
+      id: `test_${nowStamp}`,
+      title:
+        typeof parsed?.title === "string" && parsed.title.trim()
+          ? parsed.title.trim()
+          : `${safePassageTitle} — Reading Quiz`,
+      chapterTitle: safeChapterTitle || undefined,
+      generationMode: "notes_only" as const,
+      createdAt: new Date().toISOString(),
+      questions,
+      attemptsCount: 0
+    };
+
+    return res.json({ test });
+  } catch (err: any) {
+    if (isGeminiQuotaOrRateLimitError(err)) {
+      return res.status(429).json({
+        error: "Gemini API quota or rate limit exceeded (429 RESOURCE_EXHAUSTED). Please wait a moment and try again.",
+        code: "RESOURCE_EXHAUSTED"
+      });
+    }
+    if (isGeminiDemandOrTransientError(err)) {
+      return res.status(503).json({
+        error: "Gemini AI models are temporarily experiencing high demand (503). Please wait a few seconds and try again.",
+        code: "UNAVAILABLE"
+      });
+    }
+    if (isGeminiKeyError(err)) {
+      return res.status(401).json({
+        error: "Gemini API key is invalid or unauthorized. Check Settings > Secrets."
+      });
+    }
+    const rawMsg = String(err?.message || "");
+    return res.status(500).json({
+      error:
+        rawMsg && !rawMsg.trim().startsWith("{")
+          ? rawMsg
+          : "Could not generate quiz questions from this Reading Passage right now."
+    });
+  }
+});
+
+// 5i. DYNAMIC GOAL CREATION GATEKEEPER (MULTI-TURN COACH NEGOTIATION + STUDY-FLOW TIMING)
+app.post("/api/coach/evaluate-dynamic-goal", async (req, res) => {
+  const {
+    messages = [],
+    existingGoals = [],
+    studyFlowProfile = {},
+    availabilitySummary = "",
+    burnoutLimits = { weekdayMaxHours: 3.5, weekendMaxHours: 5.0 },
+    hintedPriority = ""
+  } = req.body || {};
+
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return res.status(400).json({ error: "Provide at least one message describing your proposed goal." });
+  }
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server." });
+  }
+
+  const sanitizedMessages = messages
+    .slice(-14)
+    .map((m: any) => ({
+      role: m?.role === "coach" || m?.sender === "coach" ? "Coach" : "Student",
+      text: String(m?.text || m?.content || "").trim().slice(0, 1500)
+    }))
+    .filter((m: any) => m.text.length > 0);
+
+  if (sanitizedMessages.length === 0) {
+    return res.status(400).json({ error: "Message content cannot be empty." });
+  }
+
+  const compactGoals = Array.isArray(existingGoals)
+    ? existingGoals.slice(0, 20).map((g: any) => ({
+        name: String(g?.name || "").slice(0, 80),
+        type: String(g?.type || "study"),
+        priority: String(g?.priority || "normal"),
+        weeklyTarget: Number(g?.weeklyTarget || 0),
+        durationMinutes: Number(g?.durationMinutes || 45),
+        weeklyHours: Math.round(((Number(g?.weeklyTarget || 0) * Number(g?.durationMinutes || 45)) / 60) * 10) / 10,
+        isPaused: Boolean(g?.isPaused),
+        schedulingMode: g?.schedulingMode === "dynamic" ? "dynamic" : "static",
+        targetExamDate: g?.targetExamDate || g?.targetCompletionDate || null
+      }))
+    : [];
+
+  const totalWeeklyHours = compactGoals
+    .filter((g) => !g.isPaused)
+    .reduce((acc, g) => acc + g.weeklyHours, 0);
+
+  const wkdayMax = Number(burnoutLimits?.weekdayMaxHours) || 3.5;
+  const wkendMax = Number(burnoutLimits?.weekendMaxHours) || 5.0;
+  const maxWeeklyHours = Math.round((wkdayMax * 5 + wkendMax * 2) * 10) / 10;
+
+  const systemPrompt = `You are the user's AI Routine & Study Coach acting as the STRICT gatekeeper for Dynamic Goals.
+Dynamic Goals do NOT let the user hardcode a fixed weekly frequency or rigid single time slot — YOU decide whether the goal should be accepted right now, what priority it holds, how many sessions per week (1..7) it starts with, and the optimal WEEKDAY vs WEEKEND timing windows based on the user's actual study flow.
+
+Decision Hierarchy (MANDATORY):
+1. PRIORITY IS #1 ABOVE EVERYTHING: "critical" > "important" > "normal".
+   - Paid courses, certifications, exams with deadlines, or urgent career/academic commitments should be "critical" and protected first.
+   - If the student already has heavy "critical" commitments near weekly capacity (${totalWeeklyHours.toFixed(1)}h / ${maxWeeklyHours.toFixed(1)}h max), REJECT low-value ("normal") extra goals or ask them to narrow scope / adjust priority unless they make a clear trade-off.
+2. CLARITY & REALISM:
+   - If the student's first pitch is vague (missing subject/focus, realistic time budget, or stakes/deadline), respond with verdict="pending" and ask 1-2 crisp clarifying questions in "coachReply".
+   - If the goal causes obvious schedule overload, conflicts with paid/critical coursework, or has unrealistic scope, return verdict="rejected" with specific, actionable "rejectionReasons" so they can revise in chat until you can accept it.
+   - ONLY return verdict="accepted" once the goal has a clear focus, priority, sustainable weekly target, and clean fit alongside existing critical/important goals.
+3. AUTONOMOUS STUDY-FLOW TIMING (WEEKDAY vs WEEKEND):
+   - Analyze the provided Study Flow Profile and Availability.
+   - Notice how the student studies differently on weekdays (Mon-Fri) vs weekends (Sat-Sun).
+   - Set "dynamicTimingStrategy" freely with realistic decimal hours (0..24, e.g. 18.5 for 18:30) for BOTH:
+     - weekdayStartHour, weekdayEndHour, weekdayPreferredHour
+     - weekendStartHour, weekendEndHour, weekendPreferredHour
+   - Ensure weekdayStartHour <= weekdayPreferredHour < weekdayEndHour and weekendStartHour <= weekendPreferredHour < weekendEndHour, respecting their active availability.
+4. "acceptedGoalProposal" MUST ONLY be meaningful when verdict === "accepted". If verdict is "pending" or "rejected", keep description/rationale empty and set rejectionReasons.`;
+
+  const userPrompt = `STUDENT'S EXISTING GOALS (${compactGoals.length}, ${totalWeeklyHours.toFixed(1)}h/wk active out of ${maxWeeklyHours.toFixed(1)}h/wk burnout capacity):
+${JSON.stringify(compactGoals, null, 2)}
+
+OBSERVED STUDY FLOW PROFILE (Weekday vs Weekend):
+${JSON.stringify(studyFlowProfile, null, 2)}
+
+AVAILABILITY SUMMARY:
+${String(availabilitySummary || "Mon-Fri & Weekends standard active windows").slice(0, 600)}
+${hintedPriority ? `\nSTUDENT PRIORITY CONTEXT HINT: ${String(hintedPriority).slice(0, 40)}` : ""}
+
+CONVERSATION TRANSCRIPT:
+${sanitizedMessages.map((m: any) => `${m.role}: ${m.text}`).join("\n\n")}
+
+Respond with strict JSON evaluating whether to accept, reject, or ask clarifying questions ("pending").`;
+
+  try {
+    const result = await generateContentWithModelFallback({
+      models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      contents: userPrompt,
+      timeoutMs: 25000,
+      config: {
+        systemInstruction: systemPrompt,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            verdict: {
+              type: Type.STRING,
+              description: 'Must be "pending", "accepted", or "rejected".'
+            },
+            coachReply: { type: Type.STRING },
+            rejectionReasons: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING }
+            },
+            acceptedGoalProposal: {
+              type: Type.OBJECT,
+              nullable: true,
+              properties: {
+                name: { type: Type.STRING },
+                type: {
+                  type: Type.STRING,
+                  description: 'One of "workout", "study", "job_search", "side_project", "routine", "personal".'
+                },
+                category: { type: Type.STRING },
+                priority: {
+                  type: Type.STRING,
+                  description: 'Must be "critical", "important", or "normal".'
+                },
+                weeklyTarget: { type: Type.INTEGER },
+                durationMinutes: { type: Type.INTEGER },
+                energyLevel: {
+                  type: Type.STRING,
+                  description: 'One of "deep_focus", "moderate", "light_recharge".'
+                },
+                targetExamTitle: { type: Type.STRING },
+                targetExamDate: { type: Type.STRING },
+                targetTotalHours: { type: Type.NUMBER },
+                description: { type: Type.STRING },
+                rationale: { type: Type.STRING },
+                dynamicTimingStrategy: {
+                  type: Type.OBJECT,
+                  properties: {
+                    weekdayStartHour: { type: Type.NUMBER },
+                    weekdayEndHour: { type: Type.NUMBER },
+                    weekdayPreferredHour: { type: Type.NUMBER },
+                    weekendStartHour: { type: Type.NUMBER },
+                    weekendEndHour: { type: Type.NUMBER },
+                    weekendPreferredHour: { type: Type.NUMBER },
+                    rationale: { type: Type.STRING }
+                  },
+                  required: [
+                    "weekdayStartHour",
+                    "weekdayEndHour",
+                    "weekdayPreferredHour",
+                    "weekendStartHour",
+                    "weekendEndHour",
+                    "weekendPreferredHour",
+                    "rationale"
+                  ]
+                }
+              },
+              required: [
+                "name",
+                "type",
+                "category",
+                "priority",
+                "weeklyTarget",
+                "durationMinutes",
+                "energyLevel",
+                "rationale",
+                "dynamicTimingStrategy"
+              ]
+            }
+          },
+          required: ["verdict", "coachReply", "rejectionReasons"]
+        }
+      }
+    });
+
+    const responseText = result?.text?.trim();
+    if (!responseText) {
+      return res.status(502).json({ error: "Gemini returned an empty response while evaluating goal." });
+    }
+
+    const parsed = JSON.parse(responseText);
+    const verdict: "pending" | "accepted" | "rejected" =
+      parsed?.verdict === "accepted"
+        ? "accepted"
+        : parsed?.verdict === "rejected"
+        ? "rejected"
+        : "pending";
+
+    const clampHour = (val: any, fallback: number, min = 5, max = 23.75) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.round(Math.max(min, Math.min(max, n)) * 4) / 4;
+    };
+
+    let acceptedGoalProposal: any = null;
+    if (verdict === "accepted" && parsed?.acceptedGoalProposal && typeof parsed.acceptedGoalProposal === "object") {
+      const p = parsed.acceptedGoalProposal;
+      const validTypes = ["workout", "study", "job_search", "side_project", "routine", "personal"];
+      const safeType = validTypes.includes(p.type) ? p.type : "study";
+      const safePriority =
+        p.priority === "critical" || p.priority === "important" ? p.priority : "normal";
+      const safeEnergy =
+        p.energyLevel === "deep_focus" || p.energyLevel === "light_recharge"
+          ? p.energyLevel
+          : "moderate";
+      const safeWeekly = Math.max(1, Math.min(7, Math.round(Number(p.weeklyTarget) || 3)));
+      const safeDur = Math.max(15, Math.min(240, Math.round((Number(p.durationMinutes) || 45) / 5) * 5));
+
+      const rawTiming = p.dynamicTimingStrategy || {};
+      const defaultWdStart = Number(studyFlowProfile?.weekdayStartHour) || 17;
+      const defaultWdEnd = Number(studyFlowProfile?.weekdayEndHour) || 21.5;
+      const defaultWdPref = Number(studyFlowProfile?.weekdayPreferredHour) || 18.5;
+      const defaultWeStart = Number(studyFlowProfile?.weekendStartHour) || 9.5;
+      const defaultWeEnd = Number(studyFlowProfile?.weekendEndHour) || 15.5;
+      const defaultWePref = Number(studyFlowProfile?.weekendPreferredHour) || 10.5;
+
+      let wdStart = clampHour(rawTiming.weekdayStartHour, defaultWdStart, 5, 22);
+      let wdEnd = clampHour(rawTiming.weekdayEndHour, defaultWdEnd, wdStart + 1, 24);
+      if (wdEnd <= wdStart) wdEnd = Math.min(24, wdStart + 2);
+      let wdPref = clampHour(rawTiming.weekdayPreferredHour, defaultWdPref, wdStart, Math.max(wdStart, wdEnd - 0.5));
+
+      let weStart = clampHour(rawTiming.weekendStartHour, defaultWeStart, 5, 22);
+      let weEnd = clampHour(rawTiming.weekendEndHour, defaultWeEnd, weStart + 1, 24);
+      if (weEnd <= weStart) weEnd = Math.min(24, weStart + 2);
+      let wePref = clampHour(rawTiming.weekendPreferredHour, defaultWePref, weStart, Math.max(weStart, weEnd - 0.5));
+
+      acceptedGoalProposal = {
+        name: String(p.name || "Dynamic Study Goal").trim().slice(0, 120),
+        type: safeType,
+        category: String(p.category || "Learning").trim().slice(0, 80),
+        priority: safePriority,
+        weeklyTarget: safeWeekly,
+        durationMinutes: safeDur,
+        energyLevel: safeEnergy,
+        targetExamTitle: typeof p.targetExamTitle === "string" && p.targetExamTitle.trim() ? p.targetExamTitle.trim().slice(0, 160) : undefined,
+        targetExamDate: typeof p.targetExamDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(p.targetExamDate.trim()) ? p.targetExamDate.trim().slice(0, 10) : undefined,
+        targetTotalHours: typeof p.targetTotalHours === "number" && Number.isFinite(p.targetTotalHours) && p.targetTotalHours > 0 ? Math.min(2000, Math.round(p.targetTotalHours)) : undefined,
+        description: typeof p.description === "string" && p.description.trim() ? p.description.trim().slice(0, 600) : undefined,
+        rationale: String(p.rationale || "Approved based on priority hierarchy and your weekday/weekend study flow.").trim().slice(0, 600),
+        dynamicTimingStrategy: {
+          weekdayStartHour: wdStart,
+          weekdayEndHour: wdEnd,
+          weekdayPreferredHour: wdPref,
+          weekendStartHour: weStart,
+          weekendEndHour: weEnd,
+          weekendPreferredHour: wePref,
+          rationale: String(rawTiming.rationale || "Matched to weekday vs. weekend study flow.").trim().slice(0, 280)
+        }
+      };
+    }
+
+    return res.json({
+      verdict,
+      coachReply: String(parsed?.coachReply || "").trim() || "Let's refine the priority, scope, and weekly commitment for this goal.",
+      rejectionReasons: Array.isArray(parsed?.rejectionReasons)
+        ? parsed.rejectionReasons.map((r: any) => String(r || "").trim()).filter(Boolean).slice(0, 5)
+        : [],
+      acceptedGoalProposal
+    });
+  } catch (err: any) {
+    if (isGeminiQuotaOrRateLimitError(err)) {
+      return res.status(429).json({
+        error: "Gemini API quota or rate limit exceeded (429 RESOURCE_EXHAUSTED). Please wait a moment and try again.",
+        code: "RESOURCE_EXHAUSTED"
+      });
+    }
+    if (isGeminiDemandOrTransientError(err)) {
+      return res.status(503).json({
+        error: "Gemini AI models are temporarily experiencing high demand (503). Please wait a few seconds and try again.",
+        code: "UNAVAILABLE"
+      });
+    }
+    if (isGeminiKeyError(err)) {
+      return res.status(401).json({
+        error: "Gemini API key is invalid or unauthorized. Check Settings > Secrets."
+      });
+    }
+    const rawMsg = String(err?.message || "");
+    return res.status(500).json({
+      error: rawMsg && !rawMsg.trim().startsWith("{") ? rawMsg : "Could not evaluate dynamic goal proposal right now."
+    });
+  }
+});
+
+// 5j. PRIORITY-FIRST DYNAMIC GOAL PACING & STUDY-FLOW TIMING REBALANCER
+app.post("/api/coach/rebalance-dynamic-goals", async (req, res) => {
+  const {
+    dynamicGoalSignals = [],
+    allGoalsSummary = [],
+    studyFlowProfile = {},
+    triggerSource = "manual_reeval",
+    focusGoalId = ""
+  } = req.body || {};
+
+  if (!Array.isArray(dynamicGoalSignals) || dynamicGoalSignals.length === 0) {
+    return res.json({ adjustments: [], summaryMessage: "No active dynamic goals to rebalance." });
+  }
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server." });
+  }
+
+  const systemPrompt = `You are an adaptive AI Study & Routine Coach adjusting weekly calendar appearances AND weekday/weekend study-flow timing for Dynamic Goals.
+
+GOVERNING RULES (STRICT ORDER):
+1. PRIORITY IS THE #1 DETERMINING FACTOR: "critical" > "important" > "normal".
+   - CRITICAL goals (paid courses, certifications, exam deadlines) receive top focus and calendar protection.
+   - If a CRITICAL goal has missed sessions (consistencyPercent < 75%) OR low Knowledge Hub quiz scores (recentQuizScore < 75%), INCREASE its weeklyTarget (+1 or +2, max 7) OR protect its peak hours—and if total weekly hours are near burnout capacity, REDUCE a "normal" dynamic goal (-1, min 1) to make room!
+   - NEVER decrease a "critical" goal unless it has BOTH high mastery (overallMasteryScore >= 88% and quiz avg >= 88%) AND high consistency (>= 85%) AND no urgent deadline (< 14 days).
+2. SECONDARY SIGNALS:
+   - Study Consistency (completedLast7d vs missedLast7d vs consistencyPercent).
+   - Knowledge Hub Quiz Scores & Mastery (recentQuizScore, quizScoreAvg, overallMasteryScore).
+     - Quiz score < 70%: subject needs reinforcement -> increase weekly appearances (+1, especially for critical/important).
+     - Quiz score >= 90% & mastery >= 85% with strong consistency: can trim excess sessions (-1) on important/normal goals to free energy for harder goals.
+3. STUDY-FLOW TIMING ADAPTATION (WEEKDAY vs WEEKEND):
+   - Only adjust "timingUpdate" if the student's observed weekday/weekend peak flow clearly shifted away from the goal's current dynamicTimingStrategy.
+4. ONLY return items in "adjustments" for goals whose recommendedWeeklyTarget actually changes OR whose timingUpdate significantly improves alignment. If current pace is already optimal, return an empty adjustments array and explain why in "summaryMessage".`;
+
+  const userPrompt = `TRIGGER SOURCE: ${String(triggerSource)}
+${focusGoalId ? `PRIMARY TRIGGER GOAL ID: ${String(focusGoalId)}` : ""}
+
+DYNAMIC GOAL SIGNALS (Sorted Critical -> Important -> Normal):
+${JSON.stringify(dynamicGoalSignals.slice(0, 12), null, 2)}
+
+ALL GOALS WORKLOAD OVERVIEW:
+${JSON.stringify(allGoalsSummary.slice(0, 20), null, 2)}
+
+OBSERVED STUDY FLOW PROFILE (Weekday vs Weekend):
+${JSON.stringify(studyFlowProfile, null, 2)}
+
+Decide strictly according to Priority > Consistency & Knowledge Hub Quiz Scores > Study Flow Timing.`;
+
+  try {
+    const result = await generateContentWithModelFallback({
+      models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      contents: userPrompt,
+      timeoutMs: 25000,
+      config: {
+        systemInstruction: systemPrompt,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summaryMessage: { type: Type.STRING },
+            adjustments: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  goalId: { type: Type.STRING },
+                  recommendedWeeklyTarget: { type: Type.INTEGER },
+                  deltaReason: { type: Type.STRING },
+                  triggerSignal: {
+                    type: Type.STRING,
+                    description: 'One of "consistency_drop", "high_mastery", "quiz_dip", "priority_protection", "manual_reeval".'
+                  },
+                  timingUpdate: {
+                    type: Type.OBJECT,
+                    nullable: true,
+                    properties: {
+                      weekdayStartHour: { type: Type.NUMBER },
+                      weekdayEndHour: { type: Type.NUMBER },
+                      weekdayPreferredHour: { type: Type.NUMBER },
+                      weekendStartHour: { type: Type.NUMBER },
+                      weekendEndHour: { type: Type.NUMBER },
+                      weekendPreferredHour: { type: Type.NUMBER },
+                      rationale: { type: Type.STRING }
+                    }
+                  }
+                },
+                required: ["goalId", "recommendedWeeklyTarget", "deltaReason", "triggerSignal"]
+              }
+            }
+          },
+          required: ["summaryMessage", "adjustments"]
+        }
+      }
+    });
+
+    const responseText = result?.text?.trim();
+    if (!responseText) {
+      return res.status(502).json({ error: "Gemini returned an empty response while rebalancing dynamic goals." });
+    }
+
+    const parsed = JSON.parse(responseText);
+    const signalById = new Map<string, any>(
+      dynamicGoalSignals.map((s: any) => [String(s.goalId), s])
+    );
+
+    const clampHour = (val: any, fallback: number, min = 5, max = 23.75) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.round(Math.max(min, Math.min(max, n)) * 4) / 4;
+    };
+
+    const adjustments = Array.isArray(parsed?.adjustments)
+      ? parsed.adjustments
+          .map((adj: any) => {
+            const sig = signalById.get(String(adj?.goalId || ""));
+            if (!sig) return null;
+            const prevTarget = Math.max(1, Math.min(7, Number(sig.currentWeeklyTarget) || 3));
+            let recTarget = Math.max(1, Math.min(7, Math.round(Number(adj?.recommendedWeeklyTarget) || prevTarget)));
+
+            // Hard guardrail: Critical goals cannot be downgraded unless high mastery & high consistency & >14d from deadline
+            if (
+              sig.priority === "critical" &&
+              recTarget < prevTarget &&
+              !(
+                (sig.overallMasteryScore ?? 0) >= 88 &&
+                (sig.consistencyPercent ?? 0) >= 85 &&
+                (sig.daysUntilDeadline === null || sig.daysUntilDeadline > 14)
+              )
+            ) {
+              recTarget = prevTarget;
+            }
+
+            // Smooth max step change (+2 / -2)
+            if (recTarget - prevTarget > 2) recTarget = prevTarget + 2;
+            if (prevTarget - recTarget > 2) recTarget = Math.max(1, prevTarget - 2);
+
+            let timingUpdate: any = undefined;
+            if (adj?.timingUpdate && typeof adj.timingUpdate === "object") {
+              const t = adj.timingUpdate;
+              const cur = sig.dynamicTimingStrategy || studyFlowProfile || {};
+              const wdStart = clampHour(t.weekdayStartHour, Number(cur.weekdayStartHour) || 17, 5, 22);
+              const wdEnd = Math.max(wdStart + 1, clampHour(t.weekdayEndHour, Number(cur.weekdayEndHour) || 21.5, wdStart + 1, 24));
+              const wdPref = clampHour(t.weekdayPreferredHour, Number(cur.weekdayPreferredHour) || 18.5, wdStart, wdEnd - 0.5);
+              const weStart = clampHour(t.weekendStartHour, Number(cur.weekendStartHour) || 9.5, 5, 22);
+              const weEnd = Math.max(weStart + 1, clampHour(t.weekendEndHour, Number(cur.weekendEndHour) || 15.5, weStart + 1, 24));
+              const wePref = clampHour(t.weekendPreferredHour, Number(cur.weekendPreferredHour) || 10.5, weStart, weEnd - 0.5);
+              timingUpdate = {
+                weekdayStartHour: wdStart,
+                weekdayEndHour: wdEnd,
+                weekdayPreferredHour: wdPref,
+                weekendStartHour: weStart,
+                weekendEndHour: weEnd,
+                weekendPreferredHour: wePref,
+                rationale: String(t.rationale || "Aligned to weekday vs. weekend study flow.").slice(0, 280)
+              };
+            }
+
+            if (recTarget === prevTarget && !timingUpdate) {
+              return null;
+            }
+
+            return {
+              goalId: sig.goalId,
+              recommendedWeeklyTarget: recTarget,
+              deltaReason: String(adj?.deltaReason || "Adjusted by priority, study consistency, and Knowledge Hub mastery.").trim().slice(0, 380),
+              triggerSignal: String(adj?.triggerSignal || triggerSource).slice(0, 64),
+              ...(timingUpdate ? { timingUpdate } : {})
+            };
+          })
+          .filter(Boolean)
+      : [];
+
+    return res.json({
+      summaryMessage: String(parsed?.summaryMessage || "Dynamic goals evaluated by priority and study flow.").trim().slice(0, 500),
+      adjustments
+    });
+  } catch (err: any) {
+    if (isGeminiQuotaOrRateLimitError(err)) {
+      return res.status(429).json({
+        error: "Gemini API quota or rate limit exceeded (429 RESOURCE_EXHAUSTED). Please wait a moment and try again.",
+        code: "RESOURCE_EXHAUSTED"
+      });
+    }
+    if (isGeminiDemandOrTransientError(err)) {
+      return res.status(503).json({
+        error: "Gemini AI models are temporarily experiencing high demand (503). Please wait a few seconds and try again.",
+        code: "UNAVAILABLE"
+      });
+    }
+    if (isGeminiKeyError(err)) {
+      return res.status(401).json({
+        error: "Gemini API key is invalid or unauthorized. Check Settings > Secrets."
+      });
+    }
+    const rawMsg = String(err?.message || "");
+    return res.status(500).json({
+      error: rawMsg && !rawMsg.trim().startsWith("{") ? rawMsg : "Could not rebalance dynamic goals right now."
+    });
+  }
 });
 
 // Ensure any unhandled /api/* route returns clean JSON 404 instead of HTML SPA page

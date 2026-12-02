@@ -65,6 +65,7 @@ import {
   formatReadingDueBadge,
   isFlashcardDue,
   isReadingLinkDue,
+  isTrackedReadingNote,
   previewSrsIntervals,
   sortReadingLinksForStudy
 } from "../lib/spacedRepetition";
@@ -78,7 +79,7 @@ import {
   readImageFileAsDataUrl,
   stripInlineBase64ImagesFromText
 } from "../lib/screenshotCapture";
-import { persistImageAsset, persistImageAssets } from "../lib/mediaStorage";
+import { persistImageAsset, persistImageAssets, resolveImageRefsToDataUrls } from "../lib/mediaStorage";
 import { StudyMediaImage } from "./StudyMediaImage";
 import { resolveFillInBlankDraft } from "../lib/fillInBlank";
 import {
@@ -105,6 +106,12 @@ import { TableNoteEditor } from "./TableNoteEditor";
 import { FormattedStudyText, StudyNoteTextEditor } from "./StudyNoteTextEditor";
 import { findPotentialDuplicateNotes } from "../lib/noteDuplicateCheck";
 import { DuplicateWarningBanner } from "./DuplicateWarningBanner";
+import {
+  SmartQuestionPastePanel,
+  ParsedQuestionDraft,
+  buildStudyArtifactNoteFromParsedQuestion
+} from "./SmartQuestionPastePanel";
+import { ReadingPassageReaderModal } from "./ReadingPassageReaderModal";
 import {
   createEmptyTableHeaders,
   createEmptyTableRows,
@@ -713,6 +720,7 @@ export default function FocusTimerModal({
   const [liveNoteUrlContext, setLiveNoteUrlContext] = useState("");
   const [liveNoteRequiresLogin, setLiveNoteRequiresLogin] = useState(false);
   const [liveNoteAssignReading, setLiveNoteAssignReading] = useState(true);
+  const [liveNoteCreatePassageQuiz, setLiveNoteCreatePassageQuiz] = useState(false);
   const [extractOnUrlSave, setExtractOnUrlSave] = useState(true);
   const [isExtractingLiveUrl, setIsExtractingLiveUrl] = useState(false);
   const [liveUploadVideoFile, setLiveUploadVideoFile] = useState<File | null>(null);
@@ -725,6 +733,10 @@ export default function FocusTimerModal({
   const liveNoteTermRef = useRef<HTMLInputElement>(null);
   const liveNoteUrlRef = useRef<HTMLInputElement>(null);
   const liveNoteTitleRef = useRef<HTMLInputElement>(null);
+  const liveNoteChoiceInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const pendingLiveChoiceFocusIdxRef = useRef<number | null>(null);
+  const shouldFocusLiveNoteInputRef = useRef(false);
+  const prevShowLiveNotesRef = useRef(false);
   const liveScreenshotFileInputRef = useRef<HTMLInputElement>(null);
   const [liveNoteScreenshots, setLiveNoteScreenshots] = useState<string[]>([]);
   const [isCapturingScreenshot, setIsCapturingScreenshot] = useState(false);
@@ -735,10 +747,15 @@ export default function FocusTimerModal({
   const [noteSavedFeedback, setNoteSavedFeedback] = useState<string | null>(null);
   const [allowDuplicateLiveNoteSave, setAllowDuplicateLiveNoteSave] = useState(false);
   const [blockedDuplicateLiveSave, setBlockedDuplicateLiveSave] = useState(false);
+  const [showLiveSmartPaste, setShowLiveSmartPaste] = useState(false);
   const [showKnowledgeHubModal, setShowKnowledgeHubModal] = useState(false);
   const [knowledgeHubInitialTab, setKnowledgeHubInitialTab] = useState<"notes" | "tester" | "flashcards" | "overview">("notes");
   const [knowledgeHubInitialNoteId, setKnowledgeHubInitialNoteId] = useState<string | null>(null);
+  const [knowledgeHubInitialTestId, setKnowledgeHubInitialTestId] = useState<string | null>(null);
   const [showAnkiQueue, setShowAnkiQueue] = useState(false);
+  const [activeReaderNoteId, setActiveReaderNoteId] = useState<string | null>(null);
+  const [isGeneratingPassageTest, setIsGeneratingPassageTest] = useState(false);
+  const [liveReaderQuizError, setLiveReaderQuizError] = useState<string | null>(null);
 
   // Embedded Self Test Step Runner State
   const [showSelfTestPanel, setShowSelfTestPanel] = useState(false);
@@ -998,10 +1015,15 @@ export default function FocusTimerModal({
     if (!activeGoal?.knowledgeHub?.notes) return [];
     return sortReadingLinksForStudy(
       activeGoal.knowledgeHub.notes.filter(
-        n => n.category === "url" && n.url && isSafeHttpUrl(n.url) && (n.requiresLogin || n.isReadingAssignment || n.linkSubtype === "website_reading")
+        n => isTrackedReadingNote(n) && (n.category !== "url" || isSafeHttpUrl(n.url))
       )
     );
   }, [activeGoal?.knowledgeHub?.notes]);
+
+  const activeReaderNote = useMemo(() => {
+    if (!activeReaderNoteId || !activeGoal?.knowledgeHub?.notes) return null;
+    return activeGoal.knowledgeHub.notes.find(n => n.id === activeReaderNoteId) || null;
+  }, [activeReaderNoteId, activeGoal?.knowledgeHub?.notes]);
 
   const dueFlashcardsCount = useMemo(() => {
     const cards = activeGoal?.knowledgeHub?.flashcards || [];
@@ -1052,6 +1074,81 @@ export default function FocusTimerModal({
       ...activeGoal.knowledgeHub,
       notes: updatedNotes
     });
+  };
+
+  const handleGenerateLiveTestFromPassage = async (
+    note: StudyArtifactNote,
+    hubOverride?: GoalKnowledgeHub
+  ) => {
+    if (!activeGoal || isGeneratingPassageTest) return;
+    setIsGeneratingPassageTest(true);
+    setLiveReaderQuizError(null);
+    setNoteSavedFeedback(
+      note.screenshots && note.screenshots.length > 0
+        ? `Reading "${note.title}" (text + ${note.screenshots.length} page image${note.screenshots.length > 1 ? "s" : ""}) and creating quiz...`
+        : `Reading "${note.title}" and creating quiz...`
+    );
+
+    try {
+      const resolvedImages = note.screenshots?.length
+        ? await resolveImageRefsToDataUrls(note.screenshots, 6)
+        : [];
+
+      const res = await fetch("/api/coach/generate-from-passage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: note.title || "Reading Passage",
+          goalTitle: activeGoal.name,
+          goalCategory: activeGoal.category || "General",
+          chapterTitle:
+            note.chapterTitle ||
+            (activeGoal.chapters && activeGoal.chapters.find(c => !c.completed)?.title) ||
+            (activeGoal.chapters && activeGoal.chapters[0]?.title) ||
+            "",
+          content: note.content || "",
+          images: resolvedImages,
+          questionCount: 6
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.test) {
+        const errMsg = data?.error || "Could not create practice questions from this Reading Passage.";
+        setLiveReaderQuizError(errMsg);
+        setNoteSavedFeedback(errMsg);
+        setTimeout(() => setNoteSavedFeedback(null), res.status === 429 || res.status === 503 ? 8500 : 5500);
+        return;
+      }
+
+      const newTest: KnowledgeTestArtifact = data.test;
+      const workingHub = hubOverride || activeGoal.knowledgeHub || {
+        notes: [],
+        tests: [],
+        flashcards: [],
+        overallMasteryScore: 0
+      };
+      persistGoalKnowledgeHub(activeGoal.id, {
+        ...workingHub,
+        tests: [newTest, ...workingHub.tests]
+      });
+
+      setActiveReaderNoteId(null);
+      setKnowledgeHubInitialTab("tester");
+      setKnowledgeHubInitialNoteId(null);
+      setKnowledgeHubInitialTestId(newTest.id);
+      setShowKnowledgeHubModal(true);
+      setNoteSavedFeedback(`Created ${newTest.questions.length} quiz questions from "${note.title}"!`);
+      setTimeout(() => setNoteSavedFeedback(null), 5000);
+    } catch (err) {
+      console.warn("Live reading passage quiz generation failed:", err);
+      const errMsg = "Could not create practice questions from this Reading Passage. Please try again.";
+      setLiveReaderQuizError(errMsg);
+      setNoteSavedFeedback(errMsg);
+      setTimeout(() => setNoteSavedFeedback(null), 5000);
+    } finally {
+      setIsGeneratingPassageTest(false);
+    }
   };
 
   const goalLinkOptions = useMemo(() => {
@@ -1441,6 +1538,105 @@ export default function FocusTimerModal({
     }
   };
 
+  const focusFirstLiveNoteInput = (
+    category: StudyArtifactNote["category"] | "video_upload" | "reading_url"
+  ) => {
+    requestAnimationFrame(() => {
+      if (
+        category === "qa" ||
+        category === "fill_in_blank" ||
+        category === "multiple_choice" ||
+        category === "multiple_select" ||
+        category === "true_false"
+      ) {
+        liveNoteQuestionRef.current?.focus();
+      } else if (category === "definition") {
+        liveNoteTermRef.current?.focus();
+      } else {
+        liveNoteTitleRef.current?.focus();
+      }
+    });
+  };
+
+  useEffect(() => {
+    const justOpened = showLiveNotes && !prevShowLiveNotesRef.current;
+    prevShowLiveNotesRef.current = showLiveNotes;
+    if (!showLiveNotes) {
+      shouldFocusLiveNoteInputRef.current = false;
+      setShowLiveSmartPaste(false);
+      return;
+    }
+    if (justOpened || shouldFocusLiveNoteInputRef.current) {
+      shouldFocusLiveNoteInputRef.current = false;
+      focusFirstLiveNoteInput(liveNoteCategory);
+    }
+  }, [showLiveNotes, liveNoteCategory]);
+
+  const handleApplyLiveSmartPaste = (draft: ParsedQuestionDraft) => {
+    if (draft.questionType === "definition") {
+      setLiveNoteTerm(draft.term || draft.question || draft.title || "");
+      setLiveNoteDefinition(draft.definition || draft.content || draft.explanation || "");
+    } else if (draft.questionType === "concept") {
+      setLiveNoteTitle(draft.title || draft.term || draft.question || "");
+      setLiveNoteContent(draft.content || draft.definition || draft.explanation || "");
+    } else {
+      setLiveNoteQuestion(draft.question);
+      setLiveNoteExplanation(draft.explanation);
+      setLiveNoteMcqOptions(draft.options.length >= 2 ? draft.options : ["", "", "", ""]);
+      setLiveNoteMcqCorrectIndex(draft.correctOptionIndex);
+      setLiveNoteMultiSelectIndices(
+        draft.correctOptionIndices.length > 0 ? draft.correctOptionIndices : [0]
+      );
+      setLiveNoteTrueFalseAnswer(draft.trueFalseAnswer);
+    }
+    setAllowDuplicateLiveNoteSave(false);
+    setBlockedDuplicateLiveSave(false);
+    setShowLiveSmartPaste(false);
+    shouldFocusLiveNoteInputRef.current = true;
+    setLiveNoteCategory(draft.questionType);
+  };
+
+  const handleSaveLiveSmartPasteDirect = (draft: ParsedQuestionDraft): boolean => {
+    if (!activeGoal) return false;
+    const currentHub: GoalKnowledgeHub = activeGoal.knowledgeHub || {
+      notes: [],
+      tests: [],
+      flashcards: [],
+      overallMasteryScore: 0
+    };
+    const activeChapter = activeGoal.chapters?.find(c => !c.completed)?.title || undefined;
+    const newNote = buildStudyArtifactNoteFromParsedQuestion(draft, activeChapter);
+    persistGoalKnowledgeHub(activeGoal.id, {
+      ...currentHub,
+      notes: [newNote, ...currentHub.notes]
+    });
+    const label =
+      draft.questionType === "definition"
+        ? "Definition"
+        : draft.questionType === "concept"
+        ? "Concept Breakdown"
+        : draft.questionType === "true_false"
+        ? "True / False question"
+        : draft.questionType === "multiple_select"
+        ? "Multiple Select question"
+        : "Multiple Choice question";
+    setNoteSavedFeedback(`${label} saved to Goal Study Hub!`);
+    setTimeout(() => setNoteSavedFeedback(null), 4000);
+    return true;
+  };
+
+  useEffect(() => {
+    const idx = pendingLiveChoiceFocusIdxRef.current;
+    if (idx === null) return;
+    requestAnimationFrame(() => {
+      const target = liveNoteChoiceInputRefs.current[idx];
+      if (target) {
+        target.focus();
+        pendingLiveChoiceFocusIdxRef.current = null;
+      }
+    });
+  }, [liveNoteMcqOptions.length]);
+
   const insertBlankIntoLivePrompt = () => {
     const el = liveNoteQuestionRef.current;
     if (!el) {
@@ -1501,6 +1697,7 @@ export default function FocusTimerModal({
     const isTrueFalse = liveNoteCategory === "true_false";
     const isDefinition = liveNoteCategory === "definition";
     const isTable = liveNoteCategory === "table";
+    const isReadingPassage = liveNoteCategory === "reading_passage";
     const isReadingUrl = liveNoteCategory === "reading_url";
     const isUrl = liveNoteCategory === "url" || isReadingUrl;
     const isVideoUpload = liveNoteCategory === "video_upload";
@@ -1749,7 +1946,7 @@ export default function FocusTimerModal({
     }
 
     const markLoginRequired = isUrl && !isReadingUrl && (liveNoteRequiresLogin || (isLikelyLoginProtectedUrl(trimmedUrl) && !trimmedUrlContext));
-    const markReadingAssignment = isReadingUrl ? liveNoteAssignReading : false;
+    const markReadingAssignment = (isReadingUrl || isReadingPassage) ? liveNoteAssignReading : false;
 
     const savedNoteId = `note_${Date.now()}`;
     const choiceSource = isMultipleSelect ? resolvedMulti?.cleanedOptions : resolvedMcq?.cleanedOptions;
@@ -1773,6 +1970,8 @@ export default function FocusTimerModal({
         ? trimmedTerm
         : isTable
         ? (liveNoteTitle.trim() || `${activeGoal.name} Table (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`)
+        : isReadingPassage
+        ? (liveNoteTitle.trim() || `Reading Passage (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`)
         : isUrl
         ? (liveNoteTitle.trim() || defaultUrlTitle)
         : liveNoteTitle.trim() || `${activeGoal.name} Study Note (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
@@ -1793,6 +1992,8 @@ export default function FocusTimerModal({
         ? `${trimmedTerm}: ${trimmedDefinition}`
         : isUrl
         ? (trimmedUrlContext ? `${trimmedUrl}\n\n${trimmedUrlContext}` : trimmedUrl)
+        : isReadingPassage
+        ? (liveNoteContent.trim() || "Attached reading page image")
         : (liveNoteContent.trim() || "Attached screenshot"),
       tableHeaders: isTable && resolvedTable?.hasContent ? resolvedTable.headers : undefined,
       tableRows: isTable && resolvedTable?.hasContent ? resolvedTable.rows : undefined,
@@ -1832,12 +2033,26 @@ export default function FocusTimerModal({
       updatedAt: new Date().toISOString()
     };
 
+    const shouldCreatePassageQuiz = isReadingPassage && liveNoteCreatePassageQuiz;
     const baseHub: GoalKnowledgeHub = {
       ...currentHub,
       notes: [newNote, ...currentHub.notes]
     };
 
     persistGoalKnowledgeHub(activeGoal.id, baseHub);
+
+    if (shouldCreatePassageQuiz) {
+      setLiveNoteContent("");
+      setLiveNoteTitle("");
+      setLiveNoteScreenshots([]);
+      setLiveNoteCreatePassageQuiz(false);
+      setShowLiveAttachments(false);
+      setAllowDuplicateLiveNoteSave(false);
+      setBlockedDuplicateLiveSave(false);
+      setScreenshotFallbackNotice(null);
+      await handleGenerateLiveTestFromPassage(newNote, baseHub);
+      return;
+    }
 
     const shouldExtract = isUrl && extractOnUrlSave && (!markLoginRequired || trimmedUrlContext.length > 0);
 
@@ -1929,6 +2144,10 @@ export default function FocusTimerModal({
         ? "Definition saved to Goal Study Hub!"
         : isTable
         ? "Table note saved to Goal Study Hub!"
+        : isReadingPassage && markReadingAssignment
+        ? "Reading Passage saved & added to Anki Reading Queue!"
+        : isReadingPassage
+        ? "Reading Passage saved to Goal Study Hub!"
         : isReadingUrl && markReadingAssignment
         ? "Reading link saved! I'll remind you to read this website when studying, reviewing, or testing."
         : isUrl && markLoginRequired
@@ -2030,6 +2249,7 @@ export default function FocusTimerModal({
   const isLiveNoteSaveDisabled =
     isExtractingLiveUrl ||
     isExtractingLiveUpload ||
+    isGeneratingPassageTest ||
     (liveNoteCategory === "qa"
       ? (!liveNoteQuestion.trim() || !liveNoteAnswer.trim()) && liveNoteScreenshots.length === 0
       : liveNoteCategory === "fill_in_blank"
@@ -4238,7 +4458,7 @@ export default function FocusTimerModal({
                           ? "bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/30"
                           : "bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30"
                       }`}>
-                        {pendingLinksCount > 0 ? `${pendingLinksCount} ${pendingLinksCount === 1 ? "link" : "links"} due` : "All links caught up ✓"}
+                        {pendingLinksCount > 0 ? `${pendingLinksCount} ${pendingLinksCount === 1 ? "item" : "items"} due` : "All reading caught up ✓"}
                       </span>
                     )}
                     {dueFlashcardsCount > 0 && activeGoal && (
@@ -4340,15 +4560,26 @@ export default function FocusTimerModal({
                               </span>
                             </button>
 
-                            <a
-                              href={linkNote.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="keep-white inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
-                            >
-                              <span>{!dueBadge.isDue ? "Review" : linkNote.linkSubtype === "website_reading" ? "Go read" : "Go study"}</span>
-                              <ExternalLink className="w-3 h-3 shrink-0" />
-                            </a>
+                            {linkNote.category === "reading_passage" ? (
+                              <button
+                                type="button"
+                                onClick={() => setActiveReaderNoteId(linkNote.id)}
+                                className="keep-white inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                              >
+                                <BookOpen className="w-3 h-3 shrink-0" />
+                                <span>{!dueBadge.isDue ? "Re-read" : "Read Passage"}</span>
+                              </button>
+                            ) : (
+                              <a
+                                href={linkNote.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="keep-white inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
+                              >
+                                <span>{!dueBadge.isDue ? "Review" : linkNote.linkSubtype === "website_reading" ? "Go read" : "Go study"}</span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </a>
+                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1 pl-6">
@@ -4483,7 +4714,14 @@ export default function FocusTimerModal({
                       <button
                         key={mode.id}
                         type="button"
-                        onClick={() => setLiveNoteCategory(mode.id)}
+                        onClick={() => {
+                          if (liveNoteCategory === mode.id) {
+                            focusFirstLiveNoteInput(mode.id);
+                          } else {
+                            shouldFocusLiveNoteInputRef.current = true;
+                            setLiveNoteCategory(mode.id);
+                          }
+                        }}
                         className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                           isActive
                             ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs"
@@ -4496,31 +4734,63 @@ export default function FocusTimerModal({
                   })}
                 </div>
 
-                <select
-                  id="live_note_type_select"
-                  tabIndex={0}
-                  aria-label="Note Type"
-                  value={liveNoteCategory}
-                  onChange={(e) => setLiveNoteCategory(e.target.value as StudyArtifactNote["category"] | "video_upload" | "reading_url")}
-                  className="text-xs px-2.5 py-1.5 bg-white dark:bg-[#0b0e18] border border-slate-200 dark:border-white/12 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:border-violet-500 cursor-pointer"
-                >
-                  <option value="concept">Concept Breakdown</option>
-                  <option value="cheat_sheet">Cheat Sheet</option>
-                  <option value="code_snippet">Code Snippet / Command</option>
-                  <option value="summary">Summary</option>
-                  <option value="formula">Formula / Algorithm</option>
-                  <option value="table">Table</option>
-                  <option value="qa">Question &amp; Answer</option>
-                  <option value="fill_in_blank">Fill in the Blank</option>
-                  <option value="multiple_choice">Multiple Choice Question</option>
-                  <option value="multiple_select">Multiple Select (Check All)</option>
-                  <option value="true_false">True / False Question</option>
-                  <option value="definition">Definition</option>
-                  <option value="url">Video / Resource URL</option>
-                  <option value="reading_url">Website Reading Link (Regular URL)</option>
-                  <option value="video_upload">Upload Video / Text</option>
-                </select>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowLiveSmartPaste(prev => !prev)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      showLiveSmartPaste
+                        ? "keep-white bg-violet-600 border-violet-600 text-white !text-white shadow-xs"
+                        : "bg-white dark:bg-[#0b0e18] border-violet-300 dark:border-violet-500/35 text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-500/15"
+                    }`}
+                    title="Paste any question & choices — AI detects type and answer with preview"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>AI Paste Q</span>
+                  </button>
+
+                  <select
+                    id="live_note_type_select"
+                    tabIndex={0}
+                    aria-label="Note Type"
+                    value={liveNoteCategory}
+                    onChange={(e) => {
+                      const nextCategory = e.target.value as StudyArtifactNote["category"] | "video_upload" | "reading_url";
+                      shouldFocusLiveNoteInputRef.current = true;
+                      setLiveNoteCategory(nextCategory);
+                    }}
+                    className="text-xs px-2.5 py-1.5 bg-white dark:bg-[#0b0e18] border border-slate-200 dark:border-white/12 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:border-violet-500 cursor-pointer"
+                  >
+                    <option value="concept">Concept Breakdown</option>
+                    <option value="cheat_sheet">Cheat Sheet</option>
+                    <option value="code_snippet">Code Snippet / Command</option>
+                    <option value="summary">Summary</option>
+                    <option value="formula">Formula / Algorithm</option>
+                    <option value="table">Table</option>
+                    <option value="qa">Question &amp; Answer</option>
+                    <option value="fill_in_blank">Fill in the Blank</option>
+                    <option value="multiple_choice">Multiple Choice Question</option>
+                    <option value="multiple_select">Multiple Select (Check All)</option>
+                    <option value="true_false">True / False Question</option>
+                    <option value="definition">Definition</option>
+                    <option value="reading_passage">Reading Passage (Book / Article Text &amp; Images)</option>
+                    <option value="url">Video / Resource URL</option>
+                    <option value="reading_url">Website Reading Link (Regular URL)</option>
+                    <option value="video_upload">Upload Video / Text</option>
+                  </select>
+                </div>
               </div>
+
+              {showLiveSmartPaste && (
+                <SmartQuestionPastePanel
+                  goalTitle={activeGoal?.name}
+                  goalCategory={activeGoal?.category}
+                  compact
+                  onApplyToForm={handleApplyLiveSmartPaste}
+                  onSaveDirect={handleSaveLiveSmartPasteDirect}
+                  onClose={() => setShowLiveSmartPaste(false)}
+                />
+              )}
 
               {liveNoteCategory !== "qa" && liveNoteCategory !== "fill_in_blank" && liveNoteCategory !== "multiple_choice" && liveNoteCategory !== "multiple_select" && liveNoteCategory !== "true_false" && liveNoteCategory !== "definition" && (
                 <input
@@ -4529,6 +4799,8 @@ export default function FocusTimerModal({
                   placeholder={
                     liveNoteCategory === "video_upload"
                       ? "Lesson title (Optional — e.g. Week 2 Lecture)"
+                      : liveNoteCategory === "reading_passage"
+                      ? "Book, chapter, or article title (Optional — e.g. Ch. 4: TCP/IP)"
                       : liveNoteCategory === "reading_url"
                       ? "Article / Website title (Optional — auto-detected if blank)"
                       : liveNoteCategory === "url"
@@ -4674,7 +4946,13 @@ export default function FocusTimerModal({
                     {liveNoteMcqOptions.length < 6 && (
                       <button
                         type="button"
-                        onClick={() => setLiveNoteMcqOptions(prev => [...prev, ""])}
+                        onClick={() => {
+                          setLiveNoteMcqOptions(prev => {
+                            if (prev.length >= 6) return prev;
+                            pendingLiveChoiceFocusIdxRef.current = prev.length;
+                            return [...prev, ""];
+                          });
+                        }}
                         className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 dark:text-indigo-300 dark:hover:text-indigo-200 cursor-pointer"
                       >
                         + Add Choice
@@ -4699,6 +4977,9 @@ export default function FocusTimerModal({
                             {String.fromCharCode(65 + idx)}
                           </button>
                           <input
+                            ref={(el) => {
+                              liveNoteChoiceInputRefs.current[idx] = el;
+                            }}
                             type="text"
                             placeholder={`Choice ${String.fromCharCode(65 + idx)}${idx >= 2 ? " (optional if >=2 filled)" : ""}`}
                             value={opt}
@@ -4774,7 +5055,13 @@ export default function FocusTimerModal({
                     {liveNoteMcqOptions.length < 6 && (
                       <button
                         type="button"
-                        onClick={() => setLiveNoteMcqOptions(prev => [...prev, ""])}
+                        onClick={() => {
+                          setLiveNoteMcqOptions(prev => {
+                            if (prev.length >= 6) return prev;
+                            pendingLiveChoiceFocusIdxRef.current = prev.length;
+                            return [...prev, ""];
+                          });
+                        }}
                         className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 dark:text-blue-300 dark:hover:text-blue-200 cursor-pointer"
                       >
                         + Add Choice
@@ -4814,6 +5101,9 @@ export default function FocusTimerModal({
                             <span>{String.fromCharCode(65 + idx)}</span>
                           </button>
                           <input
+                            ref={(el) => {
+                              liveNoteChoiceInputRefs.current[idx] = el;
+                            }}
                             type="text"
                             placeholder={`Choice ${String.fromCharCode(65 + idx)}${idx >= 2 ? " (optional if >=2 filled)" : ""}`}
                             value={opt}
@@ -5122,14 +5412,42 @@ export default function FocusTimerModal({
                 compact
               />
             ) : (
-              <StudyNoteTextEditor
-                rows={4}
-                placeholder="Type your notes here while studying... bulleted lists (- item), numbered lists (1. item), definitions, equations, or code."
-                value={liveNoteContent}
-                onChange={setLiveNoteContent}
-                compact
-                darkSurface
-              />
+              <div className="space-y-2">
+                <StudyNoteTextEditor
+                  rows={liveNoteCategory === "reading_passage" ? 6 : 4}
+                  placeholder={
+                    liveNoteCategory === "reading_passage"
+                      ? "Paste full page reading text from a book, PDF, or article... Markdown & lists are preserved, and Ctrl+V also imports copied page images."
+                      : "Type your notes here while studying... bulleted lists (- item), numbered lists (1. item), definitions, equations, or code."
+                  }
+                  value={liveNoteContent}
+                  onChange={setLiveNoteContent}
+                  compact
+                  darkSurface
+                />
+                {liveNoteCategory === "reading_passage" && (
+                  <div className="space-y-1.5 pt-0.5">
+                    <label className="flex items-center gap-2 text-xs text-cyan-700 dark:text-cyan-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={liveNoteAssignReading}
+                        onChange={(e) => setLiveNoteAssignReading(e.target.checked)}
+                        className="rounded border-cyan-400 text-cyan-600 focus:ring-cyan-500"
+                      />
+                      <span>Add to Anki Reading Queue (remind me to re-read via spaced repetition)</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={liveNoteCreatePassageQuiz}
+                        onChange={(e) => setLiveNoteCreatePassageQuiz(e.target.checked)}
+                        className="rounded border-indigo-400 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>Also create AI practice quiz from this reading after saving</span>
+                    </label>
+                  </div>
+                )}
+              </div>
             )}
 
             {/* Compact On-Demand Screenshot & Image Strip (Paste works anywhere in panel automatically) */}
@@ -5330,6 +5648,8 @@ export default function FocusTimerModal({
                       ? "Save Definition"
                       : liveNoteCategory === "table"
                       ? "Save Table"
+                      : liveNoteCategory === "reading_passage"
+                      ? "Save Reading Passage"
                       : liveNoteCategory === "url"
                       ? (extractOnUrlSave && (!liveNoteRequiresLogin || liveNoteUrlContext.trim().length > 0) ? "Save & Extract" : "Save Link")
                       : liveNoteCategory === "reading_url"
@@ -7489,9 +7809,11 @@ export default function FocusTimerModal({
           isOpen={showKnowledgeHubModal}
           initialTab={knowledgeHubInitialTab}
           initialNoteId={knowledgeHubInitialNoteId}
+          initialTestId={knowledgeHubInitialTestId}
           onClose={() => {
             setShowKnowledgeHubModal(false);
             setKnowledgeHubInitialNoteId(null);
+            setKnowledgeHubInitialTestId(null);
           }}
           onUpdateKnowledgeHub={(goalId, updatedHub) => {
             if (onUpdateGoalKnowledgeHub) {
@@ -7506,6 +7828,23 @@ export default function FocusTimerModal({
               }
             } catch {}
           }}
+        />
+      )}
+
+      {/* In-App Reading Passage Reader */}
+      {activeReaderNote && (
+        <ReadingPassageReaderModal
+          note={activeReaderNote}
+          onClose={() => {
+            setActiveReaderNoteId(null);
+            setLiveReaderQuizError(null);
+          }}
+          onRate={handleRateLiveReadingLink}
+          onQueueDue={handleToggleLiveLinkAssignment}
+          onZoomImage={(src) => setLightboxScreenshotUrl(src)}
+          onGenerateTest={(n) => void handleGenerateLiveTestFromPassage(n)}
+          isGeneratingTest={isGeneratingPassageTest}
+          error={liveReaderQuizError}
         />
       )}
 
