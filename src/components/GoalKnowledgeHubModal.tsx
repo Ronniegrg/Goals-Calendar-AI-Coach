@@ -460,6 +460,13 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       const includeNotes = selectedMode !== "ai_only" && savedNotesCount > 0;
       const studyMaterialContext = includeNotes ? formatStudyMaterialForPrompt(currentHub.notes, 24) : "";
       const directNoteQuestions = includeNotes ? extractDirectQuestionsFromNotes(currentHub.notes) : [];
+      const avoidQuestions = Array.from(
+        new Set(
+          currentHub.tests
+            .slice(0, 10)
+            .flatMap(t => (t.questions || []).map(q => q.question?.trim()).filter(Boolean))
+        )
+      ).slice(0, 50);
 
       const res = await fetch("/api/coach/generate-knowledge-test", {
         method: "POST",
@@ -473,6 +480,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
           sourceMode: selectedMode,
           studyMaterialContext,
           directNoteQuestions,
+          avoidQuestions,
           questionCount: testQuestionCount
         })
       });

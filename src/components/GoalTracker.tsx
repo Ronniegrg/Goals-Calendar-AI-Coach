@@ -44,7 +44,8 @@ import {
   ClipboardCheck,
   Link2,
   GripVertical,
-  RefreshCw
+  RefreshCw,
+  Lock
 } from "lucide-react";
 import { Goal, GoalType, TimePreference, AvailabilityWindow, CalendarEvent, SubTask, SessionSubStep, GoalPriority, EnergyLevel, UserEnergyProfile, DailyBurnoutLimits, GoalKnowledgeHub, GoalStepType, GoalSchedulingMode } from "../types";
 import { isStepActive, isKnowledgeTesterStep, reorderSteps, subTaskToSessionSubStep, sessionSubStepToSubTask } from "../lib/stepOrdering";
@@ -207,6 +208,8 @@ interface GoalTrackerProps {
   onUpdateGoalKnowledgeHub?: (goalId: string, updatedHub: GoalKnowledgeHub) => void;
   onOptimizeSchedule?: () => void;
   onReevaluateDynamicGoals?: (goalId?: string) => Promise<void> | void;
+  aiCoachExclusiveGoals?: boolean;
+  onOpenAiCoachSettings?: () => void;
 }
 
 export default function GoalTracker({
@@ -235,12 +238,16 @@ export default function GoalTracker({
   onUpdateBurnoutLimits,
   onUpdateGoalKnowledgeHub,
   onOptimizeSchedule,
-  onReevaluateDynamicGoals
+  onReevaluateDynamicGoals,
+  aiCoachExclusiveGoals = false,
+  onOpenAiCoachSettings
 }: GoalTrackerProps) {
   const streakBank = getStreakShieldBank();
   // Goal Form State
   const [showAddGoal, setShowAddGoal] = useState(false);
-  const [creationMode, setCreationMode] = useState<"manual" | "coach">("manual");
+  const [creationMode, setCreationMode] = useState<"manual" | "coach">(
+    aiCoachExclusiveGoals ? "coach" : "manual"
+  );
   const [schedulingMode, setSchedulingMode] = useState<GoalSchedulingMode>("static");
   const [expandedDynamicHistoryGoalId, setExpandedDynamicHistoryGoalId] = useState<string | null>(null);
   const [reevaluatingGoalId, setReevaluatingGoalId] = useState<string | null>(null);
@@ -310,6 +317,12 @@ export default function GoalTracker({
       window.removeEventListener("storage", checkActiveTimer);
     };
   }, []);
+
+  useEffect(() => {
+    if (aiCoachExclusiveGoals && !editingGoalId) {
+      setCreationMode("coach");
+    }
+  }, [aiCoachExclusiveGoals, editingGoalId]);
 
   // Focus Timer Modal State
   const [timerOpen, setTimerOpen] = useState(false);
@@ -1183,6 +1196,20 @@ export default function GoalTracker({
   const [showConsistencyHeatmap, setShowConsistencyHeatmap] = useState<boolean>(false);
 
   const handleApplyPresetTemplate = (preset: typeof PRESET_TEMPLATES[number]) => {
+    if (aiCoachExclusiveGoals) {
+      setEditingGoalId(null);
+      setCreationMode("coach");
+      setShowAddGoal(true);
+      onAddNotification(
+        "Manual Presets Locked",
+        "AI Coach Exclusive Mode is ON in Settings. Pitch this goal to the AI Coach to approve and schedule it.",
+        "warning"
+      );
+      setTimeout(() => {
+        document.getElementById("add_goal_form_anchor")?.scrollIntoView({ behavior: "smooth" });
+      }, 100);
+      return;
+    }
     setFormError(null);
     setName(preset.name);
     setType(preset.type);
@@ -1290,6 +1317,17 @@ export default function GoalTracker({
   };
 
   const handleCustomizeRecommendation = (rec: Partial<Goal>) => {
+    if (aiCoachExclusiveGoals) {
+      setEditingGoalId(null);
+      setCreationMode("coach");
+      setShowAddGoal(true);
+      onAddNotification(
+        "Manual Form Locked",
+        "AI Coach Exclusive Mode is active. Discuss new goals with the AI Coach or unlock Manual Form in Settings.",
+        "warning"
+      );
+      return;
+    }
     setFormError(null);
     setName(rec.name || "");
     setType(rec.type || GoalType.STUDY);
@@ -1337,6 +1375,11 @@ export default function GoalTracker({
 
   const handleSubmitGoalForm = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingGoalId && aiCoachExclusiveGoals) {
+      setFormError("Manual goal creation is locked while AI Coach Mode is ON in Settings.");
+      setCreationMode("coach");
+      return;
+    }
     if (!name.trim()) {
       setFormError("Goal name is required. Please type a name for your goal.");
       document.getElementById("goal_name_input")?.focus();
@@ -1485,6 +1528,7 @@ export default function GoalTracker({
     setFormError(null);
     if (editingGoalId) {
       setEditingGoalId(null);
+      setCreationMode(aiCoachExclusiveGoals ? "coach" : "manual");
       setSchedulingMode("static");
       setName("");
       setCategory("");
@@ -1514,6 +1558,9 @@ export default function GoalTracker({
       setExpandedFormPhaseNoteIdx(null);
       setShowAddGoal(true);
     } else {
+      if (aiCoachExclusiveGoals) {
+        setCreationMode("coach");
+      }
       setShowAddGoal((prev) => !prev);
     }
     setTimeout(() => {
@@ -1536,7 +1583,7 @@ export default function GoalTracker({
     setPriority("normal");
     setEnergyLevel("moderate");
     setSchedulingMode("static");
-    setCreationMode("manual");
+    setCreationMode(aiCoachExclusiveGoals ? "coach" : "manual");
     setResourceLink("");
     setResourceLabel("");
     setTargetTotalHours(40);
@@ -1885,9 +1932,21 @@ export default function GoalTracker({
             <button
               id="toggle_add_goal_form_btn"
               onClick={handleAddNewGoalClick}
-              className="text-xs bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/20 text-indigo-300 px-3.5 py-1.5 rounded-xl font-bold flex items-center gap-1 transition cursor-pointer"
+              className={`text-xs border px-3.5 py-1.5 rounded-xl font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                aiCoachExclusiveGoals
+                  ? "bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-500/30 text-emerald-200"
+                  : "bg-indigo-500/20 hover:bg-indigo-500/30 border-indigo-500/20 text-indigo-300"
+              }`}
             >
-              <Plus className="w-4 h-4" /> Add New Goal
+              {aiCoachExclusiveGoals ? (
+                <>
+                  <Bot className="w-4 h-4" /> Pitch New Goal to AI Coach
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4" /> Add New Goal
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -1903,7 +1962,8 @@ export default function GoalTracker({
               onAddGoal={onAddGoal}
               onBulkAddEvents={onBulkAddEvents}
               onAddNotification={onAddNotification}
-              onCustomizeGoal={handleCustomizeRecommendation}
+              onCustomizeGoal={aiCoachExclusiveGoals ? undefined : handleCustomizeRecommendation}
+              aiCoachExclusiveGoals={aiCoachExclusiveGoals}
               onClose={() => setShowRecommendations(false)}
             />
           </div>
@@ -1929,7 +1989,51 @@ export default function GoalTracker({
           </div>
         )}
 
-        {/* Preset Goal Quick-Add Templates Slider */}
+        {/* Preset Goal Quick-Add Templates Slider (Locked in AI Coach Exclusive Mode) */}
+        {aiCoachExclusiveGoals ? (
+          <div
+            id="goal_presets_slider_locked"
+            className="mb-5 bg-emerald-950/20 border border-emerald-500/25 p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5">
+              <Lock className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-white">
+                  AI Coach Exclusive Mode Active — Manual Form & Presets Locked
+                </p>
+                <p className="text-[11px] text-slate-300">
+                  Manual goal creation is disabled while AI Coach mode is ON in Settings. Discuss new goals with your AI Coach for approval, pacing, and study-flow timing.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingGoalId(null);
+                  setCreationMode("coach");
+                  setShowAddGoal(true);
+                  setTimeout(() => {
+                    document.getElementById("add_goal_form_anchor")?.scrollIntoView({ behavior: "smooth" });
+                  }, 100);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Bot className="w-3.5 h-3.5" />
+                <span>Ask AI Coach</span>
+              </button>
+              {onOpenAiCoachSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenAiCoachSettings}
+                  className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-semibold cursor-pointer"
+                >
+                  Settings
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
         <div id="goal_presets_slider" className="mb-5 bg-white/5 border border-white/10 p-4 rounded-xl">
           <p className="text-[10px] font-bold text-indigo-300 uppercase tracking-widest mb-2.5 flex items-center gap-1">
             <Sparkles className="w-3.5 h-3.5 text-yellow-400 animate-pulse" /> Click to Quick-Add Goal Presets
@@ -1980,16 +2084,36 @@ export default function GoalTracker({
             })}
           </div>
         </div>
+        )}
 
         {/* Add Goal Form / AI Coach Dynamic Goal Container */}
         {showAddGoal && (
           <div id="add_goal_form_anchor" className="bg-white/5 p-4 rounded-xl mb-4 border border-white/10 space-y-3.5">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <h4 className="text-xs font-bold text-indigo-300 uppercase tracking-wider">
-                {editingGoalId ? `Editing Goal: ${name}` : "Create New Goal"}
+                {editingGoalId
+                  ? `Editing Goal: ${name}`
+                  : aiCoachExclusiveGoals
+                  ? "Create Goal via AI Coach (Manual Form Locked)"
+                  : "Create New Goal"}
               </h4>
 
               {!editingGoalId && (
+                aiCoachExclusiveGoals ? (
+                  <div className="flex items-center gap-2 text-[11px] text-emerald-300 font-semibold">
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>Manual Form Locked</span>
+                    {onOpenAiCoachSettings && (
+                      <button
+                        type="button"
+                        onClick={onOpenAiCoachSettings}
+                        className="text-indigo-300 hover:underline cursor-pointer ml-1"
+                      >
+                        Change in Settings
+                      </button>
+                    )}
+                  </div>
+                ) : (
                 <div className="inline-flex rounded-lg bg-[#0b0d17] border border-white/10 p-0.5">
                   <button
                     type="button"
@@ -2017,10 +2141,11 @@ export default function GoalTracker({
                     <span>Discuss with AI Coach (Dynamic Goal)</span>
                   </button>
                 </div>
+                )
               )}
             </div>
 
-            {creationMode === "coach" && !editingGoalId ? (
+            {(creationMode === "coach" || aiCoachExclusiveGoals) && !editingGoalId ? (
               <DynamicGoalCoachPanel
                 goals={goals}
                 events={events}

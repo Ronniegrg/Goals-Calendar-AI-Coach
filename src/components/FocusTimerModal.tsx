@@ -516,6 +516,7 @@ export function triggerFocusTimer(params: {
   previousSessionNote?: string;
   subSteps?: SessionSubStep[];
   initialStepId?: string;
+  initialSavedStepKeys?: string[];
   autoStart?: boolean;
   openModal?: boolean;
 }) {
@@ -543,6 +544,11 @@ export function updateActiveTimerSubSteps(subSteps: SessionSubStep[]) {
 
 export function setActiveTimerDuration(durationMinutes: number) {
   window.dispatchEvent(new CustomEvent("focus_timer_set_duration", { detail: { durationMinutes } }));
+}
+
+export function jumpFocusTimerToStep(stepId: string, autoStart?: boolean) {
+  unlockAudioEngine();
+  window.dispatchEvent(new CustomEvent("focus_timer_jump_step", { detail: { stepId, autoStart } }));
 }
 
 export function getActiveTimerSnapshot(): ActiveTimerData | null {
@@ -906,6 +912,18 @@ export default function FocusTimerModal({
   const [editingStepNoteText, setEditingStepNoteText] = useState<string>("");
   const [bottomNoteTargetStepId, setBottomNoteTargetStepId] = useState<string>("");
   const [bottomStepSavedToast, setBottomStepSavedToast] = useState<string | null>(null);
+  const [stepDonePrompt, setStepDonePrompt] = useState<{
+    stepId: string;
+    stepTitle: string;
+    stepIndex: number;
+    existingCarryoverNote?: string;
+    nextStepIndex: number | null;
+    nextStepTitle?: string;
+    isLastStep: boolean;
+    wasRunning: boolean;
+    alreadyAtNextStep: boolean;
+  } | null>(null);
+  const [stepDoneNoteDraft, setStepDoneNoteDraft] = useState<string>("");
 
   const manualStepJumpRef = useRef<boolean>(false);
 
@@ -1187,10 +1205,14 @@ export default function FocusTimerModal({
     const selectedMode = modeOverride ?? selfTestSourceMode;
     const savedNotes = activeGoal?.knowledgeHub?.notes || [];
 
+    const isUnattemptedTest = (t: KnowledgeTestArtifact) =>
+      !t.attemptsCount && typeof t.lastScore !== "number" && !t.completedAt;
+
     if (!forceNew && existingTests.length > 0) {
       const assignedUrl = activeStepInfo?.assignedLinkUrl;
-      const matching = (assignedUrl && existingTests.find(t => t.sourceUrl === assignedUrl))
-        || existingTests[0];
+      const matching = assignedUrl
+        ? existingTests.find(t => t.sourceUrl === assignedUrl && isUnattemptedTest(t))
+        : existingTests.find(t => !t.sourceUrl && isUnattemptedTest(t)) || existingTests.find(t => isUnattemptedTest(t));
       if (matching && matching.questions && matching.questions.length > 0) {
         setActiveSelfTest({
           ...matching,
@@ -1214,6 +1236,14 @@ export default function FocusTimerModal({
       const studyMaterialContext = includeNotes ? buildStudyMaterialContext() : "";
       const directNoteQuestions = includeNotes ? extractDirectQuestionsFromNotes(savedNotes) : [];
       const activeChapter = activeGoal?.chapters?.find(c => !c.completed)?.title || "";
+      const avoidQuestions = Array.from(
+        new Set(
+          existingTests
+            .slice(0, 10)
+            .flatMap(t => (t.questions || []).map(q => q.question?.trim()).filter(Boolean))
+        )
+      ).slice(0, 50);
+
       const res = await fetch("/api/coach/generate-knowledge-test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1227,6 +1257,7 @@ export default function FocusTimerModal({
           sourceMode: selectedMode,
           studyMaterialContext,
           directNoteQuestions,
+          avoidQuestions,
           questionCount: 5
         })
       });
@@ -2426,6 +2457,11 @@ export default function FocusTimerModal({
             : prev.targetEndTime;
           const startedAt = prev.startedAt || (isRunning ? now : null);
 
+          const mergedSavedKeys = Array.from(new Set([
+            ...(prev.savedNoteStepKeys || []),
+            ...(Array.isArray(detail.initialSavedStepKeys) ? detail.initialSavedStepKeys : [])
+          ]));
+
           const updated = {
             ...prev,
             isOpen: openModal ? true : prev.isOpen,
@@ -2435,7 +2471,8 @@ export default function FocusTimerModal({
             targetEndTime,
             startedAt,
             previousSessionNote: detail.previousSessionNote !== undefined ? detail.previousSessionNote : prev.previousSessionNote,
-            subSteps: nextSteps
+            subSteps: nextSteps,
+            savedNoteStepKeys: mergedSavedKeys
           };
           localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
           return updated;
@@ -2471,7 +2508,10 @@ export default function FocusTimerModal({
             isOpen: openModal,
             subSteps: nextSteps,
             sessionStartedAt: saved.sessionStartedAt || now,
-            savedNoteStepKeys: saved.savedNoteStepKeys || []
+            savedNoteStepKeys: Array.from(new Set([
+              ...(saved.savedNoteStepKeys || []),
+              ...(Array.isArray(detail.initialSavedStepKeys) ? detail.initialSavedStepKeys : [])
+            ]))
           };
           localStorage.setItem(STORAGE_KEY, JSON.stringify(restoredTimer));
           return restoredTimer;
@@ -2537,7 +2577,7 @@ export default function FocusTimerModal({
           isOpen: openModal,
           subSteps: freshSteps,
           sessionStartedAt: now,
-          savedNoteStepKeys: []
+          savedNoteStepKeys: Array.isArray(detail.initialSavedStepKeys) ? Array.from(new Set(detail.initialSavedStepKeys)) : []
         };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(newTimer));
         return newTimer;
@@ -2684,6 +2724,39 @@ export default function FocusTimerModal({
       });
     };
 
+    const handleGlobalJumpStep = (e: any) => {
+      const targetStepId: string | undefined = e.detail?.stepId;
+      const autoStart: boolean | undefined = e.detail?.autoStart;
+      if (!targetStepId) return;
+      manualStepJumpRef.current = true;
+      setTimerState((prev) => {
+        if (!prev || !prev.subSteps || prev.subSteps.length === 0) return prev;
+        const activeSteps = prev.subSteps.filter(s => isStepActive(s));
+        let offsetSec = 0;
+        let foundOffset = -1;
+        for (const st of activeSteps) {
+          if (st.id === targetStepId) {
+            foundOffset = offsetSec;
+            break;
+          }
+          offsetSec += Math.max(1, Number(st.durationMinutes) || 10) * 60;
+        }
+        if (foundOffset < 0) return prev;
+        const newRemaining = Math.max(1, prev.totalSec - foundOffset);
+        const shouldRun = autoStart !== undefined ? autoStart : prev.isRunning;
+        const next: ActiveTimerData = {
+          ...prev,
+          timeRemaining: newRemaining,
+          isRunning: shouldRun,
+          lastPausedAt: shouldRun ? null : (prev.lastPausedAt || Date.now()),
+          targetEndTime: shouldRun ? Date.now() + newRemaining * 1000 : null
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        saveProgressToMap(next);
+        return next;
+      });
+    };
+
     window.addEventListener("open_focus_timer" as any, handleOpenTimerEvent);
     window.addEventListener("focus_timer_pause", handleGlobalPause);
     window.addEventListener("focus_timer_resume", handleGlobalResume);
@@ -2691,6 +2764,7 @@ export default function FocusTimerModal({
     window.addEventListener("focus_timer_update_substeps" as any, handleGlobalUpdateSubsteps);
     window.addEventListener("focus_timer_set_duration" as any, handleGlobalSetDuration);
     window.addEventListener("focus_timer_step_note_saved" as any, handleGlobalStepNoteSaved);
+    window.addEventListener("focus_timer_jump_step" as any, handleGlobalJumpStep);
     return () => {
       window.removeEventListener("open_focus_timer" as any, handleOpenTimerEvent);
       window.removeEventListener("focus_timer_pause", handleGlobalPause);
@@ -2699,6 +2773,7 @@ export default function FocusTimerModal({
       window.removeEventListener("focus_timer_update_substeps" as any, handleGlobalUpdateSubsteps);
       window.removeEventListener("focus_timer_set_duration" as any, handleGlobalSetDuration);
       window.removeEventListener("focus_timer_step_note_saved" as any, handleGlobalStepNoteSaved);
+      window.removeEventListener("focus_timer_jump_step" as any, handleGlobalJumpStep);
     };
   }, []);
 
@@ -2828,6 +2903,8 @@ export default function FocusTimerModal({
       setSelfTestSubmitted(false);
       setSelfTestError(null);
       setReviewedCustomStepLinkIds({});
+      setStepDonePrompt(null);
+      setStepDoneNoteDraft("");
       previousActiveStepKeyRef.current = null;
     }
   }, [currentSessionId, activeStepInfo?.index]);
@@ -2858,6 +2935,7 @@ export default function FocusTimerModal({
     if (!activeStepInfo || !timerState?.isRunning) return;
 
     if (activeStepInfo.index > previousStepIndexRef.current) {
+      const completedIdx = previousStepIndexRef.current;
       previousStepIndexRef.current = activeStepInfo.index;
 
       if (manualStepJumpRef.current) {
@@ -2867,6 +2945,28 @@ export default function FocusTimerModal({
 
       if (soundEnabled && phaseSoundEnabled) {
         playPhaseEndChime(soundVolume);
+      }
+
+      const completedStep = subStepsWithOffsets[completedIdx];
+      if (completedStep) {
+        updateTimerState((prev) => prev ? {
+          ...prev,
+          isRunning: false,
+          lastPausedAt: Date.now(),
+          targetEndTime: null
+        } : null);
+        setStepDoneNoteDraft("");
+        setStepDonePrompt({
+          stepId: completedStep.id,
+          stepTitle: completedStep.title,
+          stepIndex: completedIdx,
+          existingCarryoverNote: completedStep.carryoverNote,
+          nextStepIndex: activeStepInfo.index,
+          nextStepTitle: activeStepInfo.title,
+          isLastStep: false,
+          wasRunning: true,
+          alreadyAtNextStep: true
+        });
       }
 
       // Standard non-blocking phase transition notice
@@ -2884,7 +2984,7 @@ export default function FocusTimerModal({
     } else if (activeStepInfo.index < previousStepIndexRef.current) {
       previousStepIndexRef.current = activeStepInfo.index;
     }
-  }, [activeStepInfo?.index, timerState?.isRunning, soundEnabled, phaseSoundEnabled, soundVolume, subStepsWithOffsets.length]);
+  }, [activeStepInfo?.index, timerState?.isRunning, soundEnabled, phaseSoundEnabled, soundVolume, subStepsWithOffsets]);
 
   // Audio completion trigger with 3-chime burst and tab notification
   const triggerCompletionBell = (sessionTitle: string) => {
@@ -3204,6 +3304,9 @@ export default function FocusTimerModal({
     const note = timerState.sessionTakeawayNote.trim();
     const eventId = timerState.eventId;
     const goalId = timerState.goalId;
+    const title = timerState.title;
+    const savedStepKeys = timerState.savedNoteStepKeys || [];
+    const sessionStartedAt = timerState.sessionStartedAt || timerState.startedAt || undefined;
 
     clearSavedProgress(timerState.goalId, timerState.eventId, timerState.title);
     updateTimerState(() => null);
@@ -3212,26 +3315,32 @@ export default function FocusTimerModal({
     if (note) {
       queueMicrotask(() => {
         if (onCompleteRef.current) {
-          onCompleteRef.current(eventId, goalId, note);
+          onCompleteRef.current(eventId, goalId, note, title, {
+            savedStepKeys,
+            sessionStartedAt
+          });
         }
       });
     }
   };
 
-  const handleFinishAndComplete = () => {
+  const handleFinishAndComplete = (overrideSavedStepKeys?: string[]) => {
+    if (!timerState) return;
     unlockAudioEngine();
     const eventId = timerState.eventId;
     const goalId = timerState.goalId;
     const note = timerState.sessionTakeawayNote.trim() || undefined;
     const title = timerState.title;
     const alreadyLogged = Boolean(timerState.isCompletionLogged);
-    const savedStepKeys = timerState.savedNoteStepKeys || [];
+    const savedStepKeys = overrideSavedStepKeys ?? (timerState.savedNoteStepKeys || []);
     const sessionStartedAt = timerState.sessionStartedAt || timerState.startedAt || undefined;
 
     if (!alreadyLogged) {
       triggerCompletionBell(timerState.title);
     }
 
+    setStepDonePrompt(null);
+    setStepDoneNoteDraft("");
     clearSavedProgress(timerState.goalId, timerState.eventId, timerState.title);
     updateTimerState(() => null);
     if (propOnClose) propOnClose();
@@ -3313,20 +3422,109 @@ export default function FocusTimerModal({
     });
   };
 
-  // Mark current sub-step as completed and advance to next
+  // Mark current sub-step as completed and prompt user for a carryover note or next-step navigation
   const handleCompleteCurrentSubStep = () => {
     if (!activeStepInfo) return;
     unlockAudioEngine();
+    const wasRunning = Boolean(timerState?.isRunning);
+    if (wasRunning) {
+      updateTimerState((prev) => prev ? {
+        ...prev,
+        isRunning: false,
+        lastPausedAt: Date.now(),
+        targetEndTime: null
+      } : null);
+    }
+    const nextIndex = activeStepInfo.isLastStep ? null : activeStepInfo.index + 1;
+    const nextStep = nextIndex !== null ? subStepsWithOffsets[nextIndex] : undefined;
+    setStepDoneNoteDraft("");
+    setStepDonePrompt({
+      stepId: activeStepInfo.id,
+      stepTitle: activeStepInfo.title,
+      stepIndex: activeStepInfo.index,
+      existingCarryoverNote: activeStepInfo.carryoverNote,
+      nextStepIndex: nextIndex,
+      nextStepTitle: nextStep?.title,
+      isLastStep: activeStepInfo.isLastStep,
+      wasRunning,
+      alreadyAtNextStep: false
+    });
+  };
 
-    if (activeStepInfo.isLastStep) {
-      handleFinishAndComplete();
+  const handleConfirmStepDonePrompt = (saveNewNote: boolean) => {
+    if (!stepDonePrompt || !timerState) return;
+    const prompt = stepDonePrompt;
+    const trimmed = saveNewNote ? stepDoneNoteDraft.trim() : "";
+    const normTitle = prompt.stepTitle.trim().toLowerCase();
+    const normTitleKey = normTitle ? `title:${normTitle}` : "";
+    const nextSavedKeysSet = new Set(timerState.savedNoteStepKeys || []);
+
+    if (trimmed) {
+      handleSaveModalStepNote(prompt.stepId, prompt.stepTitle, trimmed);
+      nextSavedKeysSet.add(prompt.stepId);
+      if (normTitleKey) nextSavedKeysSet.add(normTitleKey);
+    } else if (prompt.existingCarryoverNote) {
+      const alreadySavedThisSession =
+        nextSavedKeysSet.has(prompt.stepId) || (normTitleKey ? nextSavedKeysSet.has(normTitleKey) : false);
+      if (!alreadySavedThisSession) {
+        handleSaveModalStepNote(prompt.stepId, prompt.stepTitle, "");
+      }
+    }
+
+    setStepDonePrompt(null);
+    setStepDoneNoteDraft("");
+
+    if (prompt.isLastStep) {
+      handleFinishAndComplete(Array.from(nextSavedKeysSet));
       return;
     }
 
-    const nextIndex = activeStepInfo.index + 1;
-    handleJumpToSubStep(nextIndex);
-    if (soundEnabled && phaseSoundEnabled) {
-      playPhaseEndChime(soundVolume);
+    if (prompt.nextStepIndex !== null) {
+      const targetStep = subStepsWithOffsets[prompt.nextStepIndex];
+      if (prompt.alreadyAtNextStep) {
+        if (prompt.wasRunning) {
+          updateTimerState((prev) => {
+            if (!prev) return null;
+            return {
+              ...prev,
+              isRunning: true,
+              lastPausedAt: null,
+              targetEndTime: Date.now() + prev.timeRemaining * 1000
+            };
+          });
+        }
+      } else if (targetStep) {
+        manualStepJumpRef.current = true;
+        updateTimerState((prev) => {
+          if (!prev) return null;
+          const newRemaining = Math.max(1, prev.totalSec - targetStep.startSec);
+          return {
+            ...prev,
+            timeRemaining: newRemaining,
+            isRunning: prompt.wasRunning,
+            lastPausedAt: prompt.wasRunning ? null : prev.lastPausedAt,
+            targetEndTime: prompt.wasRunning ? Date.now() + newRemaining * 1000 : null
+          };
+        });
+        if (soundEnabled && phaseSoundEnabled) {
+          playPhaseEndChime(soundVolume);
+        }
+      }
+    }
+  };
+
+  const handleDismissStepDonePrompt = () => {
+    if (!stepDonePrompt) return;
+    const wasRunning = stepDonePrompt.wasRunning;
+    setStepDonePrompt(null);
+    setStepDoneNoteDraft("");
+    if (wasRunning && timerState && !timerState.isRunning) {
+      updateTimerState((prev) => prev ? {
+        ...prev,
+        isRunning: true,
+        lastPausedAt: null,
+        targetEndTime: Date.now() + prev.timeRemaining * 1000
+      } : null);
     }
   };
 
@@ -3799,9 +3997,117 @@ export default function FocusTimerModal({
   // If timerState is null, do not render modal or mini-bar
   if (!timerState) return null;
 
+  const stepDonePromptOverlay = stepDonePrompt ? (
+    <div
+      id="timer_step_done_prompt_backdrop"
+      className="fixed inset-0 z-[120] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="timer_step_done_title"
+        className="w-full max-w-md rounded-2xl bg-white dark:bg-[#121624] border border-slate-200 dark:border-indigo-500/35 shadow-2xl p-5 space-y-4 text-slate-900 dark:text-white"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 text-emerald-500">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                Step {stepDonePrompt.stepIndex + 1} Done
+              </p>
+              <h3 id="timer_step_done_title" className="text-sm font-extrabold truncate">
+                {stepDonePrompt.stepTitle}
+              </h3>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleDismissStepDonePrompt}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+            aria-label="Close popup"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {stepDonePrompt.existingCarryoverNote && (
+          <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-xs space-y-0.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              Previous Note Reviewed
+            </p>
+            <p className="italic text-amber-900 dark:text-amber-100/90 break-words">
+              "{stepDonePrompt.existingCarryoverNote}"
+            </p>
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+            <StickyNote className="w-3.5 h-3.5 text-amber-500" />
+            <span>Add a new note for next time on "{stepDonePrompt.stepTitle}"</span>
+          </label>
+          <textarea
+            rows={3}
+            autoFocus
+            value={stepDoneNoteDraft}
+            onChange={(e) => setStepDoneNoteDraft(e.target.value)}
+            placeholder={`Optional: where to pick up next time for Step ${stepDonePrompt.stepIndex + 1}...`}
+            className="w-full text-xs p-2.5 rounded-xl bg-slate-50 dark:bg-black/40 border border-slate-200 dark:border-white/15 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+          />
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Leave empty if you don&apos;t need a note for next time and want to move straight on.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          {stepDoneNoteDraft.trim() ? (
+            <>
+              <button
+                type="button"
+                onClick={() => handleConfirmStepDonePrompt(false)}
+                className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-white/15 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+              >
+                {stepDonePrompt.isLastStep ? "Skip Note & Finish" : "Skip Note & Next Step"}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmStepDonePrompt(true)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white shadow-sm flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>
+                  {stepDonePrompt.isLastStep
+                    ? "Save Note & Finish Session"
+                    : "Save Note & Go to Next Step"}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleConfirmStepDonePrompt(false)}
+              className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <span>
+                {stepDonePrompt.isLastStep
+                  ? "Finish Session"
+                  : `Go to Next Step${stepDonePrompt.nextStepTitle ? `: ${stepDonePrompt.nextStepTitle}` : ""}`}
+              </span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   // Render Floating Mini-Timer Bar when minimized OR when modal closed with active/saved progress
   if (timerState.isMinimized || (!timerState.isOpen && (timerState.isRunning || isPartialSession || timerState.isCompleted))) {
     return (
+      <>
       <div 
         id="floating_focus_timer_bar"
         className={`fixed bottom-16 sm:bottom-6 right-4 sm:right-6 z-50 bg-white/95 dark:bg-[#0f111a]/95 border rounded-2xl p-3 shadow-xl dark:shadow-2xl backdrop-blur-xl flex items-center gap-3 animate-fade-in ${
@@ -3904,7 +4210,7 @@ export default function FocusTimerModal({
 
           <button
             type="button"
-            onClick={handleFinishAndComplete}
+            onClick={() => handleFinishAndComplete()}
             className="p-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg cursor-pointer transition shadow-xs"
             title="Finish & Log Progress"
           >
@@ -3912,10 +4218,12 @@ export default function FocusTimerModal({
           </button>
         </div>
       </div>
+      {stepDonePromptOverlay}
+      </>
     );
   }
 
-  if (!timerState.isOpen) return null;
+  if (!timerState.isOpen) return stepDonePromptOverlay;
 
   // Calculate circular SVG progress percentage
   const progressPercent = timerState.totalSec > 0 ? ((timerState.totalSec - timerState.timeRemaining) / timerState.totalSec) * 100 : 0;
@@ -7789,7 +8097,7 @@ export default function FocusTimerModal({
           <button
             type="button"
             id="timer_complete_session_btn"
-            onClick={handleFinishAndComplete}
+            onClick={() => handleFinishAndComplete()}
             className={`w-full py-3 px-4 text-white font-bold rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer ${
               timerState.isCompleted 
                 ? "bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-black font-extrabold shadow-amber-500/30" 
@@ -7801,6 +8109,8 @@ export default function FocusTimerModal({
           </button>
         </div>
       </div>
+
+      {stepDonePromptOverlay}
 
       {/* Embedded Knowledge Hub & Tester Modal while studying */}
       {showKnowledgeHubModal && activeGoal && (

@@ -68,7 +68,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'ownerUid', 'email', 'displayName', 'coachPersona', 'autopilotMode',
           'autopilotPacing', 'activeCoachChatId', 'availability', 'energyProfile',
-          'burnoutLimits', 'customTemplates', 'createdAt', 'updatedAt'
+          'burnoutLimits', 'customTemplates', 'aiCoachExclusiveGoals', 'createdAt', 'updatedAt'
         ]) &&
         data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid == userId &&
         data.ownerUid.size() <= 128 &&
@@ -82,6 +82,7 @@ service cloud.firestore {
         isOptionalMap(data, 'energyProfile') &&
         isOptionalMap(data, 'burnoutLimits') &&
         isOptionalList(data, 'customTemplates', 50) &&
+        isOptionalBool(data, 'aiCoachExclusiveGoals') &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -419,7 +420,7 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'email', 'displayName', 'coachPersona', 'autopilotMode', 'autopilotPacing',
           'activeCoachChatId', 'availability', 'energyProfile', 'burnoutLimits',
-          'customTemplates', 'updatedAt'
+          'customTemplates', 'aiCoachExclusiveGoals', 'updatedAt'
         ]);
       allow delete: if isVerifiedOwner(userId) && isValidId(userId);
 

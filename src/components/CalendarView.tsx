@@ -193,6 +193,9 @@ interface CalendarViewProps {
   onNotify?: (title: string, message: string, type: any) => void;
   onScheduleGoal?: (goalId: string) => void;
   onAutoScheduleAllGoals?: () => void;
+  aiCoachExclusiveGoals?: boolean;
+  onOpenAiCoachSettings?: () => void;
+  onSwitchToGoalsTab?: () => void;
 }
 
 export default function CalendarView({
@@ -228,7 +231,10 @@ export default function CalendarView({
   burnoutLimits,
   onNotify,
   onScheduleGoal,
-  onAutoScheduleAllGoals
+  onAutoScheduleAllGoals,
+  aiCoachExclusiveGoals = false,
+  onOpenAiCoachSettings,
+  onSwitchToGoalsTab
 }: CalendarViewProps) {
   const [viewMode, setViewMode] = useState<"week" | "day" | "list">(() => {
     if (typeof window !== "undefined" && window.innerWidth < 768) {
@@ -300,6 +306,7 @@ export default function CalendarView({
     event?: CalendarEvent | null;
     overrideDuration?: number;
   } | null>(null);
+  const briefingSavedStepKeysRef = useRef<Record<string, string[]>>({});
 
   const hasCarryoverStepNotes = (g?: Goal, evt?: CalendarEvent | null) => {
     const checkList = (arr?: { carryoverNote?: string }[]) =>
@@ -312,7 +319,12 @@ export default function CalendarView({
     );
   };
 
-  const executeOpenTimerForEvent = (evt: CalendarEvent, overrideDuration?: number, initialStepId?: string) => {
+  const executeOpenTimerForEvent = (
+    evt: CalendarEvent,
+    overrideDuration?: number,
+    initialStepId?: string,
+    initialSavedStepKeys?: string[]
+  ) => {
     const startMs = new Date(evt.start).getTime();
     const endMs = new Date(evt.end).getTime();
     const durationMins = overrideDuration || Math.max(5, Math.round((endMs - startMs) / (1000 * 60)));
@@ -370,16 +382,26 @@ export default function CalendarView({
       }));
     }
 
+    const targetGoalId = evt.goalId || associatedGoal?.id;
+    const savedKeys = Array.from(new Set([
+      ...(initialSavedStepKeys || []),
+      ...(targetGoalId ? (briefingSavedStepKeysRef.current[targetGoalId] || []) : [])
+    ]));
+    if (targetGoalId) {
+      delete briefingSavedStepKeysRef.current[targetGoalId];
+    }
+
     triggerFocusTimer({
       title: evt.title,
       duration: durationMins,
       eventId: evt.id,
-      goalId: evt.goalId || associatedGoal?.id,
+      goalId: targetGoalId,
       category: associatedGoal?.category || evt.type,
       color: associatedGoal?.color || (evt.type === "study" ? "#3b82f6" : evt.type === "workout" ? "#f43f5e" : "#10b981"),
       previousSessionNote: associatedGoal?.lastSessionNote,
       subSteps: resolvedSubSteps,
       initialStepId,
+      initialSavedStepKeys: savedKeys,
       autoStart: true,
       openModal: true
     });
@@ -409,7 +431,12 @@ export default function CalendarView({
     executeOpenTimerForEvent(evt, overrideDuration);
   };
 
-  const executeOpenTimerForGoal = (goal: Goal, overrideDuration?: number, initialStepId?: string) => {
+  const executeOpenTimerForGoal = (
+    goal: Goal,
+    overrideDuration?: number,
+    initialStepId?: string,
+    initialSavedStepKeys?: string[]
+  ) => {
     // Suppress pre-session alerts for matching today events of this goal
     try {
       const todayStr = new Date().toDateString();
@@ -455,6 +482,12 @@ export default function CalendarView({
       }));
     }
 
+    const savedKeys = Array.from(new Set([
+      ...(initialSavedStepKeys || []),
+      ...(briefingSavedStepKeysRef.current[goal.id] || [])
+    ]));
+    delete briefingSavedStepKeysRef.current[goal.id];
+
     triggerFocusTimer({
       title: goal.name,
       duration: overrideDuration || goal.durationMinutes || 60,
@@ -465,6 +498,7 @@ export default function CalendarView({
       previousSessionNote: goal.lastSessionNote,
       subSteps: resolvedSubSteps,
       initialStepId,
+      initialSavedStepKeys: savedKeys,
       autoStart: true,
       openModal: true
     });
@@ -2506,17 +2540,25 @@ export default function CalendarView({
         setShowGoalForm(true);
       } else if ((window as any)._autoAddGoal) {
         delete (window as any)._autoAddGoal;
-        
-        // Open clean add panel
-        setEditingGoalId(null);
-        setGoalName("");
-        setGoalType(GoalType.WORKOUT);
-        setGoalCategory("");
-        setGoalWeeklyTarget(3);
-        setGoalDuration(60);
-        setGoalTimePref(TimePreference.ANY);
-        setGoalColor("#f43f5e");
-        setShowGoalForm(true);
+        if (aiCoachExclusiveGoals) {
+          onNotify?.(
+            "Manual Goal Creation Locked",
+            "AI Coach Mode is turned ON in Settings. Pitch new goals to the AI Coach in the Goals tab.",
+            "warning"
+          );
+          onSwitchToGoalsTab?.();
+        } else {
+          // Open clean add panel
+          setEditingGoalId(null);
+          setGoalName("");
+          setGoalType(GoalType.WORKOUT);
+          setGoalCategory("");
+          setGoalWeeklyTarget(3);
+          setGoalDuration(60);
+          setGoalTimePref(TimePreference.ANY);
+          setGoalColor("#f43f5e");
+          setShowGoalForm(true);
+        }
       }
     }
   }, [events, goals]);
@@ -3106,6 +3148,17 @@ export default function CalendarView({
 
   // Open helper with clean defaults for adding a goal
   const handleOpenAddGoal = () => {
+    if (aiCoachExclusiveGoals) {
+      onNotify?.(
+        "Manual Goal Creation Locked",
+        "AI Coach Mode is active in Settings. Pitch new goals to the AI Coach or switch back to Manual Form in Settings.",
+        "warning"
+      );
+      if (onSwitchToGoalsTab) {
+        onSwitchToGoalsTab();
+      }
+      return;
+    }
     setEditingGoalId(null);
     setGoalName("");
     setGoalType(GoalType.WORKOUT);
@@ -3149,6 +3202,15 @@ export default function CalendarView({
   // Submit Goal action: Creates or saves edited attributes
   const handleSaveGoal = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingGoalId && aiCoachExclusiveGoals) {
+      setShowGoalForm(false);
+      onNotify?.(
+        "Manual Goal Creation Locked",
+        "AI Coach Mode is ON in Settings. New goals must be approved by the AI Coach.",
+        "warning"
+      );
+      return;
+    }
     if (!goalName.trim()) return;
 
     const trimmedCategory = goalCategory.trim() || (goalType === GoalType.WORKOUT ? "Fitness" : "Study");
@@ -3573,10 +3635,23 @@ export default function CalendarView({
                 id="open_add_goal_modal_btn"
                 onClick={handleOpenAddGoal}
                 className="bg-emerald-100 dark:bg-emerald-600/20 hover:bg-emerald-200 dark:hover:bg-emerald-600/30 text-emerald-900 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/30 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition-all min-h-[34px] whitespace-nowrap"
-                title="Create a new routine goal"
+                title={
+                  aiCoachExclusiveGoals
+                    ? "AI Coach Mode ON — Ask AI Coach to approve and schedule a new goal"
+                    : "Create a new routine goal"
+                }
               >
-                <Target className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>+ Goal</span>
+                {aiCoachExclusiveGoals ? (
+                  <>
+                    <Bot className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>+ AI Coach Goal</span>
+                  </>
+                ) : (
+                  <>
+                    <Target className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>+ Goal</span>
+                  </>
+                )}
               </button>
 
               <button
@@ -4300,43 +4375,71 @@ export default function CalendarView({
       {goals.length === 0 && (
         <div id="cal_empty_goals_banner" className="bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-indigo-500/10 border-b border-indigo-200 dark:border-indigo-500/20 px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-in">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-indigo-500 shrink-0" />
+            {aiCoachExclusiveGoals ? (
+              <Lock className="w-4 h-4 text-emerald-500 shrink-0" />
+            ) : (
+              <Sparkles className="w-4 h-4 text-indigo-500 shrink-0" />
+            )}
             <span className="font-semibold text-slate-800 dark:text-slate-200">
-              No active goals created yet. Quick-add a goal to automatically schedule focus sessions across your calendar:
+              {aiCoachExclusiveGoals
+                ? "AI Coach Exclusive Mode is ON. Manual quick-add presets are locked—pitch your first goal to the AI Coach:"
+                : "No active goals created yet. Quick-add a goal to automatically schedule focus sessions across your calendar:"}
             </span>
           </div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {CALENDAR_PRESET_GOALS.map((preset, pIdx) => (
+          {aiCoachExclusiveGoals ? (
+            <div className="flex items-center gap-2 shrink-0">
               <button
-                key={pIdx}
                 type="button"
-                id={`cal_quick_add_preset_${pIdx}`}
-                onClick={() => {
-                  onAddGoal?.({
-                    name: preset.name,
-                    type: preset.type,
-                    category: preset.category,
-                    weeklyTarget: preset.weeklyTarget,
-                    durationMinutes: preset.durationMinutes,
-                    timePreference: preset.timePreference,
-                    color: preset.color,
-                    priority: preset.priority,
-                    energyLevel: preset.energyLevel,
-                    description: preset.description
-                  });
-                }}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer shadow-2xs hover:scale-105 active:scale-95 flex items-center gap-1"
-                style={{
-                  backgroundColor: isLightMode ? `${preset.color}18` : `${preset.color}25`,
-                  borderColor: isLightMode ? `${preset.color}50` : `${preset.color}60`,
-                  color: isLightMode ? "#0f172a" : "#ffffff"
-                }}
-                title={`Click to add "${preset.name}" and auto-schedule ${preset.weeklyTarget} sessions across your calendar`}
+                onClick={() => (onSwitchToGoalsTab ? onSwitchToGoalsTab() : handleOpenAddGoal())}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
-                <span>+ {preset.name} ({preset.weeklyTarget}x/wk)</span>
+                <Bot className="w-3.5 h-3.5" />
+                <span>Discuss New Goal with AI Coach</span>
               </button>
-            ))}
-          </div>
+              {onOpenAiCoachSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenAiCoachSettings}
+                  className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-white/10 hover:bg-slate-300 dark:hover:bg-white/20 text-slate-800 dark:text-slate-200 text-xs font-semibold cursor-pointer"
+                >
+                  Settings
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {CALENDAR_PRESET_GOALS.map((preset, pIdx) => (
+                <button
+                  key={pIdx}
+                  type="button"
+                  id={`cal_quick_add_preset_${pIdx}`}
+                  onClick={() => {
+                    onAddGoal?.({
+                      name: preset.name,
+                      type: preset.type,
+                      category: preset.category,
+                      weeklyTarget: preset.weeklyTarget,
+                      durationMinutes: preset.durationMinutes,
+                      timePreference: preset.timePreference,
+                      color: preset.color,
+                      priority: preset.priority,
+                      energyLevel: preset.energyLevel,
+                      description: preset.description
+                    });
+                  }}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer shadow-2xs hover:scale-105 active:scale-95 flex items-center gap-1"
+                  style={{
+                    backgroundColor: isLightMode ? `${preset.color}18` : `${preset.color}25`,
+                    borderColor: isLightMode ? `${preset.color}50` : `${preset.color}60`,
+                    color: isLightMode ? "#0f172a" : "#ffffff"
+                  }}
+                  title={`Click to add "${preset.name}" and auto-schedule ${preset.weeklyTarget} sessions across your calendar`}
+                >
+                  <span>+ {preset.name} ({preset.weeklyTarget}x/wk)</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -5437,7 +5540,7 @@ export default function CalendarView({
       </div>
 
       {/* MODAL WINDOW: Create / Edit Goal */}
-      {showGoalForm && (
+      {showGoalForm && (!aiCoachExclusiveGoals || Boolean(editingGoalId)) && (
         <div id="add_goal_modal_backdrop" className="fixed inset-0 bg-[#020205]/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
           <div id="add_goal_modal_card" className="bg-[#0f111a] border border-white/12 rounded-2xl shadow-2xl w-full max-w-lg p-6 relative">
             <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-4">
@@ -6138,6 +6241,16 @@ export default function CalendarView({
             const trimmed = updatedNote.trim();
             const nowIso = new Date().toISOString();
             const normTitle = stepTitle.trim().toLowerCase();
+            const normTitleKey = normTitle ? `title:${normTitle}` : "";
+            const nextSavedKeys = new Set(briefingSavedStepKeysRef.current[goalId] || []);
+            if (trimmed) {
+              nextSavedKeys.add(stepId);
+              if (normTitleKey) nextSavedKeys.add(normTitleKey);
+            } else {
+              nextSavedKeys.delete(stepId);
+              if (normTitleKey) nextSavedKeys.delete(normTitleKey);
+            }
+            briefingSavedStepKeysRef.current[goalId] = Array.from(nextSavedKeys);
             const matches = (s: { id: string; title: string }) =>
               s.id === stepId || (normTitle.length > 0 && s.title.trim().toLowerCase() === normTitle);
 

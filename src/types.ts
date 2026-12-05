@@ -378,6 +378,7 @@ export interface SyncData {
   coachPersona?: "mentor" | "drill" | "data";
   customTemplates?: CustomSessionTemplate[];
   userEnergyProfile?: UserEnergyProfile;
+  aiCoachExclusiveGoals?: boolean;
 }
 
 export interface ScheduleDiffItem {

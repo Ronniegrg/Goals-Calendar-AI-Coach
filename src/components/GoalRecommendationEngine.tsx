@@ -42,6 +42,7 @@ import {
 import { renderGoalIcon } from "../lib/goalIcons";
 import { getEnergyBadgeData, DEFAULT_USER_ENERGY_PROFILE } from "../lib/energyProfile";
 import { generateLocalRecommendations } from "../lib/recommendationGenerator";
+import { analyzeUserStudyFlow, buildDefaultDynamicTimingFromFlow } from "../lib/studyFlow";
 
 interface GoalRecommendationEngineProps {
   goals: Goal[];
@@ -57,6 +58,7 @@ interface GoalRecommendationEngineProps {
     action?: { label: string; onClick: () => void }
   ) => void;
   onCustomizeGoal?: (preset: Partial<Goal>) => void;
+  aiCoachExclusiveGoals?: boolean;
   onClose?: () => void;
 }
 
@@ -69,6 +71,7 @@ export default function GoalRecommendationEngine({
   onBulkAddEvents,
   onAddNotification,
   onCustomizeGoal,
+  aiCoachExclusiveGoals = false,
   onClose
 }: GoalRecommendationEngineProps) {
   const [loading, setLoading] = useState(false);
@@ -145,6 +148,8 @@ export default function GoalRecommendationEngine({
   // Automatically schedule calendar events for an adopted recommendation
   const handleAdoptRecommendation = (rec: GoalRecommendation) => {
     // 1. Create the goal
+    const flowProfile = analyzeUserStudyFlow({ goals, events, availability, energyProfile });
+    const nowIso = new Date().toISOString();
     const newGoalPayload: Omit<Goal, "id" | "completedCount" | "createdAt"> = {
       name: rec.name,
       type: rec.type,
@@ -156,7 +161,15 @@ export default function GoalRecommendationEngine({
       icon: rec.icon || (rec.type === GoalType.STUDY ? "book" : rec.type === GoalType.ROUTINE ? "coffee" : "target"),
       priority: rec.priority,
       energyLevel: rec.energyLevel,
-      subSteps: rec.subSteps
+      subSteps: rec.subSteps,
+      ...(aiCoachExclusiveGoals
+        ? {
+            schedulingMode: "dynamic" as const,
+            dynamicTimingStrategy: buildDefaultDynamicTimingFromFlow(flowProfile),
+            dynamicReason: `AI Coach Recommendation: ${rec.badge || "Matched to study rhythm"}`,
+            lastDynamicAdjustedAt: nowIso
+          }
+        : {})
     };
 
     onAddGoal(newGoalPayload);
@@ -591,7 +604,7 @@ export default function GoalRecommendationEngine({
                         <span>Adopt & Auto-Schedule</span>
                       </button>
 
-                      {onCustomizeGoal && (
+                      {onCustomizeGoal && !aiCoachExclusiveGoals && (
                         <button
                           onClick={() => handleCustomize(rec)}
                           className="py-2.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer"

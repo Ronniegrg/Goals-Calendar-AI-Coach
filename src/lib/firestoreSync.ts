@@ -41,6 +41,7 @@ export interface FirestoreWorkspaceState {
   burnoutLimits?: DailyBurnoutLimits;
   energyProfile?: UserEnergyProfile;
   customTemplates?: any[];
+  aiCoachExclusiveGoals?: boolean;
 }
 
 export interface FirestoreSyncInput extends FirestoreWorkspaceState {
@@ -257,6 +258,7 @@ export async function ensureParentWorkspaceDoc(
     energyProfile?: UserEnergyProfile;
     burnoutLimits?: DailyBurnoutLimits;
     customTemplates?: any[];
+    aiCoachExclusiveGoals?: boolean;
   }
 ): Promise<void> {
   const path = `users/${uid}`;
@@ -278,7 +280,8 @@ export async function ensureParentWorkspaceDoc(
     availability: Array.isArray(meta.availability) ? meta.availability.slice(0, 14) : undefined,
     energyProfile: meta.energyProfile,
     burnoutLimits: meta.burnoutLimits,
-    customTemplates: Array.isArray(meta.customTemplates) ? meta.customTemplates.slice(0, 50) : undefined
+    customTemplates: Array.isArray(meta.customTemplates) ? meta.customTemplates.slice(0, 50) : undefined,
+    aiCoachExclusiveGoals: typeof meta.aiCoachExclusiveGoals === "boolean" ? meta.aiCoachExclusiveGoals : undefined
   });
 
   const hash = JSON.stringify(mutableFields);
@@ -843,6 +846,7 @@ function assembleWorkspaceFromDocs(
     burnoutLimits: userSnapData.burnoutLimits,
     energyProfile: userSnapData.energyProfile,
     customTemplates: Array.isArray(userSnapData.customTemplates) ? userSnapData.customTemplates : undefined,
+    aiCoachExclusiveGoals: typeof userSnapData.aiCoachExclusiveGoals === "boolean" ? userSnapData.aiCoachExclusiveGoals : undefined,
     hasRemoteData: goals.length > 0 || events.length > 0 || coachChatSessions.length > 0
   };
 }
@@ -1034,7 +1038,8 @@ export async function syncWorkspaceToFirestore(
     availability: payload.availability,
     energyProfile: payload.energyProfile,
     burnoutLimits: payload.burnoutLimits,
-    customTemplates: payload.customTemplates
+    customTemplates: payload.customTemplates,
+    aiCoachExclusiveGoals: payload.aiCoachExclusiveGoals
   });
 
   // 2. Track active doc IDs per collection for clean deletion sync

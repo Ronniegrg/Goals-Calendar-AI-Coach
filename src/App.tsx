@@ -228,6 +228,40 @@ export default function App() {
     );
   };
 
+  const [aiCoachExclusiveGoals, setAiCoachExclusiveGoals] = useState<boolean>(() => {
+    return localStorage.getItem("ai_coach_exclusive_goals") === "true";
+  });
+  const aiCoachExclusiveGoalsRef = useRef<boolean>(aiCoachExclusiveGoals);
+  aiCoachExclusiveGoalsRef.current = aiCoachExclusiveGoals;
+  const [settingsInitialSection, setSettingsInitialSection] = useState<
+    "energy" | "autopilot" | "coach" | "calendar" | "notifications" | "appearance" | "data"
+  >("energy");
+
+  const handleOpenCoachSettings = () => {
+    setSettingsInitialSection("coach");
+    setActiveTab("settings");
+  };
+
+  const handleSetAiCoachExclusiveGoals = (enabled: boolean) => {
+    setAiCoachExclusiveGoals(enabled);
+    aiCoachExclusiveGoalsRef.current = enabled;
+    localStorage.setItem("ai_coach_exclusive_goals", enabled ? "true" : "false");
+    syncToCloud(
+      goalsRef.current,
+      eventsRef.current,
+      availabilityRef.current,
+      notificationsRef.current,
+      coachMessagesRef.current
+    );
+    triggerSystemNotification(
+      enabled ? "AI Coach Exclusive Mode Enabled" : "Manual Goal Form Unlocked",
+      enabled
+        ? "AI Coach now manages all new goals, pacing, and study-flow timing. Manual goal creation is locked."
+        : "Manual goal form is now available alongside AI Coach goal creation.",
+      "success"
+    );
+  };
+
   const [autopilotUndoSnapshot, setAutopilotUndoSnapshot] = useState<CalendarEvent[] | null>(null);
   const [autopilotPacing, setAutopilotPacing] = useState<AutopilotPacing>(() => {
     return (localStorage.getItem("ai_autopilot_pacing") as AutopilotPacing) || "balanced";
@@ -615,7 +649,8 @@ export default function App() {
           autopilotPacing: autopilotPacingRef.current,
           burnoutLimits: burnoutLimitsRef.current,
           energyProfile: energyProfileRef.current,
-          customTemplates: payload.customTemplates
+          customTemplates: payload.customTemplates,
+          aiCoachExclusiveGoals: aiCoachExclusiveGoalsRef.current
         });
         firestoreOk = true;
       } catch (fsErr: any) {
@@ -721,7 +756,8 @@ export default function App() {
       activeCoachChatId: activeCoachChatIdRef.current,
       userEmail,
       coachPersona: activePersona,
-      customTemplates: localTemplates
+      customTemplates: localTemplates,
+      aiCoachExclusiveGoals: aiCoachExclusiveGoalsRef.current
     };
 
     pendingSyncDataRef.current = payload;
@@ -791,6 +827,11 @@ export default function App() {
         if (data.coachPersona) {
           setCoachPersona(data.coachPersona);
           localStorage.setItem("coach_persona", data.coachPersona);
+        }
+        if (typeof data.aiCoachExclusiveGoals === "boolean" && !(hasLocalData && localLastUpdated > cloudLastSynced)) {
+          setAiCoachExclusiveGoals(data.aiCoachExclusiveGoals);
+          aiCoachExclusiveGoalsRef.current = data.aiCoachExclusiveGoals;
+          localStorage.setItem("ai_coach_exclusive_goals", data.aiCoachExclusiveGoals ? "true" : "false");
         }
 
         // Clean legacy default goals from cloud data as well
@@ -1051,6 +1092,11 @@ export default function App() {
         if (remote.customTemplates && remote.customTemplates.length > 0) {
           localStorage.setItem("focus_timer_custom_templates_v2", JSON.stringify(remote.customTemplates));
         }
+        if (typeof remote.aiCoachExclusiveGoals === "boolean") {
+          setAiCoachExclusiveGoals(remote.aiCoachExclusiveGoals);
+          aiCoachExclusiveGoalsRef.current = remote.aiCoachExclusiveGoals;
+          localStorage.setItem("ai_coach_exclusive_goals", remote.aiCoachExclusiveGoals ? "true" : "false");
+        }
 
         try {
           localStorage.setItem("cached_goals", JSON.stringify(finalGoals));
@@ -1080,7 +1126,11 @@ export default function App() {
             autopilotPacing: remote.autopilotPacing || autopilotPacingRef.current,
             burnoutLimits: remote.burnoutLimits || burnoutLimitsRef.current,
             energyProfile: effectiveProfile,
-            customTemplates: remote.customTemplates
+            customTemplates: remote.customTemplates,
+            aiCoachExclusiveGoals:
+              typeof remote.aiCoachExclusiveGoals === "boolean"
+                ? remote.aiCoachExclusiveGoals
+                : aiCoachExclusiveGoalsRef.current
           });
         }
         setLastSynced(new Date().toLocaleTimeString());
@@ -1168,7 +1218,8 @@ export default function App() {
             availability: availabilityRef.current,
             energyProfile: energyProfileRef.current,
             burnoutLimits: burnoutLimitsRef.current,
-            customTemplates: localTemplates
+            customTemplates: localTemplates,
+            aiCoachExclusiveGoals: aiCoachExclusiveGoalsRef.current
           });
 
           // Migrate current workspace (including study images) into Firestore
@@ -1195,7 +1246,8 @@ export default function App() {
             autopilotPacing: autopilotPacingRef.current,
             burnoutLimits: burnoutLimitsRef.current,
             energyProfile: energyProfileRef.current,
-            customTemplates: localTemplates
+            customTemplates: localTemplates,
+            aiCoachExclusiveGoals: aiCoachExclusiveGoalsRef.current
           });
         }
         setLastSynced(new Date().toLocaleTimeString());
@@ -1674,13 +1726,22 @@ export default function App() {
         const cleanUrl = window.location.origin + window.location.pathname;
         window.history.replaceState({}, document.title, cleanUrl);
       } else if (action === "add_goal") {
-        setActiveTab("calendar");
-        (window as any)._autoAddGoal = true;
-        triggerSystemNotification(
-          "Create Goal Flow Active",
-          "Preparing workspace form to register your new physical/intellectual calendar goal.",
-          "sync"
-        );
+        if (aiCoachExclusiveGoalsRef.current) {
+          setActiveTab("goals");
+          triggerSystemNotification(
+            "AI Coach Mode Active",
+            "Manual goal creation is locked. Pitch your new goal to the AI Coach to approve and schedule it.",
+            "sync"
+          );
+        } else {
+          setActiveTab("calendar");
+          (window as any)._autoAddGoal = true;
+          triggerSystemNotification(
+            "Create Goal Flow Active",
+            "Preparing workspace form to register your new physical/intellectual calendar goal.",
+            "sync"
+          );
+        }
         // Scrub action params gracefully
         const cleanUrl = window.location.origin + window.location.pathname;
         window.history.replaceState({}, document.title, cleanUrl);
@@ -2323,11 +2384,13 @@ export default function App() {
     options?: { savedStepKeys?: string[]; sessionStartedAt?: number }
   ) => {
     queueMicrotask(() => {
-      let targetGoal = goalId ? goals.find(item => item.id === goalId) : undefined;
+      const currentGoals = goalsRef.current;
+      const currentEvents = eventsRef.current;
+      let targetGoal = goalId ? currentGoals.find(item => item.id === goalId) : undefined;
       let targetEvt: CalendarEvent | undefined;
 
       if (eventId) {
-        targetEvt = events.find(e => e.id === eventId);
+        targetEvt = currentEvents.find(e => e.id === eventId);
       }
 
       const todayStr = new Date().toDateString();
@@ -2336,14 +2399,14 @@ export default function App() {
 
       if (!targetEvt && targetGoal) {
         // 1. Check today's uncompleted events for this goal
-        targetEvt = events.find(e => 
+        targetEvt = currentEvents.find(e => 
           !e.completed && 
           (e.goalId === targetGoal!.id || (e.title && targetGoal!.name && e.title.toLowerCase().includes(targetGoal!.name.toLowerCase()))) &&
           new Date(e.start).toDateString() === todayStr
         );
         // 2. If not scheduled today, check the chronologically earliest upcoming uncompleted session
         if (!targetEvt) {
-          const sortedAll = [...events].sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+          const sortedAll = [...currentEvents].sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
           targetEvt = sortedAll.find(e =>
             !e.completed &&
             (e.goalId === targetGoal!.id || (e.title && targetGoal!.name && (
@@ -2356,14 +2419,14 @@ export default function App() {
 
       // If targetEvt not found yet, search today's uncompleted events by sessionTitle, then earliest upcoming
       if (!targetEvt && cleanTitle) {
-        targetEvt = events.find(e => {
+        targetEvt = currentEvents.find(e => {
           if (e.completed) return false;
           if (new Date(e.start).toDateString() !== todayStr) return false;
           const eClean = clean(e.title);
           return eClean === cleanTitle || eClean.includes(cleanTitle) || cleanTitle.includes(eClean);
         });
         if (!targetEvt) {
-          const sortedAll = [...events].sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+          const sortedAll = [...currentEvents].sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
           targetEvt = sortedAll.find(e => {
             if (e.completed) return false;
             const eClean = clean(e.title);
@@ -2373,14 +2436,14 @@ export default function App() {
       }
 
       if (!targetGoal && targetEvt) {
-        targetGoal = goals.find(g => 
+        targetGoal = currentGoals.find(g => 
           (targetEvt!.goalId && g.id === targetEvt!.goalId) ||
           (targetEvt!.title && g.name && targetEvt!.title.toLowerCase().includes(g.name.toLowerCase()))
         );
       }
 
       if (!targetGoal && cleanTitle) {
-        targetGoal = goals.find(g => clean(g.name) === cleanTitle || clean(g.name).includes(cleanTitle) || cleanTitle.includes(clean(g.name)));
+        targetGoal = currentGoals.find(g => clean(g.name) === cleanTitle || clean(g.name).includes(cleanTitle) || cleanTitle.includes(clean(g.name)));
       }
 
       // Record target event in notifiedIds so pre-session alert won't fire for it
@@ -2393,19 +2456,64 @@ export default function App() {
         } catch {}
       }
 
-      let nextEvents = [...events];
+      // When finishing a study session (timer or HUD), remove any old step carryover preview notes
+      // that were NOT newly added or updated during this session.
+      const shouldClearCarryoverNotes = options !== undefined;
+      const savedStepKeysSet = new Set(options?.savedStepKeys || []);
+      const isStepSavedThisSession = (step: { id?: string; title?: string }) => {
+        if (step.id && savedStepKeysSet.has(step.id)) return true;
+        const normTitle = step.title?.trim().toLowerCase();
+        if (normTitle && savedStepKeysSet.has(`title:${normTitle}`)) return true;
+        return false;
+      };
+      const stripUnupdatedStepNotes = <T extends { id?: string; title?: string; carryoverNote?: string; carryoverNoteDate?: string }>(
+        steps?: T[]
+      ): T[] | undefined => {
+        if (!steps) return undefined;
+        return steps.map(step => {
+          if (!step.carryoverNote) return step;
+          if (isStepSavedThisSession(step)) return step;
+          return {
+            ...step,
+            carryoverNote: undefined,
+            carryoverNoteDate: undefined
+          };
+        });
+      };
+
+      const belongsToTargetGoal = (evt: CalendarEvent) => {
+        if (!targetGoal) return false;
+        if (evt.goalId && evt.goalId === targetGoal.id) return true;
+        if (!evt.goalId && evt.title && targetGoal.name) {
+          const evtClean = clean(evt.title);
+          const goalClean = clean(targetGoal.name);
+          return evtClean === goalClean || evtClean.includes(goalClean) || goalClean.includes(evtClean);
+        }
+        return false;
+      };
+
+      let nextEvents = [...currentEvents];
       let shouldIncrementGoalCount = false;
       const trimmedNote = note && note.trim() ? note.trim() : "";
 
       if (targetEvt) {
         const wasCompleted = targetEvt.completed;
-        nextEvents = events.map(evt => {
+        nextEvents = currentEvents.map(evt => {
           if (evt.id === targetEvt!.id) {
             return {
               ...evt,
               completed: true,
               goalId: targetGoal ? targetGoal.id : evt.goalId,
-              completionNote: trimmedNote || undefined
+              completionNote: trimmedNote || undefined,
+              ...(shouldClearCarryoverNotes && evt.subtasks ? { subtasks: stripUnupdatedStepNotes(evt.subtasks) } : {}),
+              ...(shouldClearCarryoverNotes && evt.subSteps ? { subSteps: stripUnupdatedStepNotes(evt.subSteps) } : {})
+            };
+          }
+          if (shouldClearCarryoverNotes && !evt.completed && belongsToTargetGoal(evt)) {
+            return {
+              ...evt,
+              ...(evt.subtasks ? { subtasks: stripUnupdatedStepNotes(evt.subtasks) } : {}),
+              ...(evt.subSteps ? { subSteps: stripUnupdatedStepNotes(evt.subSteps) } : {})
             };
           }
           return evt;
@@ -2418,6 +2526,8 @@ export default function App() {
         // Create new completed event record for today
         const now = new Date();
         const end = new Date(now.getTime() + (targetGoal.durationMinutes || 30) * 60000);
+        const strippedGoalSubtasks = shouldClearCarryoverNotes ? stripUnupdatedStepNotes(targetGoal.subtasks) : targetGoal.subtasks;
+        const strippedGoalSubSteps = shouldClearCarryoverNotes ? stripUnupdatedStepNotes(targetGoal.subSteps) : targetGoal.subSteps;
         const newEvt: CalendarEvent = {
           id: `e_${Date.now()}`,
           title: targetGoal.name,
@@ -2426,21 +2536,37 @@ export default function App() {
           type: targetGoal.type || "study",
           completed: true,
           goalId: targetGoal.id,
-          completionNote: trimmedNote || undefined
+          completionNote: trimmedNote || undefined,
+          ...(strippedGoalSubtasks ? { subtasks: strippedGoalSubtasks } : {}),
+          ...(strippedGoalSubSteps ? { subSteps: strippedGoalSubSteps } : {})
         };
-        nextEvents = [newEvt, ...events];
+        const mappedExisting = shouldClearCarryoverNotes
+          ? currentEvents.map(evt => {
+              if (!evt.completed && belongsToTargetGoal(evt)) {
+                return {
+                  ...evt,
+                  ...(evt.subtasks ? { subtasks: stripUnupdatedStepNotes(evt.subtasks) } : {}),
+                  ...(evt.subSteps ? { subSteps: stripUnupdatedStepNotes(evt.subSteps) } : {})
+                };
+              }
+              return evt;
+            })
+          : currentEvents;
+        nextEvents = [newEvt, ...mappedExisting];
         shouldIncrementGoalCount = true;
       }
 
-      let nextGoals = [...goals];
+      let nextGoals = [...currentGoals];
       if (targetGoal) {
-        nextGoals = goals.map(g => {
+        nextGoals = currentGoals.map(g => {
           if (g.id === targetGoal!.id) {
             return {
               ...g,
               completedCount: shouldIncrementGoalCount ? g.completedCount + 1 : g.completedCount,
               lastSessionNote: undefined,
-              lastSessionNoteDate: undefined
+              lastSessionNoteDate: undefined,
+              ...(shouldClearCarryoverNotes && g.subtasks ? { subtasks: stripUnupdatedStepNotes(g.subtasks) } : {}),
+              ...(shouldClearCarryoverNotes && g.subSteps ? { subSteps: stripUnupdatedStepNotes(g.subSteps) } : {})
             };
           }
           return g;
@@ -2612,6 +2738,19 @@ export default function App() {
 
   // D. Create custom Goal Object
   const handleAddGoal = (newGoalRaw: Omit<Goal, "id" | "completedCount" | "createdAt">) => {
+    const isCoachAuthorized =
+      newGoalRaw.schedulingMode === "dynamic" &&
+      (Boolean(newGoalRaw.dynamicReason) || Boolean(newGoalRaw.dynamicTimingStrategy));
+    if (aiCoachExclusiveGoalsRef.current && !isCoachAuthorized) {
+      triggerSystemNotification(
+        "Manual Goal Creation Locked",
+        "AI Coach Mode is turned ON in Settings. Discuss new goals with the AI Coach to approve them, or turn off AI Coach Mode in Settings.",
+        "warning",
+        { label: "Open Settings", onClick: handleOpenCoachSettings }
+      );
+      return;
+    }
+
     const newGoal: Goal = {
       ...newGoalRaw,
       id: `g_${Date.now()}`,
@@ -3945,6 +4084,9 @@ export default function App() {
               onNotify={triggerSystemNotification}
               onScheduleGoal={handleAutoScheduleGoal}
               onAutoScheduleAllGoals={handleAutoScheduleAllGoals}
+              aiCoachExclusiveGoals={aiCoachExclusiveGoals}
+              onOpenAiCoachSettings={handleOpenCoachSettings}
+              onSwitchToGoalsTab={() => setActiveTab("goals")}
             />
           </div>
         )}
@@ -3985,6 +4127,8 @@ export default function App() {
                 manual: true
               })
             }
+            aiCoachExclusiveGoals={aiCoachExclusiveGoals}
+            onOpenAiCoachSettings={handleOpenCoachSettings}
           />
         )}
 
@@ -4076,6 +4220,7 @@ export default function App() {
             }}
             externalPrompt={coachSeedQuery || undefined}
             onClearExternalPrompt={() => setCoachSeedQuery(null)}
+            aiCoachExclusiveGoals={aiCoachExclusiveGoals}
           />
         )}
 
@@ -4106,6 +4251,9 @@ export default function App() {
               localStorage.setItem("coach_persona", p);
               syncToCloud(goals, events, availability, notifications, coachMessages, p);
             }}
+            aiCoachExclusiveGoals={aiCoachExclusiveGoals}
+            onChangeAiCoachExclusiveGoals={handleSetAiCoachExclusiveGoals}
+            initialSection={settingsInitialSection}
             themeMode={themeMode}
             onChangeThemeMode={setThemeMode}
             resolvedTheme={resolvedTheme}
@@ -4208,6 +4356,7 @@ export default function App() {
         onClearExternalPrompt={() => setCoachSeedQuery(null)}
         onNavigateToCalendar={handleNavigateToCalendar}
         onNavigateToGoals={() => setActiveTab("goals")}
+        aiCoachExclusiveGoals={aiCoachExclusiveGoals}
       />
 
       {/* Persistent Global Focus Session Countdown Timer Modal & Floating Mini Bar */}

@@ -48,6 +48,7 @@ export interface FloatingAIChatWidgetProps {
   onClearExternalPrompt?: () => void;
   onNavigateToCalendar?: (targetDate?: Date, eventId?: string) => void;
   onNavigateToGoals?: () => void;
+  aiCoachExclusiveGoals?: boolean;
 }
 
 export default function FloatingAIChatWidget({
@@ -79,7 +80,8 @@ export default function FloatingAIChatWidget({
   externalPrompt,
   onClearExternalPrompt,
   onNavigateToCalendar,
-  onNavigateToGoals
+  onNavigateToGoals,
+  aiCoachExclusiveGoals = false
 }: FloatingAIChatWidgetProps) {
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [hasUnreadAlert, setHasUnreadAlert] = useState<boolean>(false);
@@ -230,6 +232,7 @@ export default function FloatingAIChatWidget({
                 isExpanded={isExpanded}
                 onToggleExpand={() => setIsExpanded(prev => !prev)}
                 onCloseFloating={onClose}
+                aiCoachExclusiveGoals={aiCoachExclusiveGoals}
               />
             </div>
           </div>

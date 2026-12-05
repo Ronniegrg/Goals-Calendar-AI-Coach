@@ -48,6 +48,7 @@ import {
   DigestAdjustmentParams
 } from "../types";
 import GoalRecommendationEngine from "./GoalRecommendationEngine";
+import { analyzeUserStudyFlow, buildDefaultDynamicTimingFromFlow } from "../lib/studyFlow";
 import {
   applyAdjustmentForNextWeek,
   getNextWeekRange,
@@ -336,6 +337,7 @@ interface AICoachProps {
   isExpanded?: boolean;
   onToggleExpand?: () => void;
   onCloseFloating?: () => void;
+  aiCoachExclusiveGoals?: boolean;
 }
 
 interface DigestData {
@@ -384,7 +386,8 @@ export default function AICoach({
   isFloatingMode = false,
   isExpanded = false,
   onToggleExpand,
-  onCloseFloating
+  onCloseFloating,
+  aiCoachExclusiveGoals = false
 }: AICoachProps) {
   const [activeSubTab, setActiveSubTab] = useState<"chat" | "digest" | "energy" | "recommendations">("chat");
   const [appliedGoalActions, setAppliedGoalActions] = useState<Record<string, boolean>>({});
@@ -470,6 +473,14 @@ export default function AICoach({
         g.timePreference === "night" ? TimePreference.NIGHT :
         TimePreference.ANY;
 
+      const flowProfile = analyzeUserStudyFlow({
+        goals,
+        events,
+        availability,
+        energyProfile: userEnergyProfile
+      });
+      const nowIso = new Date().toISOString();
+
       onAddGoal({
         name: g.name || "New Goal",
         type: typeEnum,
@@ -478,7 +489,11 @@ export default function AICoach({
         durationMinutes: Number(g.durationMinutes) || 45,
         timePreference: timePrefEnum,
         color: g.color || "indigo",
-        icon: g.icon || "code"
+        icon: g.icon || "code",
+        schedulingMode: "dynamic",
+        dynamicTimingStrategy: buildDefaultDynamicTimingFromFlow(flowProfile),
+        dynamicReason: "Approved & created by AI Coach conversation",
+        lastDynamicAdjustedAt: nowIso
       });
       if (onAddNotification) {
         onAddNotification(
@@ -2157,6 +2172,7 @@ export default function AICoach({
             onAddGoal={onAddGoal}
             onBulkAddEvents={onBulkAddEvents}
             onAddNotification={onAddNotification}
+            aiCoachExclusiveGoals={aiCoachExclusiveGoals}
           />
         </div>
       )}

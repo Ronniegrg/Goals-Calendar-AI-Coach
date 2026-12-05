@@ -44,6 +44,7 @@ import {
   finishFocusTimer, 
   updateActiveTimerSubSteps,
   setActiveTimerDuration,
+  jumpFocusTimerToStep,
   getActiveTimerSnapshot, 
   ActiveTimerData,
   playPhaseEndChime 
@@ -648,7 +649,32 @@ export default function ActiveExecutionHUD({
   const hasTimingOnSteps = activeEnabledSubtasks.some(t => typeof t.durationMinutes === "number" && t.durationMinutes > 0);
 
   const hudSessionSavedStepKeysRef = React.useRef<Set<string>>(new Set());
+  const briefingSavedStepKeysRef = React.useRef<Record<string, string[]>>({});
   const hudStudyStartRef = React.useRef<number>(Date.now());
+
+  const recordStepNoteSavedForSession = (goalId: string | undefined, stepId: string, stepTitle: string, isSaved: boolean) => {
+    const normTitleKey = stepTitle.trim() ? `title:${stepTitle.trim().toLowerCase()}` : "";
+    if (!goalId || goalId === effectiveGoal?.id) {
+      if (isSaved) {
+        hudSessionSavedStepKeysRef.current.add(stepId);
+        if (normTitleKey) hudSessionSavedStepKeysRef.current.add(normTitleKey);
+      } else {
+        hudSessionSavedStepKeysRef.current.delete(stepId);
+        if (normTitleKey) hudSessionSavedStepKeysRef.current.delete(normTitleKey);
+      }
+    }
+    if (goalId) {
+      const existing = new Set(briefingSavedStepKeysRef.current[goalId] || []);
+      if (isSaved) {
+        existing.add(stepId);
+        if (normTitleKey) existing.add(normTitleKey);
+      } else {
+        existing.delete(stepId);
+        if (normTitleKey) existing.delete(normTitleKey);
+      }
+      briefingSavedStepKeysRef.current[goalId] = Array.from(existing);
+    }
+  };
 
   useEffect(() => {
     hudSessionSavedStepKeysRef.current = new Set();
@@ -710,12 +736,24 @@ export default function ActiveExecutionHUD({
     setEditingSubtaskNoteText("");
   };
 
+  const [hudStepDonePrompt, setHudStepDonePrompt] = useState<{
+    stepId: string;
+    stepTitle: string;
+    stepIndex: number;
+    existingCarryoverNote?: string;
+    nextStepId: string | null;
+    nextStepTitle?: string;
+    isLastStep: boolean;
+    wasRunning: boolean;
+  } | null>(null);
+  const [hudStepDoneNoteDraft, setHudStepDoneNoteDraft] = useState<string>("");
+
   const handleToggleSubtask = (taskId: string) => {
     const target = activeSubtasks.find(t => t.id === taskId);
     const willBeCompleted = target ? !target.completed : false;
     const updated = activeSubtasks.map(t => t.id === taskId ? { ...t, completed: !t.completed } : t);
     persistSubtasks(updated);
-    if (willBeCompleted) {
+    if (willBeCompleted && target) {
       try {
         const soundPref = localStorage.getItem("focus_timer_sound_enabled_v2");
         const phasePref = localStorage.getItem("focus_timer_phase_sound_enabled_v2");
@@ -727,6 +765,70 @@ export default function ActiveExecutionHUD({
           playPhaseEndChime(vol);
         }
       } catch {}
+
+      const completedIdx = activeEnabledSubtasks.findIndex(t => t.id === taskId);
+      const nextStep = completedIdx >= 0 && completedIdx + 1 < activeEnabledSubtasks.length
+        ? activeEnabledSubtasks[completedIdx + 1]
+        : null;
+      const wasRunning = Boolean(activeTimer?.isRunning);
+      if (wasRunning) {
+        pauseFocusTimer();
+      }
+      setHudStepDoneNoteDraft("");
+      setHudStepDonePrompt({
+        stepId: target.id,
+        stepTitle: target.title,
+        stepIndex: completedIdx >= 0 ? completedIdx : 0,
+        existingCarryoverNote: target.carryoverNote,
+        nextStepId: nextStep?.id || null,
+        nextStepTitle: nextStep?.title,
+        isLastStep: !nextStep,
+        wasRunning
+      });
+    }
+  };
+
+  const handleConfirmHudStepDone = (saveNewNote: boolean) => {
+    if (!hudStepDonePrompt) return;
+    const prompt = hudStepDonePrompt;
+    const trimmed = saveNewNote ? hudStepDoneNoteDraft.trim() : "";
+    const normTitleKey = prompt.stepTitle.trim() ? `title:${prompt.stepTitle.trim().toLowerCase()}` : "";
+
+    if (trimmed) {
+      handleSaveSubtaskCarryoverNote(prompt.stepId, trimmed);
+    } else if (prompt.existingCarryoverNote) {
+      const alreadySavedThisSession =
+        hudSessionSavedStepKeysRef.current.has(prompt.stepId) ||
+        (normTitleKey ? hudSessionSavedStepKeysRef.current.has(normTitleKey) : false);
+      if (!alreadySavedThisSession) {
+        handleSaveSubtaskCarryoverNote(prompt.stepId, "");
+      }
+    }
+
+    setHudStepDonePrompt(null);
+    setHudStepDoneNoteDraft("");
+
+    if (!prompt.isLastStep && prompt.nextStepId) {
+      if (activeTimer) {
+        jumpFocusTimerToStep(prompt.nextStepId, prompt.wasRunning);
+      }
+      return;
+    }
+
+    if (prompt.isLastStep && (activeTimer || (effectiveEvent && !effectiveEvent.completed))) {
+      handleFinishSession();
+    } else if (prompt.wasRunning && activeTimer) {
+      resumeFocusTimer();
+    }
+  };
+
+  const handleDismissHudStepDone = () => {
+    if (!hudStepDonePrompt) return;
+    const wasRunning = hudStepDonePrompt.wasRunning;
+    setHudStepDonePrompt(null);
+    setHudStepDoneNoteDraft("");
+    if (wasRunning && activeTimer) {
+      resumeFocusTimer();
     }
   };
 
@@ -764,6 +866,19 @@ export default function ActiveExecutionHUD({
       } : {})
     };
     const nextList = [...activeSubtasks, newTask];
+    if (trimmedNote) {
+      recordStepNoteSavedForSession(effectiveGoal?.id, newTask.id, resolvedTitle, true);
+      try {
+        window.dispatchEvent(new CustomEvent("focus_timer_step_note_saved", {
+          detail: {
+            goalId: effectiveGoal?.id,
+            stepId: newTask.id,
+            stepTitle: resolvedTitle,
+            saved: true
+          }
+        }));
+      } catch {}
+    }
     setNewSubtaskTitle("");
     setNewSubtaskIsTester(false);
     setNewSubtaskCarryoverNote("");
@@ -1040,16 +1155,26 @@ export default function ActiveExecutionHUD({
       }
     } catch {}
 
+    const targetGoalId = g?.id || matchedEvt?.goalId;
+    const initialSavedStepKeys = Array.from(new Set([
+      ...((!targetGoalId || targetGoalId === effectiveGoal?.id) ? Array.from(hudSessionSavedStepKeysRef.current) : []),
+      ...(targetGoalId ? (briefingSavedStepKeysRef.current[targetGoalId] || []) : [])
+    ]));
+    if (targetGoalId) {
+      delete briefingSavedStepKeysRef.current[targetGoalId];
+    }
+
     triggerFocusTimer({
       title,
       duration,
       eventId: matchedEvt?.id,
-      goalId: g?.id || matchedEvt?.goalId,
+      goalId: targetGoalId,
       category: g?.category || matchedEvt?.type,
       color: g?.color || "#6366f1",
       previousSessionNote: noteOverride,
       subSteps: subStepsToPass,
       initialStepId,
+      initialSavedStepKeys,
       autoStart: true,
       openModal: false
     });
@@ -1180,6 +1305,14 @@ export default function ActiveExecutionHUD({
             carryoverNoteDate: s.carryoverNoteDate
           })) : undefined));
 
+      const initialSavedStepKeys = Array.from(new Set([
+        ...Array.from(hudSessionSavedStepKeysRef.current),
+        ...(effectiveGoal?.id ? (briefingSavedStepKeysRef.current[effectiveGoal.id] || []) : [])
+      ]));
+      if (effectiveGoal?.id) {
+        delete briefingSavedStepKeysRef.current[effectiveGoal.id];
+      }
+
       triggerFocusTimer({
         title: primaryTitle,
         duration: totalSessionMinutes,
@@ -1188,6 +1321,7 @@ export default function ActiveExecutionHUD({
         category: primaryCategory,
         color: primaryColor,
         subSteps: stepsToPass,
+        initialSavedStepKeys,
         openModal: true
       });
     }
@@ -1310,9 +1444,117 @@ export default function ActiveExecutionHUD({
   const primaryColor = activeTimer?.color || effectiveGoal?.color || userSelectedGoal?.color || "#6366f1";
   const primaryCategory = activeTimer?.category || effectiveGoal?.category || userSelectedGoal?.category || effectiveEvent?.type;
 
+  const hudStepDonePromptModal = hudStepDonePrompt ? (
+    <div
+      id="hud_step_done_prompt_backdrop"
+      className="fixed inset-0 z-[120] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="hud_step_done_title"
+        className="w-full max-w-md rounded-2xl bg-white dark:bg-[#121624] border border-slate-200 dark:border-indigo-500/35 shadow-2xl p-5 space-y-4 text-slate-900 dark:text-white"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 text-emerald-500">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                Step {hudStepDonePrompt.stepIndex + 1} Done
+              </p>
+              <h3 id="hud_step_done_title" className="text-sm font-extrabold truncate">
+                {hudStepDonePrompt.stepTitle}
+              </h3>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleDismissHudStepDone}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+            aria-label="Close popup"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {hudStepDonePrompt.existingCarryoverNote && (
+          <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-xs space-y-0.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              Previous Note Reviewed
+            </p>
+            <p className="italic text-amber-900 dark:text-amber-100/90 break-words">
+              "{hudStepDonePrompt.existingCarryoverNote}"
+            </p>
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+            <StickyNote className="w-3.5 h-3.5 text-amber-500" />
+            <span>Add a new note for next time on "{hudStepDonePrompt.stepTitle}"</span>
+          </label>
+          <textarea
+            rows={3}
+            autoFocus
+            value={hudStepDoneNoteDraft}
+            onChange={(e) => setHudStepDoneNoteDraft(e.target.value)}
+            placeholder={`Optional: where to pick up next time for Step ${hudStepDonePrompt.stepIndex + 1}...`}
+            className="w-full text-xs p-2.5 rounded-xl bg-slate-50 dark:bg-black/40 border border-slate-200 dark:border-white/15 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+          />
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Leave empty if you don&apos;t need a note for next time and want to move straight on.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          {hudStepDoneNoteDraft.trim() ? (
+            <>
+              <button
+                type="button"
+                onClick={() => handleConfirmHudStepDone(false)}
+                className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-white/15 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+              >
+                {hudStepDonePrompt.isLastStep ? "Skip Note & Finish" : "Skip Note & Next Step"}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmHudStepDone(true)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white shadow-sm flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>
+                  {hudStepDonePrompt.isLastStep
+                    ? (activeTimer || (effectiveEvent && !effectiveEvent.completed) ? "Save Note & Finish Session" : "Save Note & Done")
+                    : "Save Note & Go to Next Step"}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleConfirmHudStepDone(false)}
+              className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <span>
+                {hudStepDonePrompt.isLastStep
+                  ? (activeTimer || (effectiveEvent && !effectiveEvent.completed) ? "Finish Session" : "Done")
+                  : `Go to Next Step${hudStepDonePrompt.nextStepTitle ? `: ${hudStepDonePrompt.nextStepTitle}` : ""}`}
+              </span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   if (isCompact) {
     return (
       <>
+        {hudStepDonePromptModal}
         {briefingTarget && (
           <GoalStartBriefingModal
             isOpen={Boolean(briefingTarget)}
@@ -1337,6 +1579,7 @@ export default function ActiveExecutionHUD({
               const gObj = goals.find(item => item.id === goalId);
               if (!gObj || !onEditGoal) return;
               const trimmed = updatedNote.trim();
+              recordStepNoteSavedForSession(goalId, stepId, stepTitle, Boolean(trimmed));
               const nowIso = new Date().toISOString();
               const normTitle = stepTitle.trim().toLowerCase();
               const matches = (s: { id: string; title: string }) =>
@@ -2063,17 +2306,28 @@ export default function ActiveExecutionHUD({
                         "{ns.carryoverNote}"
                       </p>
                     </div>
-                    {isStepActive(ns) && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isStepActive(ns) && (
+                        <button
+                          type="button"
+                          onClick={() => executeStartStudying(effectiveGoal || undefined, effectiveEvent, undefined, ns.id)}
+                          className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold flex items-center gap-0.5 cursor-pointer shrink-0"
+                          title={`Start study timer at Step ${ns.stepIndex}`}
+                        >
+                          <span>Start Here</span>
+                          <ArrowRight className="w-2.5 h-2.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => executeStartStudying(effectiveGoal || undefined, effectiveEvent, undefined, ns.id)}
-                        className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold flex items-center gap-0.5 cursor-pointer shrink-0"
-                        title={`Start study timer at Step ${ns.stepIndex}`}
+                        onClick={() => handleSaveSubtaskCarryoverNote(ns.id, "")}
+                        className="p-1 rounded-md text-amber-700/70 dark:text-amber-300/70 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                        title="Remove preview note"
+                        aria-label={`Remove preview note for ${ns.title}`}
                       >
-                        <span>Start Here</span>
-                        <ArrowRight className="w-2.5 h-2.5" />
+                        <X className="w-3 h-3" />
                       </button>
-                    )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -3029,6 +3283,7 @@ export default function ActiveExecutionHUD({
             const gObj = goals.find(item => item.id === goalId);
             if (!gObj || !onEditGoal) return;
             const trimmed = updatedNote.trim();
+            recordStepNoteSavedForSession(goalId, stepId, stepTitle, Boolean(trimmed));
             const nowIso = new Date().toISOString();
             const normTitle = stepTitle.trim().toLowerCase();
             const matches = (s: { id: string; title: string }) =>
@@ -3046,6 +3301,7 @@ export default function ActiveExecutionHUD({
           }}
         />
       )}
+      {hudStepDonePromptModal}
     </div>
   );
 }

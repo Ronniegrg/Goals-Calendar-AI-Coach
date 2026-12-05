@@ -16,6 +16,7 @@
         "energyProfile": { "type": "object" },
         "burnoutLimits": { "type": "object" },
         "customTemplates": { "type": "array" },
+        "aiCoachExclusiveGoals": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

@@ -28,7 +28,9 @@ import {
   Laptop,
   Trophy,
   BookOpen,
-  FileText
+  FileText,
+  Lock,
+  Unlock
 } from "lucide-react";
 import { 
   Goal, 
@@ -58,6 +60,9 @@ export interface SettingsViewProps {
   onChangeBurnoutLimits: (limits: DailyBurnoutLimits) => void;
   coachPersona: "mentor" | "drill" | "data";
   onChangeCoachPersona: (persona: "mentor" | "drill" | "data") => void;
+  aiCoachExclusiveGoals: boolean;
+  onChangeAiCoachExclusiveGoals: (enabled: boolean) => void;
+  initialSection?: SettingsSection;
   themeMode: "auto" | "dark" | "light";
   onChangeThemeMode: (theme: "auto" | "dark" | "light") => void;
   resolvedTheme: "dark" | "light";
@@ -98,6 +103,9 @@ export default function SettingsView({
   onChangeBurnoutLimits,
   coachPersona,
   onChangeCoachPersona,
+  aiCoachExclusiveGoals,
+  onChangeAiCoachExclusiveGoals,
+  initialSection,
   themeMode,
   onChangeThemeMode,
   resolvedTheme,
@@ -117,8 +125,14 @@ export default function SettingsView({
   onNavigateToCalendar,
   onNavigateToGoals
 }: SettingsViewProps) {
-  const [activeSection, setActiveSection] = useState<SettingsSection>("energy");
+  const [activeSection, setActiveSection] = useState<SettingsSection>(initialSection || "energy");
   const [showSyncModal, setShowSyncModal] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialSection) {
+      setActiveSection(initialSection);
+    }
+  }, [initialSection]);
 
   // Local settings state with instant localStorage backup
   const [soundAlerts, setSoundAlerts] = useState<boolean>(() => {
@@ -269,7 +283,8 @@ export default function SettingsView({
         autopilotMode,
         autopilotPacing,
         burnoutLimits,
-        coachPersona
+        coachPersona,
+        aiCoachExclusiveGoals
       };
       const jsonStr = JSON.stringify(payload, null, 2);
       const blob = new Blob([jsonStr], { type: "application/json" });
@@ -330,7 +345,14 @@ export default function SettingsView({
   const navItems: { id: SettingsSection; label: string; icon: React.ReactNode; desc: string }[] = [
     { id: "energy", label: "Bio-Energy & Circadian", icon: <Brain className="w-4 h-4 text-purple-400" />, desc: "Chronotype, Slump Shield, peak focus windows" },
     { id: "autopilot", label: "Autopilot & Pacing", icon: <Zap className="w-4 h-4 text-amber-400" />, desc: "Autonomous rescheduling, burnout thresholds" },
-    { id: "coach", label: "AI Coach & Sentinel", icon: <Bot className="w-4 h-4 text-indigo-400" />, desc: "Persona tone, proactive goal alerts" },
+    {
+      id: "coach",
+      label: "AI Coach & Sentinel",
+      icon: <Bot className="w-4 h-4 text-indigo-400" />,
+      desc: aiCoachExclusiveGoals
+        ? "AI Coach Exclusive ON, persona, alerts"
+        : "Goal mode switch, persona, alerts"
+    },
     { id: "calendar", label: "Sync & Feeds", icon: <Calendar className="w-4 h-4 text-blue-400" />, desc: "Google Calendar, Apple iCal, feed exports" },
     { id: "notifications", label: "Alerts & Timer", icon: <Bell className="w-4 h-4 text-emerald-400" />, desc: "Lead time, sounds, Sunday report prompt" },
     { id: "appearance", label: "Appearance & Theme", icon: <Sun className="w-4 h-4 text-yellow-400" />, desc: "Dark mode, daylight auto-switch" },
@@ -693,11 +715,102 @@ export default function SettingsView({
               <div className="border-b border-slate-200 dark:border-white/10 pb-4">
                 <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                   <Bot className="w-5 h-5 text-indigo-500" />
-                  <span>AI Coach & Sentinel Personality</span>
+                  <span>AI Coach & Sentinel Control</span>
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                  Tailor the communication style of Gemini Live coaching advice, task reminders, and the Proactive Sentinel banner.
+                  Control whether AI Coach has exclusive authority over goal creation and scheduling, plus coaching personality and alert timing.
                 </p>
+              </div>
+
+              {/* Goal Creation Authority Switch: Manual Form vs. AI Coach */}
+              <div
+                className={`p-5 rounded-2xl border transition-all space-y-4 ${
+                  aiCoachExclusiveGoals
+                    ? "bg-emerald-500/10 border-emerald-500/40"
+                    : "bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/10"
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      {aiCoachExclusiveGoals ? (
+                        <Lock className="w-4 h-4 text-emerald-500 shrink-0" />
+                      ) : (
+                        <Unlock className="w-4 h-4 text-indigo-500 shrink-0" />
+                      )}
+                      <span>Goal Creation Mode: {aiCoachExclusiveGoals ? "AI Coach Only" : "Manual Form Allowed"}</span>
+                    </h4>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
+                      {aiCoachExclusiveGoals
+                        ? "AI Coach is responsible for everything. Manual goal forms and quick-add presets are locked until you turn this switch off—new goals can only be added through AI Coach approval, with automatic pacing and study-flow timing."
+                        : "Manual goal forms and presets are unlocked. You can add goals manually or choose to discuss dynamic goals with the AI Coach."}
+                    </p>
+                  </div>
+
+                  {/* Accessible Switch + Direct Labels */}
+                  <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
+                    <button
+                      type="button"
+                      onClick={() => aiCoachExclusiveGoals && onChangeAiCoachExclusiveGoals(false)}
+                      className={`text-xs font-bold transition cursor-pointer ${
+                        !aiCoachExclusiveGoals
+                          ? "text-indigo-600 dark:text-indigo-300"
+                          : "text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      }`}
+                    >
+                      Manual Form
+                    </button>
+
+                    <button
+                      id="settings_ai_coach_exclusive_toggle"
+                      type="button"
+                      role="switch"
+                      aria-checked={aiCoachExclusiveGoals}
+                      aria-label="Toggle between Manual Form and AI Coach Exclusive Mode"
+                      onClick={() => onChangeAiCoachExclusiveGoals(!aiCoachExclusiveGoals)}
+                      className={`w-14 h-7 rounded-full transition-colors relative cursor-pointer p-0.5 focus:outline-none focus:ring-2 focus:ring-emerald-400/60 ${
+                        aiCoachExclusiveGoals
+                          ? "bg-emerald-600"
+                          : "bg-slate-300 dark:bg-white/20"
+                      }`}
+                    >
+                      <div
+                        className={`w-6 h-6 rounded-full bg-white shadow-md transition-transform duration-200 ${
+                          aiCoachExclusiveGoals ? "translate-x-7" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => !aiCoachExclusiveGoals && onChangeAiCoachExclusiveGoals(true)}
+                      className={`text-xs font-bold transition cursor-pointer ${
+                        aiCoachExclusiveGoals
+                          ? "text-emerald-700 dark:text-emerald-300"
+                          : "text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      }`}
+                    >
+                      AI Coach
+                    </button>
+                  </div>
+                </div>
+
+                {onNavigateToGoals && (
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                    <span>
+                      {aiCoachExclusiveGoals
+                        ? "Active rule: Manual + Goal creation is disabled across Goals & Calendar."
+                        : "Active rule: Both Manual Form and Discuss with AI Coach are available."}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onNavigateToGoals}
+                      className="text-xs font-bold text-indigo-600 dark:text-indigo-300 hover:underline cursor-pointer shrink-0"
+                    >
+                      Go to Goals &rarr;
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Persona Switcher */}

@@ -1614,7 +1614,8 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
     assignedLinkTitle = "",
     questionCount = 6,
     sourceMode = "hybrid",
-    directNoteQuestions = []
+    directNoteQuestions = [],
+    avoidQuestions = []
   } = req.body;
   const clampedCount = Math.min(12, Math.max(3, Number(questionCount) || 6));
   const safeContext = typeof studyMaterialContext === "string" ? studyMaterialContext.trim().slice(0, 12000) : "";
@@ -1627,6 +1628,56 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
       : !safeContext && (!Array.isArray(directNoteQuestions) || directNoteQuestions.length === 0)
       ? "ai_only"
       : requestedMode;
+
+  const normalizeQuestionKey = (text: string) =>
+    String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const tokenizeQuestion = (text: string) =>
+    normalizeQuestionKey(text)
+      .split(" ")
+      .filter(w => w.length > 3);
+
+  const safeAvoidQuestions: string[] = Array.isArray(avoidQuestions)
+    ? avoidQuestions
+        .map((q: any) => (typeof q === "string" ? q.trim() : ""))
+        .filter(Boolean)
+        .slice(0, 60)
+    : [];
+
+  const avoidNormalizedSet = new Set(safeAvoidQuestions.map(normalizeQuestionKey));
+
+  const isQuestionTooSimilarToAvoid = (candidateText: string) => {
+    const norm = normalizeQuestionKey(candidateText);
+    if (!norm) return true;
+    if (avoidNormalizedSet.has(norm)) return true;
+    const candTokens = tokenizeQuestion(candidateText);
+    if (candTokens.length < 4) return false;
+    const candSet = new Set(candTokens);
+    for (const prev of safeAvoidQuestions) {
+      const prevTokens = tokenizeQuestion(prev);
+      if (prevTokens.length < 4) continue;
+      let overlap = 0;
+      for (const t of prevTokens) {
+        if (candSet.has(t)) overlap += 1;
+      }
+      const ratio = overlap / Math.min(candTokens.length, prevTokens.length);
+      if (ratio >= 0.72) return true;
+    }
+    return false;
+  };
+
+  const shuffleArray = <T,>(arr: T[]): T[] => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
 
   const sanitizedDirectQuestions = (effectiveMode === "ai_only" || !Array.isArray(directNoteQuestions))
     ? []
@@ -1661,13 +1712,21 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
         })
         .filter((q: any) => q.options.length >= 2);
 
+  // Prefer unseen direct note questions first so repeated quizzes rotate through notes instead of repeating the same ones
+  const freshDirectQuestions = sanitizedDirectQuestions.filter((q: any) => !isQuestionTooSimilarToAvoid(q.question));
+  const seenDirectQuestions = sanitizedDirectQuestions.filter((q: any) => isQuestionTooSimilarToAvoid(q.question));
+  const orderedDirectQuestions = [
+    ...shuffleArray(freshDirectQuestions),
+    ...(effectiveMode === "notes_only" ? shuffleArray(seenDirectQuestions) : [])
+  ];
+
   // Detect if there are other note types (definitions, summaries, concepts, tables, Q&A, fill-in-the-blank, reading passages, etc.)
   const hasRichNoteContext = /\[(Definition|Q&A|Fill-in-the-Blank|Multiple Select|Table|Reading Passage:|concept|cheat_sheet|code_snippet|summary|formula|Resource:)/i.test(safeContext);
   const directCap =
     effectiveMode === "notes_only"
       ? (hasRichNoteContext ? Math.max(1, Math.ceil(clampedCount * 0.5)) : clampedCount)
       : Math.max(1, Math.floor(clampedCount * 0.35));
-  const pickedDirectQuestions = sanitizedDirectQuestions.slice(0, directCap);
+  const pickedDirectQuestions = orderedDirectQuestions.slice(0, directCap);
   const aiCountNeeded = Math.max(0, clampedCount - pickedDirectQuestions.length);
 
   const interleaveQuestions = (noteQs: any[], aiQs: any[]) => {
@@ -1682,14 +1741,14 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
 
   function generateFallbackTest(title: string, category: string, chapter: string, diff: string) {
     const topic = chapter || title;
-    const isSecurity = /cyber|security|soc|pen|threat|firewall/i.test(title + " " + topic);
-    const isIT = /it|support|network|hardware|helpdesk|dns|ip/i.test(title + " " + topic);
+    const isSecurity = /cyber|security|soc|pen|threat|firewall|infosec|tryhackme|hack|network\s*sec/i.test(title + " " + category + " " + topic);
+    const isIT = /it|support|network|hardware|helpdesk|dns|ip/i.test(title + " " + category + " " + topic);
 
     let questions: any[] = [];
     if (isSecurity) {
       questions = [
         {
-          id: "q_1",
+          id: "sec_1",
           question: "An organization wants to verify that incoming transmission packets have not been modified in transit. Which cryptographic control best satisfies this requirement?",
           options: [
             "Symmetric AES encryption",
@@ -1702,7 +1761,7 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
           difficulty: "medium"
         },
         {
-          id: "q_2",
+          id: "sec_2",
           question: "Which of the following describes the Zero Trust architectural framework?",
           options: [
             "Trusting all authenticated internal subnet requests by default",
@@ -1715,7 +1774,7 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
           difficulty: "easy"
         },
         {
-          id: "q_3",
+          id: "sec_3",
           question: "A security analyst discovers multiple failed SSH login attempts followed by a successful login from an unexpected geographical IP. What is the immediate priority action?",
           options: [
             "Delete the affected server log files to prevent overflow",
@@ -1728,7 +1787,7 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
           difficulty: "hard"
         },
         {
-          id: "q_4",
+          id: "sec_4",
           question: "Which type of social engineering attack specifically targets high-ranking corporate executives with tailored fraudulent communications?",
           options: [
             "Vishing",
@@ -1739,12 +1798,220 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
           correctIndex: 1,
           explanation: "Whaling is a highly targeted form of spear-phishing aimed directly at C-suite executives and senior leaders.",
           difficulty: "easy"
+        },
+        {
+          id: "sec_5",
+          question: "Which web application vulnerability allows an attacker to inject malicious client-side JavaScript into pages viewed by other users?",
+          options: [
+            "Cross-Site Scripting (XSS)",
+            "ARP Cache Poisoning",
+            "Directory Traversal",
+            "DNS Amplification"
+          ],
+          correctIndex: 0,
+          explanation: "Cross-Site Scripting (XSS) occurs when untrusted input is rendered into a web page without proper output encoding or sanitization, allowing scripts to execute in victims' browsers.",
+          difficulty: "medium"
+        },
+        {
+          id: "sec_6",
+          question: "In the NIST Incident Response lifecycle, what phase directly follows 'Detection and Analysis'?",
+          options: [
+            "Preparation",
+            "Containment, Eradication, and Recovery",
+            "Lessons Learned",
+            "Risk Assessment"
+          ],
+          correctIndex: 1,
+          explanation: "After an incident is detected and analyzed, responders move immediately to Containment, Eradication, and Recovery to limit damage and restore clean operations.",
+          difficulty: "medium"
+        },
+        {
+          id: "sec_7",
+          question: "What is the primary security advantage of using salted password hashes (e.g., Argon2 or bcrypt) instead of unsalted SHA-256 digests?",
+          options: [
+            "Salting enables administrators to decrypt user passwords on demand",
+            "Unique per-user salts defeat precomputed rainbow table attacks and hide identical passwords",
+            "Unsalted SHA-256 cannot handle passwords longer than 8 characters",
+            "Salted hashes automatically protect against Cross-Site Request Forgery"
+          ],
+          correctIndex: 1,
+          explanation: "Adding a unique random salt to each user's password ensures identical passwords produce different hashes and defeats precomputed rainbow tables.",
+          difficulty: "medium"
+        },
+        {
+          id: "sec_8",
+          question: "Which network security device actively inspects traffic in-line and automatically drops packets matching malicious signatures or anomalies?",
+          options: [
+            "Passive Network Tap",
+            "Intrusion Prevention System (IPS)",
+            "Log Aggregator",
+            "Vulnerability Scanner"
+          ],
+          correctIndex: 1,
+          explanation: "Unlike a passive IDS that only alerts, an Intrusion Prevention System (IPS) sits inline and actively blocks or drops malicious traffic in real time.",
+          difficulty: "easy"
+        },
+        {
+          id: "sec_9",
+          question: "During a TLS handshake, how does the client verify that a server's public key genuinely belongs to the requested domain?",
+          options: [
+            "By checking the server's MAC address in local ARP cache",
+            "By validating the digital signature chain on the server's X.509 certificate against a trusted Certificate Authority (CA)",
+            "By pinging the domain's ICMP gateway",
+            "By encrypting a symmetric key with MD5"
+          ],
+          correctIndex: 1,
+          explanation: "PKI trust relies on Certificate Authorities digitally signing X.509 certificates so clients can verify identity, domain binding, and expiration.",
+          difficulty: "medium"
+        },
+        {
+          id: "sec_10",
+          question: "Which mitigation is MOST effective at preventing SQL Injection (SQLi) vulnerabilities in application code?",
+          options: [
+            "Using parameterized queries (prepared statements)",
+            "Enabling HTTPS on the login form",
+            "Renaming database tables to random strings",
+            "Hiding error messages only with CSS"
+          ],
+          correctIndex: 0,
+          explanation: "Parameterized queries separate SQL code structure from user-supplied data so input can never alter query syntax.",
+          difficulty: "easy"
+        },
+        {
+          id: "sec_11",
+          question: "A company wants to ensure that no single administrator can unilaterally authorize and execute a high-value wire transfer. Which control should be enforced?",
+          options: [
+            "Implicit Deny",
+            "Separation of Duties",
+            "Security through Obscurity",
+            "Time-of-Check to Time-of-Use"
+          ],
+          correctIndex: 1,
+          explanation: "Separation of duties splits critical workflow privileges across multiple individuals to prevent fraud and single-point insider abuse.",
+          difficulty: "easy"
+        },
+        {
+          id: "sec_12",
+          question: "Which recovery metric defines the maximum acceptable amount of time a critical business system can remain offline after a disruption?",
+          options: [
+            "Recovery Point Objective (RPO)",
+            "Mean Time Between Failures (MTBF)",
+            "Recovery Time Objective (RTO)",
+            "Annualized Loss Expectancy (ALE)"
+          ],
+          correctIndex: 2,
+          explanation: "RTO measures allowable downtime duration, whereas RPO defines maximum tolerable data loss measured backward in time.",
+          difficulty: "medium"
+        },
+        {
+          id: "sec_13",
+          question: "An attacker sends forged ICMP echo requests with a victim's spoofed source IP to thousands of misconfigured broadcast networks. What attack is occurring?",
+          options: [
+            "Smurf Attack (DDoS amplification)",
+            "Clickjacking",
+            "Pass-the-Hash",
+            "DNS Zone Transfer"
+          ],
+          correctIndex: 0,
+          explanation: "A Smurf attack reflects amplified ICMP echo replies from broadcast networks toward a victim's spoofed source IP address.",
+          difficulty: "hard"
+        },
+        {
+          id: "sec_14",
+          question: "Which access control model restricts resource access strictly based on security clearance levels and classification labels such as 'Confidential' and 'Top Secret'?",
+          options: [
+            "Discretionary Access Control (DAC)",
+            "Mandatory Access Control (MAC)",
+            "Attribute-Based Access Control (ABAC)",
+            "Rule-Based Access Control"
+          ],
+          correctIndex: 1,
+          explanation: "Mandatory Access Control (MAC) enforces system-wide centralized policies using sensitivity labels and clearance levels that resource owners cannot override.",
+          difficulty: "medium"
+        },
+        {
+          id: "sec_15",
+          question: "What is the primary purpose of deploying a Honeypot inside an enterprise network?",
+          options: [
+            "To accelerate outbound VPN throughput",
+            "To lure attackers into an isolated decoy environment and observe their tactics and tools",
+            "To serve as the primary domain controller backup",
+            "To replace endpoint anti-malware agents"
+          ],
+          correctIndex: 1,
+          explanation: "Honeypots act as instrumented decoys to detect unauthorized lateral reconnaissance early and gather threat intelligence on attacker TTPs.",
+          difficulty: "easy"
+        },
+        {
+          id: "sec_16",
+          question: "Which security header instructs browsers to only allow scripts from approved origins, significantly mitigating XSS impact?",
+          options: [
+            "Content-Security-Policy (CSP)",
+            "X-Powered-By",
+            "Cache-Control",
+            "Access-Control-Allow-Origin: *"
+          ],
+          correctIndex: 0,
+          explanation: "Content-Security-Policy restricts where executable scripts, styles, and resources may be loaded from, blocking unauthorized inline or third-party scripts.",
+          difficulty: "medium"
+        },
+        {
+          id: "sec_17",
+          question: "An attacker tricks an already-authenticated user's browser into silently submitting an unintended state-changing request to a banking site. Which attack is this?",
+          options: [
+            "Cross-Site Request Forgery (CSRF)",
+            "Buffer Overflow",
+            "ARP Spoofing",
+            "Privilege Escalation via SUID"
+          ],
+          correctIndex: 0,
+          explanation: "CSRF exploits ambient session cookies so a victim's browser unknowingly executes forged requests unless anti-CSRF tokens or SameSite cookies are enforced.",
+          difficulty: "medium"
+        },
+        {
+          id: "sec_18",
+          question: "Why is Perfect Forward Secrecy (PFS) with ephemeral Diffie-Hellman (ECDHE) important for TLS connections?",
+          options: [
+            "It eliminates the need for server certificates",
+            "Even if a server's long-term private key is compromised later, past captured session traffic cannot be decrypted",
+            "It compresses HTTP headers automatically",
+            "It guarantees zero packet loss over UDP"
+          ],
+          correctIndex: 1,
+          explanation: "Ephemeral session keys are negotiated per session and never derived solely from the server's static private key, protecting past traffic from retrospective decryption.",
+          difficulty: "hard"
+        },
+        {
+          id: "sec_19",
+          question: "When conducting digital forensics on a live compromised Linux host, which evidence should be collected FIRST according to the Order of Volatility?",
+          options: [
+            "Archived backup tapes",
+            "CPU registers, cache, and system RAM (volatile memory)",
+            "Hard disk slack space",
+            "Printed physical firewall logs"
+          ],
+          correctIndex: 1,
+          explanation: "RFC 3227 Order of Volatility prioritizes the most ephemeral evidence first: registers/cache, routing/process tables, and RAM before persistent disk storage.",
+          difficulty: "medium"
+        },
+        {
+          id: "sec_20",
+          question: "Which type of attack takes advantage of the time gap between checking a file's permissions and actually opening or executing it?",
+          options: [
+            "Race Condition (TOCTOU)",
+            "Session Hijacking",
+            "Bluejacking",
+            "Watering Hole Attack"
+          ],
+          correctIndex: 0,
+          explanation: "Time-of-Check to Time-of-Use (TOCTOU) race conditions exploit concurrent swaps (e.g., symlinks) between authorization validation and resource consumption.",
+          difficulty: "hard"
         }
       ];
     } else if (isIT) {
       questions = [
         {
-          id: "q_1",
+          id: "it_1",
           question: "A client workstation displays an IP address of 169.254.12.89 and cannot reach external web servers. What is the most probable root cause?",
           options: [
             "The DNS server is returning incorrect MX records",
@@ -1757,7 +2024,7 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
           difficulty: "medium"
         },
         {
-          id: "q_2",
+          id: "it_2",
           question: "Which default TCP/UDP port is utilized by the Domain Name System (DNS) protocol for query resolution?",
           options: [
             "Port 22",
@@ -1770,7 +2037,7 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
           difficulty: "easy"
         },
         {
-          id: "q_3",
+          id: "it_3",
           question: "According to standard CompTIA troubleshooting methodology, what step should immediately follow establishing a theory of probable cause?",
           options: [
             "Document findings, actions, and outcomes",
@@ -1783,7 +2050,7 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
           difficulty: "medium"
         },
         {
-          id: "q_4",
+          id: "it_4",
           question: "A user reports that web browsing is failing, but they can still successfully ping 8.8.8.8. Which network component is malfunctioning?",
           options: [
             "Local Physical Network Interface Card",
@@ -1794,12 +2061,38 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
           correctIndex: 2,
           explanation: "Being able to ping an IP address (8.8.8.8) proves routing and gateway connectivity work; the failure to resolve URLs points directly to a DNS failure.",
           difficulty: "easy"
+        },
+        {
+          id: "it_5",
+          question: "Which command-line utility displays the hop-by-hop routing path packets take from your computer to a destination host?",
+          options: [
+            "netstat -an",
+            "traceroute / tracert",
+            "arp -a",
+            "ipconfig /flushdns"
+          ],
+          correctIndex: 1,
+          explanation: "traceroute (Linux/macOS) and tracert (Windows) increment TTL values to reveal each router hop along the path to a target.",
+          difficulty: "easy"
+        },
+        {
+          id: "it_6",
+          question: "Which RAID level stripes data across two or more disks with distributed parity, tolerating one single drive failure?",
+          options: [
+            "RAID 0",
+            "RAID 1",
+            "RAID 5",
+            "JBOD"
+          ],
+          correctIndex: 2,
+          explanation: "RAID 5 uses block-level striping with distributed parity across at least 3 disks, surviving the failure of any single drive.",
+          difficulty: "medium"
         }
       ];
     } else {
       questions = [
         {
-          id: "q_1",
+          id: "gen_1",
           question: `In the study of ${topic}, which technique provides the highest long-term retention according to cognitive learning science?`,
           options: [
             "Re-reading highlighted textbook sections multiple times",
@@ -1812,7 +2105,7 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
           difficulty: "easy"
         },
         {
-          id: "q_2",
+          id: "gen_2",
           question: `When approaching a complex problem in ${topic}, what is the best first step?`,
           options: [
             "Immediately jump to the most advanced edge cases",
@@ -1825,7 +2118,7 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
           difficulty: "medium"
         },
         {
-          id: "q_3",
+          id: "gen_3",
           question: "What is the primary benefit of tracking mistake patterns in a learning journal?",
           options: [
             "Discouraging further practice by highlighting weaknesses",
@@ -1838,7 +2131,7 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
           difficulty: "medium"
         },
         {
-          id: "q_4",
+          id: "gen_4",
           question: `How should spaced repetition intervals be scheduled for optimal mastery of ${title}?`,
           options: [
             "Equal 1-hour intervals repeated continuously for 24 hours",
@@ -1853,9 +2146,16 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
       ];
     }
 
+    const unseenFallback = questions.filter(q => !isQuestionTooSimilarToAvoid(q.question));
+    const orderedPool = [
+      ...shuffleArray(unseenFallback),
+      ...shuffleArray(questions.filter(q => isQuestionTooSimilarToAvoid(q.question)))
+    ];
+
     const testId = "test_" + Date.now();
-    const fallbackAiPool = questions.map((q: any) => ({
+    const fallbackAiPool = orderedPool.slice(0, Math.max(1, aiCountNeeded)).map((q: any, idx: number) => ({
       ...q,
+      id: `${q.id}_${Date.now()}_${idx}`,
       sourceType: "ai" as const,
       sourceLabel: "AI Question"
     }));
@@ -1904,12 +2204,34 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
       ? `\n\nAlready included from the student's saved MCQs/True-False notes (DO NOT repeat these):\n${pickedDirectQuestions.map((q: any, i: number) => `${i + 1}. ${q.question}`).join("\n")}`
       : "";
 
+    const avoidPromptSection = safeAvoidQuestions.length > 0
+      ? `\n\nPreviously asked questions (CRITICAL — DO NOT repeat, reword, or test the exact same scenario as ANY of these):\n${safeAvoidQuestions.slice(0, 30).map((q: string, i: number) => `${i + 1}. ${q}`).join("\n")}`
+      : "";
+
+    const isSecurityGoal = /cyber|security|soc|pen|threat|firewall|infosec|tryhackme|hack/i.test(
+      `${goalTitle} ${goalCategory} ${chapterTitle}`
+    );
+    const securityLenses = [
+      "Network Defense, Firewalls, IDS/IPS, and Packet Analysis",
+      "IAM, Authentication Protocols (Kerberos, SAML, OAuth), and Privilege Management",
+      "Web & Application Security (OWASP Top 10, Injection, Auth Bypass, API Security)",
+      "Cryptography, PKI, TLS Handshakes, and Key Management",
+      "SOC Operations, SIEM Correlation, Log Forensics, and Incident Response",
+      "Linux/Windows Host Hardening, Endpoint Forensics, and Malware Triage",
+      "Cloud Security, Containers, Segmentation, and Zero Trust Architecture",
+      "Threat Intelligence, MITRE ATT&CK Tactics, Vulnerability Assessment, and Risk Controls"
+    ];
+    const pickedLenses = isSecurityGoal
+      ? shuffleArray(securityLenses).slice(0, 3).join("; ")
+      : `Vary scenarios across practical troubleshooting, edge cases, architecture trade-offs, and applied analysis (variation seed ${Math.floor(Math.random() * 100000)})`;
+
     const systemPrompt = `You are a professional test author and technical certification exam creator.
 Create a rigorous, highly educational ${aiCountNeeded}-question multiple choice diagnostic assessment for the user's study goal.
 ${noteGuidance}
+IMPORTANT: Generate completely fresh, non-repetitive questions. Explore distinct subtopics/angles: ${pickedLenses}.
 Each question must have:
 - Exactly 4 plausible options (1 correct, 3 realistic distractors).
-- A 0-indexed 'correctIndex' (0, 1, 2, or 3).
+- A 0-indexed 'correctIndex' (0, 1, 2, or 3). Vary which index (0, 1, 2, or 3) holds the correct answer across questions.
 - A comprehensive 'explanation' clarifying why the correct option is right and what principle applies.
 - Difficulty assigned as "easy", "medium", or "hard".
 - "sourceType": "note" or "ai", and "sourceLabel": "From Your Notes" or "AI Question".
@@ -1932,24 +2254,41 @@ Return valid JSON in this EXACT schema:
 }
 Return ONLY valid JSON. No markdown ticks outside the JSON.`;
 
-    const userPrompt = `Goal: "${goalTitle}"\nCategory: "${goalCategory}"\nChapter/Topic: "${chapterTitle || 'Core Focus'}"\nTarget Exam: "${examTitle || 'Certification'}"\nTarget Difficulty: "${difficulty}"\nTest Mode: "${effectiveMode}"${safeAssignedTitle ? `\nAssigned Reading/Lesson Topic: "${safeAssignedTitle}"` : ""}${safeContext && effectiveMode !== "ai_only" ? `\n\nStudent's Study Material Notes:\n"""\n${safeContext}\n"""` : ""}${alreadyUsedNoteText}`;
+    const userPrompt = `Goal: "${goalTitle}"\nCategory: "${goalCategory}"\nChapter/Topic: "${chapterTitle || 'Core Focus'}"\nTarget Exam: "${examTitle || 'Certification'}"\nTarget Difficulty: "${difficulty}"\nTest Mode: "${effectiveMode}"\nSession Variation Token: "${Date.now()}_${Math.random().toString(36).slice(2, 8)}"${safeAssignedTitle ? `\nAssigned Reading/Lesson Topic: "${safeAssignedTitle}"` : ""}${safeContext && effectiveMode !== "ai_only" ? `\n\nStudent's Study Material Notes:\n"""\n${safeContext}\n"""` : ""}${alreadyUsedNoteText}${avoidPromptSection}`;
 
     const result = await generateWithFallback({
       primaryModel: "gemini-4-hydrogen",
       fallbackModel: "gemini-3.1-flash-lite",
       contents: userPrompt,
-      timeoutMs: 9000,
+      timeoutMs: 22000,
       config: {
         systemInstruction: systemPrompt,
-        responseMimeType: "application/json"
+        responseMimeType: "application/json",
+        temperature: 0.9
       }
     });
 
     if (result && result.text) {
-      const parsed = JSON.parse(result.text.trim());
+      let parsed: any = null;
+      const cleanedText = result.text
+        .trim()
+        .replace(/^```json\s*/i, "")
+        .replace(/^```\s*/i, "")
+        .replace(/```\s*$/i, "")
+        .trim();
+      try {
+        parsed = JSON.parse(cleanedText);
+      } catch {
+        const firstBrace = cleanedText.indexOf("{");
+        const lastBrace = cleanedText.lastIndexOf("}");
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+          parsed = JSON.parse(cleanedText.slice(firstBrace, lastBrace + 1));
+        }
+      }
+
       if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
         const testId = "test_" + Date.now();
-        const aiQuestions = parsed.questions.slice(0, aiCountNeeded).map((q: any, idx: number) => {
+        const mappedAiQuestions = parsed.questions.map((q: any, idx: number) => {
           const opts = Array.isArray(q.options) && q.options.length >= 2
             ? q.options.map((o: any) => String(o)).slice(0, 6)
             : ["Option A", "Option B", "Option C", "Option D"];
@@ -1976,6 +2315,10 @@ Return ONLY valid JSON. No markdown ticks outside the JSON.`;
                 : "AI Question"
           };
         });
+
+        // Deduplicate against previously asked questions; if Gemini repeated any, keep fresh ones first
+        const freshAiQuestions = mappedAiQuestions.filter((q: any) => !isQuestionTooSimilarToAvoid(q.question));
+        const aiQuestions = (freshAiQuestions.length > 0 ? freshAiQuestions : mappedAiQuestions).slice(0, aiCountNeeded);
 
         const mergedQuestions = interleaveQuestions(pickedDirectQuestions, aiQuestions);
         const modeTitleSuffix =
