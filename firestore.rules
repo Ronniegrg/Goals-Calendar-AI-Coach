@@ -158,7 +158,7 @@ service cloud.firestore {
           'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'goalId', 'ownerUid', 'title', 'category', 'content',
+          'id', 'goalId', 'ownerUid', 'title', 'category', 'content', 'richContentHtml',
           'tableHeaders', 'tableRows', 'question', 'answer', 'explanation',
           'options', 'correctOptionIndex', 'correctOptionIndices', 'term',
           'definition', 'url', 'urlNotes', 'linkSubtype', 'isReadingAssignment',
@@ -179,6 +179,7 @@ service cloud.firestore {
           'definition', 'reading_passage', 'url'
         ] &&
         data.content is string && data.content.size() <= 120000 &&
+        isOptionalString(data, 'richContentHtml', 180000) &&
         isOptionalList(data, 'tableHeaders', 20) &&
         isOptionalList(data, 'tableRows', 200) &&
         isOptionalString(data, 'question', 4000) &&
@@ -473,7 +474,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'goalId', 'title', 'category', 'content', 'tableHeaders', 'tableRows',
+            'goalId', 'title', 'category', 'content', 'richContentHtml', 'tableHeaders', 'tableRows',
             'question', 'answer', 'explanation', 'options', 'correctOptionIndex',
             'correctOptionIndices', 'term', 'definition', 'url', 'urlNotes',
             'linkSubtype', 'isReadingAssignment', 'sourceFileName', 'screenshots',

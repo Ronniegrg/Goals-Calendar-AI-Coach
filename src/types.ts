@@ -142,6 +142,7 @@ export interface StudyArtifactNote {
   title: string;
   category: "concept" | "cheat_sheet" | "code_snippet" | "summary" | "formula" | "table" | "qa" | "fill_in_blank" | "multiple_choice" | "multiple_select" | "true_false" | "definition" | "reading_passage" | "url";
   content: string; // Markdown or formatted text
+  richContentHtml?: string; // Sanitized HTML segments preserving pasted code syntax colors & formatting
   tableHeaders?: string[];
   tableRows?: string[][];
   question?: string;

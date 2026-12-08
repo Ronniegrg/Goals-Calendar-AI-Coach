@@ -104,6 +104,11 @@ import {
 } from "../lib/readingSuggestions";
 import { TableNoteEditor } from "./TableNoteEditor";
 import { FormattedStudyText, StudyNoteTextEditor } from "./StudyNoteTextEditor";
+import {
+  extractRichPasteFromClipboard,
+  mergeRichSegmentsHtml,
+  pruneRichSegmentsHtml
+} from "../lib/richCodePaste";
 import { findPotentialDuplicateNotes } from "../lib/noteDuplicateCheck";
 import { DuplicateWarningBanner } from "./DuplicateWarningBanner";
 import {
@@ -711,6 +716,11 @@ export default function FocusTimerModal({
   const [showLiveNotes, setShowLiveNotes] = useState(false);
   const [liveNoteTitle, setLiveNoteTitle] = useState("");
   const [liveNoteContent, setLiveNoteContent] = useState("");
+  const [liveNoteRichHtml, setLiveNoteRichHtml] = useState<string | undefined>(undefined);
+  const latestLiveRichHtmlRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    latestLiveRichHtmlRef.current = liveNoteRichHtml;
+  }, [liveNoteRichHtml]);
   const [liveNoteQuestion, setLiveNoteQuestion] = useState("");
   const [liveNoteAnswer, setLiveNoteAnswer] = useState("");
   const [liveNoteExplanation, setLiveNoteExplanation] = useState("");
@@ -1993,6 +2003,26 @@ export default function FocusTimerModal({
           .join(", ")
       : trimmedAnswer;
 
+    const resolvedLiveContent = isTable
+      ? (resolvedTable?.hasContent ? formatTableAsMarkdown(resolvedTable.headers, resolvedTable.rows) : "Attached table screenshot")
+      : isMultipleSelect
+      ? `Q: ${trimmedQuestion}${mcqChoicesFormatted ? `\n\n${mcqChoicesFormatted}` : ""}\n\nCorrect Answers: ${multiCorrectLabel}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
+      : isMultipleChoice
+      ? `Q: ${trimmedQuestion}${mcqChoicesFormatted ? `\n\n${mcqChoicesFormatted}` : ""}\n\nCorrect Answer: ${mcqCorrectLabel}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
+      : isTrueFalse
+      ? `Statement: ${trimmedQuestion}\n\nAnswer: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
+      : isFillInBlank
+      ? `Prompt: ${trimmedQuestion}\n\nAnswer: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
+      : isQA
+      ? `Q: ${trimmedQuestion}\n\nA: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
+      : isDefinition
+      ? `${trimmedTerm}: ${trimmedDefinition}`
+      : isUrl
+      ? (trimmedUrlContext ? `${trimmedUrl}\n\n${trimmedUrlContext}` : trimmedUrl)
+      : isReadingPassage
+      ? (liveNoteContent.trim() || "Attached reading page image")
+      : (liveNoteContent.trim() || "Attached screenshot");
+
     const newNote: StudyArtifactNote = {
       id: savedNoteId,
       title: isQA || isFillInBlank || isMultipleChoice || isMultipleSelect || isTrueFalse
@@ -2007,25 +2037,8 @@ export default function FocusTimerModal({
         ? (liveNoteTitle.trim() || defaultUrlTitle)
         : liveNoteTitle.trim() || `${activeGoal.name} Study Note (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
       category: isUrl ? "url" : (liveNoteCategory as StudyArtifactNote["category"]),
-      content: isTable
-        ? (resolvedTable?.hasContent ? formatTableAsMarkdown(resolvedTable.headers, resolvedTable.rows) : "Attached table screenshot")
-        : isMultipleSelect
-        ? `Q: ${trimmedQuestion}${mcqChoicesFormatted ? `\n\n${mcqChoicesFormatted}` : ""}\n\nCorrect Answers: ${multiCorrectLabel}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-        : isMultipleChoice
-        ? `Q: ${trimmedQuestion}${mcqChoicesFormatted ? `\n\n${mcqChoicesFormatted}` : ""}\n\nCorrect Answer: ${mcqCorrectLabel}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-        : isTrueFalse
-        ? `Statement: ${trimmedQuestion}\n\nAnswer: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-        : isFillInBlank
-        ? `Prompt: ${trimmedQuestion}\n\nAnswer: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-        : isQA
-        ? `Q: ${trimmedQuestion}\n\nA: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-        : isDefinition
-        ? `${trimmedTerm}: ${trimmedDefinition}`
-        : isUrl
-        ? (trimmedUrlContext ? `${trimmedUrl}\n\n${trimmedUrlContext}` : trimmedUrl)
-        : isReadingPassage
-        ? (liveNoteContent.trim() || "Attached reading page image")
-        : (liveNoteContent.trim() || "Attached screenshot"),
+      content: resolvedLiveContent,
+      richContentHtml: pruneRichSegmentsHtml(latestLiveRichHtmlRef.current, resolvedLiveContent),
       tableHeaders: isTable && resolvedTable?.hasContent ? resolvedTable.headers : undefined,
       tableRows: isTable && resolvedTable?.hasContent ? resolvedTable.rows : undefined,
       question: isQA || isFillInBlank || isMultipleChoice || isMultipleSelect || isTrueFalse ? trimmedQuestion : undefined,
@@ -2074,6 +2087,8 @@ export default function FocusTimerModal({
 
     if (shouldCreatePassageQuiz) {
       setLiveNoteContent("");
+      latestLiveRichHtmlRef.current = undefined;
+      setLiveNoteRichHtml(undefined);
       setLiveNoteTitle("");
       setLiveNoteScreenshots([]);
       setLiveNoteCreatePassageQuiz(false);
@@ -2147,6 +2162,8 @@ export default function FocusTimerModal({
         setIsExtractingLiveUrl(false);
         setLiveNoteUrl("");
         setLiveNoteUrlContext("");
+        latestLiveRichHtmlRef.current = undefined;
+        setLiveNoteRichHtml(undefined);
         setLiveNoteRequiresLogin(false);
         setLiveNoteTitle("");
         setLiveNoteScreenshots([]);
@@ -2188,6 +2205,8 @@ export default function FocusTimerModal({
         : "Note saved to Goal Study Hub!"
     );
     setLiveNoteContent("");
+    latestLiveRichHtmlRef.current = undefined;
+    setLiveNoteRichHtml(undefined);
     setLiveNoteQuestion("");
     setLiveNoteAnswer("");
     setLiveNoteExplanation("");
@@ -5149,7 +5168,33 @@ export default function FocusTimerModal({
                     rows={2}
                     placeholder="Type the answer..."
                     value={liveNoteAnswer}
-                    onChange={(e) => setLiveNoteAnswer(e.target.value)}
+                    onPaste={(e) => {
+                      const extracted = extractRichPasteFromClipboard(e);
+                      if (!extracted?.segment) return;
+                      const el = e.currentTarget;
+                      const selStart = el.selectionStart ?? liveNoteAnswer.length;
+                      const selEnd = el.selectionEnd ?? liveNoteAnswer.length;
+                      const nextPlain =
+                        liveNoteAnswer.slice(0, selStart) +
+                        extracted.plainText +
+                        liveNoteAnswer.slice(selEnd);
+                      const merged = mergeRichSegmentsHtml(
+                        latestLiveRichHtmlRef.current,
+                        extracted.segment,
+                        nextPlain
+                      );
+                      latestLiveRichHtmlRef.current = merged;
+                      setLiveNoteRichHtml(merged);
+                    }}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      if (latestLiveRichHtmlRef.current) {
+                        const pruned = pruneRichSegmentsHtml(latestLiveRichHtmlRef.current, nextVal);
+                        latestLiveRichHtmlRef.current = pruned;
+                        setLiveNoteRichHtml(pruned);
+                      }
+                      setLiveNoteAnswer(nextVal);
+                    }}
                     className="w-full text-xs p-2.5 bg-white dark:bg-[#0b0e18] border border-emerald-300 dark:border-emerald-700/40 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500 custom-scrollbar"
                   />
                 </div>
@@ -5552,7 +5597,33 @@ export default function FocusTimerModal({
                     rows={3}
                     placeholder="Type the definition or explanation..."
                     value={liveNoteDefinition}
-                    onChange={(e) => setLiveNoteDefinition(e.target.value)}
+                    onPaste={(e) => {
+                      const extracted = extractRichPasteFromClipboard(e);
+                      if (!extracted?.segment) return;
+                      const el = e.currentTarget;
+                      const selStart = el.selectionStart ?? liveNoteDefinition.length;
+                      const selEnd = el.selectionEnd ?? liveNoteDefinition.length;
+                      const nextPlain =
+                        liveNoteDefinition.slice(0, selStart) +
+                        extracted.plainText +
+                        liveNoteDefinition.slice(selEnd);
+                      const merged = mergeRichSegmentsHtml(
+                        latestLiveRichHtmlRef.current,
+                        extracted.segment,
+                        nextPlain
+                      );
+                      latestLiveRichHtmlRef.current = merged;
+                      setLiveNoteRichHtml(merged);
+                    }}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      if (latestLiveRichHtmlRef.current) {
+                        const pruned = pruneRichSegmentsHtml(latestLiveRichHtmlRef.current, nextVal);
+                        latestLiveRichHtmlRef.current = pruned;
+                        setLiveNoteRichHtml(pruned);
+                      }
+                      setLiveNoteDefinition(nextVal);
+                    }}
                     className="w-full text-xs p-2.5 bg-white dark:bg-[#0b0e18] border border-emerald-300 dark:border-emerald-700/40 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500 custom-scrollbar"
                   />
                 </div>
@@ -5726,10 +5797,12 @@ export default function FocusTimerModal({
                   placeholder={
                     liveNoteCategory === "reading_passage"
                       ? "Paste full page reading text from a book, PDF, or article... Markdown & lists are preserved, and Ctrl+V also imports copied page images."
-                      : "Type your notes here while studying... bulleted lists (- item), numbered lists (1. item), definitions, equations, or code."
+                      : "Type your notes here while studying... bulleted lists (- item), numbered lists (1. item), definitions, equations, or paste colored code."
                   }
                   value={liveNoteContent}
                   onChange={setLiveNoteContent}
+                  richHtml={liveNoteRichHtml}
+                  onRichHtmlChange={setLiveNoteRichHtml}
                   compact
                   darkSurface
                 />
@@ -6676,7 +6749,11 @@ export default function FocusTimerModal({
                                             </span>
                                           </div>
                                           <div className="max-h-40 overflow-y-auto pr-1 text-slate-200 [&_p]:text-slate-200 [&_li]:text-slate-200">
-                                            <FormattedStudyText text={standaloneLesson.content} className="text-[10.5px]" />
+                                            <FormattedStudyText
+                                              text={standaloneLesson.content}
+                                              richContent={standaloneLesson.richContentHtml}
+                                              className="text-[10.5px]"
+                                            />
                                           </div>
                                         </div>
                                       );

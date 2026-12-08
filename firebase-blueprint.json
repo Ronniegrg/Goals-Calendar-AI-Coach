@@ -83,6 +83,7 @@
         "title": { "type": "string", "minLength": 1, "maxLength": 500 },
         "category": { "type": "string", "enum": ["concept", "cheat_sheet", "code_snippet", "summary", "formula", "table", "qa", "fill_in_blank", "multiple_choice", "multiple_select", "true_false", "definition", "reading_passage", "url"] },
         "content": { "type": "string", "maxLength": 120000 },
+        "richContentHtml": { "type": "string", "maxLength": 180000 },
         "tableHeaders": { "type": "array" },
         "tableRows": { "type": "array" },
         "question": { "type": "string", "maxLength": 4000 },

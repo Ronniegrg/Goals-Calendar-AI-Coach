@@ -86,6 +86,12 @@ import { DuplicateWarningBanner, HighlightedDuplicateText } from "./DuplicateWar
 import { TableNoteEditor, StudyNoteTableView } from "./TableNoteEditor";
 import { FormattedStudyText, StudyNoteTextEditor } from "./StudyNoteTextEditor";
 import {
+  extractRichPasteFromClipboard,
+  hasRichSegments,
+  mergeRichSegmentsHtml,
+  pruneRichSegmentsHtml
+} from "../lib/richCodePaste";
+import {
   SmartQuestionPastePanel,
   ParsedQuestionDraft,
   buildStudyArtifactNoteFromParsedQuestion
@@ -200,6 +206,11 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const [newNoteTitle, setNewNoteTitle] = useState("");
   const [newNoteCategory, setNewNoteCategory] = useState<StudyArtifactNote["category"] | "reading_url">("concept");
   const [newNoteContent, setNewNoteContent] = useState("");
+  const [newNoteRichHtml, setNewNoteRichHtml] = useState<string | undefined>(undefined);
+  const latestNewNoteRichHtmlRef = React.useRef<string | undefined>(undefined);
+  React.useEffect(() => {
+    latestNewNoteRichHtmlRef.current = newNoteRichHtml;
+  }, [newNoteRichHtml]);
   const [newNoteQuestion, setNewNoteQuestion] = useState("");
   const [newNoteAnswer, setNewNoteAnswer] = useState("");
   const [newNoteExplanation, setNewNoteExplanation] = useState("");
@@ -260,6 +271,11 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const [uploadedTranscriptFile, setUploadedTranscriptFile] = useState<File | null>(null);
   const [uploadedLessonTitle, setUploadedLessonTitle] = useState("");
   const [uploadedTranscriptText, setUploadedTranscriptText] = useState("");
+  const [uploadedTranscriptRichHtml, setUploadedTranscriptRichHtml] = useState<string | undefined>(undefined);
+  const latestUploadRichHtmlRef = React.useRef<string | undefined>(undefined);
+  React.useEffect(() => {
+    latestUploadRichHtmlRef.current = uploadedTranscriptRichHtml;
+  }, [uploadedTranscriptRichHtml]);
   const [uploadedScreenshots, setUploadedScreenshots] = useState<string[]>([]);
   const [isProcessingUploadImages, setIsProcessingUploadImages] = useState(false);
   const [isExtractingUpload, setIsExtractingUpload] = useState(false);
@@ -819,6 +835,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       undefined;
     const persistedUploadImages =
       uploadedScreenshots.length > 0 ? await persistImageAssets(uploadedScreenshots) : [];
+    const resolvedUploadContent = cleaned || "Attached study images";
     const directNote: StudyArtifactNote = {
       id: `note_${Date.now()}`,
       title:
@@ -826,7 +843,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
         uploadedTranscriptFile?.name.replace(/\.[^/.]+$/, "") ||
         `${goal.name} Study Material`,
       category: "summary",
-      content: cleaned || "Attached study images",
+      content: resolvedUploadContent,
+      richContentHtml: pruneRichSegmentsHtml(latestUploadRichHtmlRef.current, resolvedUploadContent),
       screenshots: persistedUploadImages.length > 0 ? persistedUploadImages : undefined,
       chapterTitle: activeChapter,
       createdAt: nowIso,
@@ -844,6 +862,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     setUploadedTranscriptFile(null);
     setUploadedLessonTitle("");
     setUploadedTranscriptText("");
+    latestUploadRichHtmlRef.current = undefined;
+    setUploadedTranscriptRichHtml(undefined);
     setUploadedScreenshots([]);
     setIsUploadingInNotes(false);
 
@@ -1304,6 +1324,26 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
     const persistedScreenshots = hasScreenshots ? await persistImageAssets(newNoteScreenshots) : [];
     const noteId = "note_" + Date.now();
+    const resolvedNoteContent = isTable
+      ? (resolvedTable?.hasContent ? formatTableAsMarkdown(resolvedTable.headers, resolvedTable.rows) : "Attached table screenshot")
+      : isMultipleSelect
+      ? `Q: ${trimmedQuestion}${mcqChoicesFormatted ? `\n\n${mcqChoicesFormatted}` : ""}\n\nCorrect Answers: ${mcqCorrectLabel}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
+      : isMultipleChoice
+      ? `Q: ${trimmedQuestion}${mcqChoicesFormatted ? `\n\n${mcqChoicesFormatted}` : ""}\n\nCorrect Answer: ${mcqCorrectLabel}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
+      : isTrueFalse
+      ? `Statement: ${trimmedQuestion}\n\nAnswer: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
+      : isFillInBlank
+      ? `Prompt: ${trimmedQuestion}\n\nAnswer: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
+      : isQA
+      ? `Q: ${trimmedQuestion}\n\nA: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
+      : isDefinition
+      ? `${trimmedTerm}: ${trimmedDefinition}`
+      : isUrl
+      ? (trimmedUrlContext ? `${trimmedUrl}\n\n${trimmedUrlContext}` : trimmedUrl)
+      : isReadingPassage
+      ? (newNoteContent.trim() || "Attached reading page image")
+      : (newNoteContent.trim() || "Attached screenshot");
+
     const note: StudyArtifactNote = {
       id: noteId,
       title: isQA || isFillInBlank || isMultipleChoice || isMultipleSelect || isTrueFalse
@@ -1318,25 +1358,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
         ? (newNoteTitle.trim() || defaultUrlTitle)
         : (newNoteTitle.trim() || "Screenshot Note"),
       category: isUrl ? "url" : newNoteCategory,
-      content: isTable
-        ? (resolvedTable?.hasContent ? formatTableAsMarkdown(resolvedTable.headers, resolvedTable.rows) : "Attached table screenshot")
-        : isMultipleSelect
-        ? `Q: ${trimmedQuestion}${mcqChoicesFormatted ? `\n\n${mcqChoicesFormatted}` : ""}\n\nCorrect Answers: ${mcqCorrectLabel}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-        : isMultipleChoice
-        ? `Q: ${trimmedQuestion}${mcqChoicesFormatted ? `\n\n${mcqChoicesFormatted}` : ""}\n\nCorrect Answer: ${mcqCorrectLabel}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-        : isTrueFalse
-        ? `Statement: ${trimmedQuestion}\n\nAnswer: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-        : isFillInBlank
-        ? `Prompt: ${trimmedQuestion}\n\nAnswer: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-        : isQA
-        ? `Q: ${trimmedQuestion}\n\nA: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-        : isDefinition
-        ? `${trimmedTerm}: ${trimmedDefinition}`
-        : isUrl
-        ? (trimmedUrlContext ? `${trimmedUrl}\n\n${trimmedUrlContext}` : trimmedUrl)
-        : isReadingPassage
-        ? (newNoteContent.trim() || "Attached reading page image")
-        : (newNoteContent.trim() || "Attached screenshot"),
+      content: resolvedNoteContent,
+      richContentHtml: pruneRichSegmentsHtml(latestNewNoteRichHtmlRef.current, resolvedNoteContent),
       tableHeaders: isTable && resolvedTable?.hasContent ? resolvedTable.headers : undefined,
       tableRows: isTable && resolvedTable?.hasContent ? resolvedTable.rows : undefined,
       question: isQA || isFillInBlank || isMultipleChoice || isMultipleSelect || isTrueFalse ? trimmedQuestion : undefined,
@@ -1385,6 +1408,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
     setNewNoteTitle("");
     setNewNoteContent("");
+    latestNewNoteRichHtmlRef.current = undefined;
+    setNewNoteRichHtml(undefined);
     setNewNoteQuestion("");
     setNewNoteAnswer("");
     setNewNoteExplanation("");
@@ -2677,11 +2702,42 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
                   <textarea
                     rows={4}
-                    placeholder="Optional: paste transcript, captions, or long rich text/markdown containing images here..."
+                    placeholder="Optional: paste transcript, captions, colored code, or long rich text/markdown containing images here..."
                     value={uploadedTranscriptText}
-                    onChange={e => setUploadedTranscriptText(e.target.value)}
+                    onPaste={e => {
+                      const extracted = extractRichPasteFromClipboard(e);
+                      if (!extracted?.segment) return;
+                      const el = e.currentTarget;
+                      const selStart = el.selectionStart ?? uploadedTranscriptText.length;
+                      const selEnd = el.selectionEnd ?? uploadedTranscriptText.length;
+                      const nextPlain =
+                        uploadedTranscriptText.slice(0, selStart) +
+                        extracted.plainText +
+                        uploadedTranscriptText.slice(selEnd);
+                      const merged = mergeRichSegmentsHtml(
+                        latestUploadRichHtmlRef.current,
+                        extracted.segment,
+                        nextPlain
+                      );
+                      latestUploadRichHtmlRef.current = merged;
+                      setUploadedTranscriptRichHtml(merged);
+                    }}
+                    onChange={e => {
+                      const nextVal = e.target.value;
+                      if (latestUploadRichHtmlRef.current) {
+                        const pruned = pruneRichSegmentsHtml(latestUploadRichHtmlRef.current, nextVal);
+                        latestUploadRichHtmlRef.current = pruned;
+                        setUploadedTranscriptRichHtml(pruned);
+                      }
+                      setUploadedTranscriptText(nextVal);
+                    }}
                     className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/60 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-cyan-500"
                   />
+                  {hasRichSegments(uploadedTranscriptRichHtml) && uploadedTranscriptText.trim() && (
+                    <div className="rounded-lg border border-emerald-500/25 bg-slate-50/70 dark:bg-slate-900/40 p-2.5 max-h-36 overflow-y-auto custom-scrollbar">
+                      <FormattedStudyText text={uploadedTranscriptText} richContent={uploadedTranscriptRichHtml} />
+                    </div>
+                  )}
 
                   {/* Pasted / Attached Images Strip inside Upload Panel */}
                   <div className="space-y-2">
@@ -2986,7 +3042,33 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           rows={2}
                           placeholder="Write the answer..."
                           value={newNoteAnswer}
-                          onChange={e => setNewNoteAnswer(e.target.value)}
+                          onPaste={e => {
+                            const extracted = extractRichPasteFromClipboard(e);
+                            if (!extracted?.segment) return;
+                            const el = e.currentTarget;
+                            const selStart = el.selectionStart ?? newNoteAnswer.length;
+                            const selEnd = el.selectionEnd ?? newNoteAnswer.length;
+                            const nextPlain =
+                              newNoteAnswer.slice(0, selStart) +
+                              extracted.plainText +
+                              newNoteAnswer.slice(selEnd);
+                            const merged = mergeRichSegmentsHtml(
+                              latestNewNoteRichHtmlRef.current,
+                              extracted.segment,
+                              nextPlain
+                            );
+                            latestNewNoteRichHtmlRef.current = merged;
+                            setNewNoteRichHtml(merged);
+                          }}
+                          onChange={e => {
+                            const nextVal = e.target.value;
+                            if (latestNewNoteRichHtmlRef.current) {
+                              const pruned = pruneRichSegmentsHtml(latestNewNoteRichHtmlRef.current, nextVal);
+                              latestNewNoteRichHtmlRef.current = pruned;
+                              setNewNoteRichHtml(pruned);
+                            }
+                            setNewNoteAnswer(nextVal);
+                          }}
                           required={newNoteScreenshots.length === 0}
                           className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-emerald-300 dark:border-emerald-700/40 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                         />
@@ -3402,7 +3484,33 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           rows={4}
                           placeholder="Write the clear definition and any important context..."
                           value={newNoteDefinition}
-                          onChange={e => setNewNoteDefinition(e.target.value)}
+                          onPaste={e => {
+                            const extracted = extractRichPasteFromClipboard(e);
+                            if (!extracted?.segment) return;
+                            const el = e.currentTarget;
+                            const selStart = el.selectionStart ?? newNoteDefinition.length;
+                            const selEnd = el.selectionEnd ?? newNoteDefinition.length;
+                            const nextPlain =
+                              newNoteDefinition.slice(0, selStart) +
+                              extracted.plainText +
+                              newNoteDefinition.slice(selEnd);
+                            const merged = mergeRichSegmentsHtml(
+                              latestNewNoteRichHtmlRef.current,
+                              extracted.segment,
+                              nextPlain
+                            );
+                            latestNewNoteRichHtmlRef.current = merged;
+                            setNewNoteRichHtml(merged);
+                          }}
+                          onChange={e => {
+                            const nextVal = e.target.value;
+                            if (latestNewNoteRichHtmlRef.current) {
+                              const pruned = pruneRichSegmentsHtml(latestNewNoteRichHtmlRef.current, nextVal);
+                              latestNewNoteRichHtmlRef.current = pruned;
+                              setNewNoteRichHtml(pruned);
+                            }
+                            setNewNoteDefinition(nextVal);
+                          }}
                           required={newNoteScreenshots.length === 0}
                           className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-emerald-300 dark:border-emerald-700/40 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                         />
@@ -3522,16 +3630,18 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         label={
                           newNoteCategory === "reading_passage"
                             ? "Reading Passage Text (Paste whole page text — Lists & Markdown Preserved)"
-                            : "Content (Lists & Markdown Supported)"
+                            : "Content (Lists, Markdown & Pasted Code Colors Supported)"
                         }
                         rows={newNoteCategory === "reading_passage" ? 8 : 6}
                         placeholder={
                           newNoteCategory === "reading_passage"
                             ? "Paste full page reading text from a book, PDF, or article... Ctrl+V also imports copied page images."
-                            : "Write structured notes, bulleted lists (- item), numbered steps (1. item), key equations, or code syntax..."
+                            : "Write structured notes, bulleted lists (- item), numbered steps (1. item), key equations, or paste colored code..."
                         }
                         value={newNoteContent}
                         onChange={setNewNoteContent}
+                        richHtml={newNoteRichHtml}
+                        onRichHtmlChange={setNewNoteRichHtml}
                         required={newNoteScreenshots.length === 0}
                       />
                       {newNoteCategory === "reading_passage" && (
@@ -4007,11 +4117,26 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
                         {!isCardExpanded ? (
                           <div className="space-y-3 pt-1">
-                            {summaryPreviewText && (
+                            {hasRichSegments(note.richContentHtml) &&
+                            !["qa", "fill_in_blank", "multiple_choice", "multiple_select", "true_false", "definition"].includes(note.category) ? (
+                              <div
+                                onClick={() =>
+                                  setExpandedNoteIds(prev => ({ ...prev, [note.id]: true }))
+                                }
+                                className="max-h-32 overflow-hidden rounded-lg cursor-pointer"
+                                title="Click to expand full note"
+                              >
+                                <FormattedStudyText
+                                  text={note.urlNotes || note.content}
+                                  richContent={note.richContentHtml}
+                                  preserveCodeWhitespace={note.category === "code_snippet"}
+                                />
+                              </div>
+                            ) : summaryPreviewText ? (
                               <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-3 leading-relaxed">
                                 {summaryPreviewText}
                               </p>
-                            )}
+                            ) : null}
 
                             {note.screenshots && note.screenshots.length > 0 && (
                               <div className="flex items-center gap-2 overflow-hidden">
@@ -4733,9 +4858,10 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                 </p>
                               ) : (
                                 <div className="space-y-2 max-h-48 overflow-y-auto pr-1 custom-scrollbar">
-                                  <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
-                                    {note.answer || note.content}
-                                  </p>
+                                  <FormattedStudyText
+                                    text={note.answer || note.content}
+                                    richContent={note.richContentHtml}
+                                  />
                                   {note.explanation && (
                                     <div className="pt-2 border-t border-emerald-200 dark:border-emerald-800/30 space-y-1">
                                       <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 block">
@@ -4786,7 +4912,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                 </p>
                               ) : (
                                 <div className="max-h-44 overflow-y-auto pr-1 custom-scrollbar">
-                                  <FormattedStudyText text={note.definition || note.content} />
+                                  <FormattedStudyText text={note.definition || note.content} richContent={note.richContentHtml} />
                                 </div>
                               )}
                             </div>
@@ -4836,7 +4962,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                             </a>
                             {note.urlNotes && (
                               <div className="max-h-36 overflow-y-auto pr-1 custom-scrollbar bg-slate-50 dark:bg-slate-950/40 p-3 rounded-lg border border-slate-200 dark:border-slate-900">
-                                <FormattedStudyText text={note.urlNotes} />
+                                <FormattedStudyText text={note.urlNotes} richContent={note.richContentHtml} />
                               </div>
                             )}
                             {isTrackedReading && (
@@ -4944,7 +5070,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               <StudyNoteTableView headers={tableData.headers} rows={tableData.rows} />
                             ) : (
                               <div className="max-h-56 overflow-y-auto pr-1 custom-scrollbar bg-slate-50 dark:bg-slate-950/40 p-3 rounded-lg border border-slate-200 dark:border-slate-900">
-                                <FormattedStudyText text={note.content} />
+                                <FormattedStudyText text={note.content} richContent={note.richContentHtml} />
                               </div>
                             );
                           })()
@@ -4977,7 +5103,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                 </div>
                               )}
                               <div className="max-h-60 overflow-y-auto pr-1 custom-scrollbar bg-slate-50 dark:bg-slate-950/40 p-3 rounded-lg border border-slate-200 dark:border-slate-900">
-                                <FormattedStudyText text={note.content} />
+                                <FormattedStudyText text={note.content} richContent={note.richContentHtml} />
                               </div>
                               {isTrackedPassage && (
                                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -5044,12 +5170,16 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                             </div>
                           );
                         })() : note.category === "code_snippet" ? (
-                          <pre className="text-xs font-mono text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed max-h-56 overflow-y-auto pr-1 custom-scrollbar bg-slate-50 dark:bg-slate-950/40 p-3 rounded-lg border border-slate-200 dark:border-slate-900">
-                            {note.content}
-                          </pre>
+                          <div className="max-h-64 overflow-y-auto pr-1 custom-scrollbar bg-slate-50 dark:bg-slate-950/40 p-3 rounded-lg border border-slate-200 dark:border-slate-900">
+                            <FormattedStudyText
+                              text={note.content}
+                              richContent={note.richContentHtml}
+                              preserveCodeWhitespace
+                            />
+                          </div>
                         ) : (
                           <div className="max-h-56 overflow-y-auto pr-1 custom-scrollbar bg-slate-50 dark:bg-slate-950/40 p-3 rounded-lg border border-slate-200 dark:border-slate-900">
-                            <FormattedStudyText text={note.content} />
+                            <FormattedStudyText text={note.content} richContent={note.richContentHtml} />
                           </div>
                         )}
 
@@ -5341,6 +5471,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                                     <div className="pt-1 border-t border-teal-200/70 dark:border-teal-800/40 max-h-32 overflow-y-auto custom-scrollbar">
                                                       <FormattedStudyText
                                                         text={mn.definition || mn.answer || mn.urlNotes || mn.content}
+                                                        richContent={mn.richContentHtml}
+                                                        preserveCodeWhitespace={mn.category === "code_snippet"}
                                                         className="text-[11px]"
                                                       />
                                                     </div>
@@ -5699,7 +5831,11 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                                   </div>
                                                 ) : (
                                                   <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800 max-h-36 overflow-y-auto custom-scrollbar">
-                                                    <FormattedStudyText text={mn.definition || mn.answer || mn.urlNotes || mn.content} />
+                                                    <FormattedStudyText
+                                                      text={mn.definition || mn.answer || mn.urlNotes || mn.content}
+                                                      richContent={mn.richContentHtml}
+                                                      preserveCodeWhitespace={mn.category === "code_snippet"}
+                                                    />
                                                   </div>
                                                 )
                                               )}

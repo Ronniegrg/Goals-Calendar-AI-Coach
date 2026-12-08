@@ -170,7 +170,7 @@ export const ReadingPassageReaderModal: React.FC<ReadingPassageReaderModalProps>
           )}
           {hasRealText && (
             <div className="text-sm sm:text-[15px] leading-relaxed text-slate-800 dark:text-slate-100">
-              <FormattedStudyText text={rawContent} />
+              <FormattedStudyText text={rawContent} richContent={note.richContentHtml} />
             </div>
           )}
 
