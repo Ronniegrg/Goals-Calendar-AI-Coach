@@ -1,4 +1,4 @@
-import { KnowledgeQuestion, StudyArtifactNote } from "../types";
+import { GoalKnowledgeHub, KnowledgeQuestion, StudyArtifactNote } from "../types";
 
 export type TestSourceMode = "hybrid" | "notes_only" | "ai_only";
 
@@ -280,4 +280,169 @@ export function extractDirectQuestionsFromNotes(
     [extracted[i], extracted[j]] = [extracted[j], extracted[i]];
   }
   return extracted;
+}
+
+export function buildWeakDrillQuestions(
+  hub: GoalKnowledgeHub
+): {
+  questions: KnowledgeQuestion[];
+  missedTestsCount: number;
+  hardNotesCount: number;
+} {
+  const deduped = new Map<string, KnowledgeQuestion>();
+  let missedTestsCount = 0;
+  let hardNotesCount = 0;
+
+  const normalizeKey = (qText: string) =>
+    qText.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+  // 1. Collect missed or repeatedly wrong questions from saved tests (latest attempts first)
+  const tests = Array.isArray(hub.tests) ? hub.tests : [];
+  for (const test of tests) {
+    if (!Array.isArray(test.questions)) continue;
+    for (const q of test.questions) {
+      const answeredWrongLastRun =
+        q.lastCorrect === false ||
+        (typeof q.userSelectedIndex === "number" &&
+          !isQuestionAnswerCorrect(q, q.userSelectedIndex, q.userSelectedIndices)) ||
+        (Array.isArray(q.userSelectedIndices) &&
+          q.userSelectedIndices.length > 0 &&
+          !isQuestionAnswerCorrect(q, q.userSelectedIndex, q.userSelectedIndices));
+      const hasUnresolvedWrongHistory = (q.wrongCount || 0) > 0 && q.lastCorrect !== true;
+
+      if (!answeredWrongLastRun && !hasUnresolvedWrongHistory) continue;
+
+      const key = normalizeKey(q.question || "");
+      if (!key || deduped.has(key)) continue;
+
+      missedTestsCount += 1;
+      deduped.set(key, {
+        ...q,
+        id: `weak_test_${q.id}`,
+        userSelectedIndex: undefined,
+        userSelectedIndices: undefined,
+        sourceLabel: q.sourceLabel || `Missed in ${test.title}`
+      });
+    }
+  }
+
+  // 2. Collect question notes rated "again" or "hard"
+  const notes = Array.isArray(hub.notes) ? hub.notes : [];
+  const hardRatingNotes = notes.filter(
+    (n) => n.srsLastRating === "again" || n.srsLastRating === "hard"
+  );
+  const directHardQuestions = extractDirectQuestionsFromNotes(hardRatingNotes);
+  for (const q of directHardQuestions) {
+    const key = normalizeKey(q.question || "");
+    if (!key || deduped.has(key)) continue;
+    hardNotesCount += 1;
+    deduped.set(key, {
+      ...q,
+      id: `weak_note_${q.id}`,
+      sourceLabel: "Rated Again / Hard"
+    });
+  }
+
+  // 3. Convert Again/Hard definition, Q&A notes, or Again/Hard flashcards using hub distractors
+  const distractorPool: string[] = [];
+  for (const n of notes) {
+    const candidate = (n.definition || n.answer || "").trim();
+    if (candidate && candidate.length <= 180) distractorPool.push(candidate);
+  }
+  for (const fc of hub.flashcards || []) {
+    const back = (fc.back || "").trim();
+    if (back && back.length <= 180) distractorPool.push(back);
+  }
+
+  const pickDistractors = (correctAnswer: string): string[] => {
+    const lowerCorrect = correctAnswer.trim().toLowerCase();
+    const candidates = Array.from(
+      new Set(
+        distractorPool.filter(
+          (item) => item.trim().toLowerCase() !== lowerCorrect && item.trim().length > 2
+        )
+      )
+    );
+    for (let i = candidates.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
+    return candidates.slice(0, 3);
+  };
+
+  for (const n of hardRatingNotes) {
+    if (n.category !== "definition" && n.category !== "qa" && n.category !== "fill_in_blank") {
+      continue;
+    }
+    const promptText =
+      n.category === "definition"
+        ? `Which definition best matches "${(n.term || n.title || "").trim()}"?`
+        : (n.question || n.title || "").trim();
+    const correctAns = (n.category === "definition" ? n.definition || n.content : n.answer || n.content || "").trim();
+    if (!promptText || !correctAns || correctAns.length > 200) continue;
+
+    const distractors = pickDistractors(correctAns);
+    if (distractors.length < 1) continue;
+
+    const key = normalizeKey(promptText);
+    if (!key || deduped.has(key)) continue;
+
+    const options = [correctAns, ...distractors];
+    // Deterministic-friendly shuffle
+    for (let i = options.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [options[i], options[j]] = [options[j], options[i]];
+    }
+    const correctIndex = options.indexOf(correctAns);
+
+    hardNotesCount += 1;
+    deduped.set(key, {
+      id: `weak_note_def_${n.id}`,
+      question: promptText,
+      options,
+      correctIndex: Math.max(0, correctIndex),
+      explanation: n.explanation?.trim() || `Correct answer: ${correctAns}`,
+      difficulty: "medium",
+      sourceType: "note",
+      sourceLabel: `Rated ${n.srsLastRating === "again" ? "Again" : "Hard"}`
+    });
+  }
+
+  for (const fc of hub.flashcards || []) {
+    if (fc.srsLastRating !== "again" && fc.srsLastRating !== "hard") continue;
+    const front = (fc.front || "").trim();
+    const back = (fc.back || "").trim();
+    if (!front || !back || back.length > 200) continue;
+    const promptText = `Flashcard Recall: ${front}`;
+    const key = normalizeKey(promptText);
+    if (!key || deduped.has(key)) continue;
+
+    const distractors = pickDistractors(back);
+    if (distractors.length < 1) continue;
+
+    const options = [back, ...distractors];
+    for (let i = options.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [options[i], options[j]] = [options[j], options[i]];
+    }
+    const correctIndex = options.indexOf(back);
+
+    hardNotesCount += 1;
+    deduped.set(key, {
+      id: `weak_fc_${fc.id}`,
+      question: promptText,
+      options,
+      correctIndex: Math.max(0, correctIndex),
+      explanation: `Flashcard answer: ${back}`,
+      difficulty: "medium",
+      sourceType: "note",
+      sourceLabel: `Card Rated ${fc.srsLastRating === "again" ? "Again" : "Hard"}`
+    });
+  }
+
+  return {
+    questions: Array.from(deduped.values()),
+    missedTestsCount,
+    hardNotesCount
+  };
 }

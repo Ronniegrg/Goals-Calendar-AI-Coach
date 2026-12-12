@@ -62,6 +62,8 @@ export interface SettingsViewProps {
   onChangeCoachPersona: (persona: "mentor" | "drill" | "data") => void;
   aiCoachExclusiveGoals: boolean;
   onChangeAiCoachExclusiveGoals: (enabled: boolean) => void;
+  staticGoalsCount?: number;
+  onConvertStaticGoalsToDynamic?: () => void;
   initialSection?: SettingsSection;
   themeMode: "auto" | "dark" | "light";
   onChangeThemeMode: (theme: "auto" | "dark" | "light") => void;
@@ -105,6 +107,8 @@ export default function SettingsView({
   onChangeCoachPersona,
   aiCoachExclusiveGoals,
   onChangeAiCoachExclusiveGoals,
+  staticGoalsCount = 0,
+  onConvertStaticGoalsToDynamic,
   initialSection,
   themeMode,
   onChangeThemeMode,
@@ -795,20 +799,33 @@ export default function SettingsView({
                   </div>
                 </div>
 
-                {onNavigateToGoals && (
-                  <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                {(onNavigateToGoals || (onConvertStaticGoalsToDynamic && staticGoalsCount > 0)) && (
+                  <div className="pt-3 border-t border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
                     <span>
                       {aiCoachExclusiveGoals
                         ? "Active rule: Manual + Goal creation is disabled across Goals & Calendar."
                         : "Active rule: Both Manual Form and Discuss with AI Coach are available."}
                     </span>
-                    <button
-                      type="button"
-                      onClick={onNavigateToGoals}
-                      className="text-xs font-bold text-indigo-600 dark:text-indigo-300 hover:underline cursor-pointer shrink-0"
-                    >
-                      Go to Goals &rarr;
-                    </button>
+                    <div className="flex items-center gap-3 shrink-0">
+                      {onConvertStaticGoalsToDynamic && staticGoalsCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={onConvertStaticGoalsToDynamic}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer shadow-xs"
+                        >
+                          Convert {staticGoalsCount} Static {staticGoalsCount === 1 ? "Goal" : "Goals"} to Dynamic
+                        </button>
+                      )}
+                      {onNavigateToGoals && (
+                        <button
+                          type="button"
+                          onClick={onNavigateToGoals}
+                          className="text-xs font-bold text-indigo-600 dark:text-indigo-300 hover:underline cursor-pointer shrink-0"
+                        >
+                          Go to Goals &rarr;
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

@@ -80,6 +80,7 @@ export const StudyMediaImage: React.FC<StudyMediaImageProps> = ({
       src={resolvedSrc}
       alt={alt}
       loading={loading}
+      decoding="async"
       onError={() => {
         void handleError();
       }}

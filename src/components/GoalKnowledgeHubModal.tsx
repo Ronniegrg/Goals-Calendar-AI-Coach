@@ -58,6 +58,7 @@ import { persistImageAsset, persistImageAssets, resolveImageRefsToDataUrls } fro
 import { StudyMediaImage } from "./StudyMediaImage";
 import { checkFillInBlankGuess, resolveFillInBlankDraft, splitFillInBlankSegments } from "../lib/fillInBlank";
 import {
+  buildWeakDrillQuestions,
   extractDirectQuestionsFromNotes,
   formatQuestionCorrectAnswerText,
   formatQuestionUserAnswerText,
@@ -163,6 +164,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const [noteSearchQuery, setNoteSearchQuery] = useState<string>("");
   const [expandedNoteIds, setExpandedNoteIds] = useState<Record<string, boolean>>({});
   const [allNotesExpanded, setAllNotesExpanded] = useState<boolean>(false);
+  const [visibleNotesCount, setVisibleNotesCount] = useState<number>(40);
   const [highlightedNoteId, setHighlightedNoteId] = useState<string | null>(initialNoteId || null);
   const [jumpedFromTestReview, setJumpedFromTestReview] = useState(false);
 
@@ -1768,6 +1770,23 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     }
   };
 
+  const weakDrillData = React.useMemo(
+    () => buildWeakDrillQuestions(currentHub),
+    [currentHub.tests, currentHub.notes, currentHub.flashcards]
+  );
+
+  const handleStartWeakDrill = () => {
+    if (weakDrillData.questions.length === 0) return;
+    const drillTest: KnowledgeTestArtifact = {
+      id: `weak_drill_${Date.now()}`,
+      title: "Weak & Missed Drill",
+      generationMode: "notes_only",
+      questions: weakDrillData.questions,
+      createdAt: new Date().toISOString()
+    };
+    startTest(drillTest);
+  };
+
   const finishTest = () => {
     if (!activeTest) return;
     let correctCount = 0;
@@ -1782,29 +1801,65 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       finalizedAnswers[currentQuestionIndex] = selectedOptionIndex;
     }
 
-    activeTest.questions.forEach((q, idx) => {
-      if (isQuestionAnswerCorrect(q, finalizedAnswers[idx], finalizedMultiAnswers[idx])) {
-        correctCount++;
-      }
+    const nowIso = new Date().toISOString();
+    const normPromptKey = (text: string) =>
+      text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const outcomeByPrompt = new Map<string, boolean>();
+
+    const evaluatedQuestions = activeTest.questions.map((q, idx) => {
+      const isRight = isQuestionAnswerCorrect(q, finalizedAnswers[idx], finalizedMultiAnswers[idx]);
+      if (isRight) correctCount++;
+      const key = normPromptKey(q.question || "");
+      if (key) outcomeByPrompt.set(key, isRight);
+      return {
+        ...q,
+        userSelectedIndex: finalizedAnswers[idx],
+        userSelectedIndices: finalizedMultiAnswers[idx],
+        lastCorrect: isRight,
+        wrongCount: isRight ? (q.wrongCount || 0) : (q.wrongCount || 0) + 1,
+        ...(isRight ? {} : { lastWrongAt: nowIso })
+      };
     });
 
-    const totalQuestions = activeTest.questions.length;
+    const totalQuestions = Math.max(1, activeTest.questions.length);
     const scorePercent = Math.round((correctCount / totalQuestions) * 100);
-    const fraction = `${correctCount}/${totalQuestions}`;
+    const fraction = `${correctCount}/${activeTest.questions.length}`;
 
     const updatedTest: KnowledgeTestArtifact = {
       ...activeTest,
-      completedAt: new Date().toISOString(),
+      questions: evaluatedQuestions,
+      completedAt: nowIso,
       lastScore: scorePercent,
       lastScoreFraction: fraction,
       attemptsCount: (activeTest.attemptsCount || 0) + 1
     };
 
-    const updatedTests = currentHub.tests.map(t => t.id === activeTest.id ? updatedTest : t);
+    const isWeakDrill = activeTest.id.startsWith("weak_drill_");
+    const updatedTests = currentHub.tests.map((t) => {
+      if (!isWeakDrill && t.id === activeTest.id) {
+        return updatedTest;
+      }
+      // Sync question mastery status back onto source tests so resolved weak items clear from Weak Drill
+      return {
+        ...t,
+        questions: t.questions.map((srcQ) => {
+          const k = normPromptKey(srcQ.question || "");
+          if (!k || !outcomeByPrompt.has(k)) return srcQ;
+          const passedNow = outcomeByPrompt.get(k)!;
+          return {
+            ...srcQ,
+            lastCorrect: passedNow,
+            wrongCount: passedNow ? (srcQ.wrongCount || 0) : (srcQ.wrongCount || 0) + 1,
+            ...(passedNow ? {} : { lastWrongAt: nowIso })
+          };
+        })
+      };
+    });
+
     saveHub({
       ...currentHub,
       tests: updatedTests,
-      lastTestedAt: new Date().toISOString()
+      lastTestedAt: nowIso
     });
 
     setTestUserAnswers(finalizedAnswers);
@@ -2213,41 +2268,60 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     return true;
   };
 
-  const categoryFilteredNotes = currentHub.notes.filter((n) => {
-    if (selectedNoteCategory !== "all") {
-      return n.category === selectedNoteCategory;
-    }
-    return matchesNoteGroup(n.category);
-  });
-
-  const duplicateFilteredNotes = showOnlyDuplicates
-    ? categoryFilteredNotes.filter(n => Boolean(existingDuplicatesReport.byNoteId[n.id]?.length))
-    : categoryFilteredNotes;
-
   const trimmedSearchQuery = noteSearchQuery.trim().toLowerCase();
-  const filteredNotes = trimmedSearchQuery
-    ? duplicateFilteredNotes.filter((n) => {
-        const haystack = [
-          n.title,
-          n.content,
-          n.question,
-          n.answer,
-          n.explanation,
-          n.term,
-          n.definition,
-          n.url,
-          n.urlNotes,
-          n.chapterTitle,
-          n.sourceFileName,
-          ...(n.keyTerms || []),
-          ...(n.options || [])
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        return haystack.includes(trimmedSearchQuery);
-      })
-    : duplicateFilteredNotes;
+
+  const filteredNotes = React.useMemo(() => {
+    const categoryFiltered = currentHub.notes.filter((n) => {
+      if (selectedNoteCategory !== "all") {
+        return n.category === selectedNoteCategory;
+      }
+      return matchesNoteGroup(n.category);
+    });
+
+    const dupFiltered = showOnlyDuplicates
+      ? categoryFiltered.filter(n => Boolean(existingDuplicatesReport.byNoteId[n.id]?.length))
+      : categoryFiltered;
+
+    if (!trimmedSearchQuery) return dupFiltered;
+    return dupFiltered.filter((n) => {
+      const haystack = [
+        n.title,
+        n.content,
+        n.question,
+        n.answer,
+        n.explanation,
+        n.term,
+        n.definition,
+        n.url,
+        n.urlNotes,
+        n.chapterTitle,
+        n.sourceFileName,
+        ...(n.keyTerms || []),
+        ...(n.options || [])
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(trimmedSearchQuery);
+    });
+  }, [currentHub.notes, selectedNoteCategory, selectedNoteGroup, showOnlyDuplicates, existingDuplicatesReport, trimmedSearchQuery]);
+
+  React.useEffect(() => {
+    setVisibleNotesCount(40);
+  }, [selectedNoteCategory, selectedNoteGroup, showOnlyDuplicates, trimmedSearchQuery]);
+
+  React.useEffect(() => {
+    if (!highlightedNoteId) return;
+    const idx = filteredNotes.findIndex((n) => n.id === highlightedNoteId);
+    if (idx >= 0 && idx + 1 > visibleNotesCount) {
+      setVisibleNotesCount(idx + 12);
+    }
+  }, [highlightedNoteId, filteredNotes, visibleNotesCount]);
+
+  const displayedNotes = React.useMemo(
+    () => filteredNotes.slice(0, visibleNotesCount),
+    [filteredNotes, visibleNotesCount]
+  );
 
   const totalFlashcards = currentHub.flashcards.length;
   const masteredFlashcards = currentHub.flashcards.filter(f => f.mastered).length;
@@ -3967,8 +4041,9 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                   )}
                 </div>
               ) : (
+                <>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
-                  {filteredNotes.map((note) => {
+                  {displayedNotes.map((note) => {
                     const dupRelations = existingDuplicatesReport.byNoteId[note.id] || [];
                     const topDup = dupRelations[0];
                     const isDupHighlighted = Boolean(topDup);
@@ -5310,6 +5385,28 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                   );
                   })}
                 </div>
+                {filteredNotes.length > displayedNotes.length && (
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800/70">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      Showing {displayedNotes.length} of {filteredNotes.length} notes
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleNotesCount((prev) => prev + 40)}
+                      className="px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 cursor-pointer whitespace-nowrap transition-colors"
+                    >
+                      Show 40 more ({filteredNotes.length - displayedNotes.length} left)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleNotesCount(filteredNotes.length)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-violet-700 hover:text-violet-900 dark:text-violet-300 dark:hover:text-white cursor-pointer whitespace-nowrap"
+                    >
+                      Show all
+                    </button>
+                  </div>
+                )}
+                </>
               )}
             </div>
           )}
@@ -5850,6 +5947,36 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         )}
                       </>
                     )}
+                  </div>
+
+                  {/* Drill Weak & Missed Card */}
+                  <div className="p-4 rounded-xl bg-amber-50/80 border border-amber-200 dark:bg-amber-950/20 dark:border-amber-700/40 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Target className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <h4 className="text-sm font-semibold text-amber-950 dark:text-amber-100">
+                          Drill Weak &amp; Missed
+                        </h4>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                          {weakDrillData.questions.length > 0
+                            ? `${weakDrillData.questions.length} weak items ready (${weakDrillData.missedTestsCount} missed quiz Qs · ${weakDrillData.hardNotesCount} Again/Hard notes & cards).`
+                            : "No missed quiz questions or Hard/Again items queued right now."}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={weakDrillData.questions.length === 0}
+                      onClick={handleStartWeakDrill}
+                      className="keep-white px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white !text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-xs transition-colors"
+                    >
+                      <RotateCw className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {weakDrillData.questions.length > 0
+                          ? `Start Weak Drill (${weakDrillData.questions.length})`
+                          : "Nothing Weak Yet"}
+                      </span>
+                    </button>
                   </div>
 
                   {currentHub.tests.length === 0 ? (

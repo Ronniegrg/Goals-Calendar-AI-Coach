@@ -39,7 +39,7 @@ import {
   enforceWeeklyTargetQuotas,
   getPriorityScore as getSchedulePriorityScore 
 } from "./lib/scheduleOptimizer";
-import { analyzeUserStudyFlow, computeDynamicGoalSignals } from "./lib/studyFlow";
+import { analyzeUserStudyFlow, buildDefaultDynamicTimingFromFlow, computeDynamicGoalSignals } from "./lib/studyFlow";
 import { UserEnergyProfile, DEFAULT_USER_ENERGY_PROFILE } from "./lib/energyProfile";
 import { goalsHaveUnmigratedMedia, offloadGoalMediaDataUrls } from "./lib/mediaStorage";
 import { auth, basicGoogleProvider, testFirestoreConnection } from "./lib/firebase";
@@ -266,6 +266,18 @@ export default function App() {
   };
 
   const [autopilotUndoSnapshot, setAutopilotUndoSnapshot] = useState<CalendarEvent[] | null>(null);
+  const [autopilotUndoGoalsSnapshot, setAutopilotUndoGoalsSnapshot] = useState<Goal[] | null>(null);
+  const [autopilotUndoLabel, setAutopilotUndoLabel] = useState<string>("AI Reschedule");
+
+  const saveAiUndoSnapshot = (
+    label: string,
+    eventsSnap: CalendarEvent[] = eventsRef.current,
+    goalsSnap?: Goal[]
+  ) => {
+    setAutopilotUndoSnapshot(eventsSnap.map((e) => ({ ...e })));
+    setAutopilotUndoGoalsSnapshot(goalsSnap ? goalsSnap.map((g) => ({ ...g })) : null);
+    setAutopilotUndoLabel(label);
+  };
   const [autopilotPacing, setAutopilotPacing] = useState<AutopilotPacing>(() => {
     return (localStorage.getItem("ai_autopilot_pacing") as AutopilotPacing) || "balanced";
   });
@@ -305,10 +317,74 @@ export default function App() {
 
   const handleUndoAutopilot = () => {
     if (!autopilotUndoSnapshot) return;
+    const restoredGoals = autopilotUndoGoalsSnapshot || goalsRef.current;
     setEvents(autopilotUndoSnapshot);
-    syncToCloud(goals, autopilotUndoSnapshot, availability, notifications, coachMessages);
+    eventsRef.current = autopilotUndoSnapshot;
+    if (autopilotUndoGoalsSnapshot) {
+      setGoals(autopilotUndoGoalsSnapshot);
+      goalsRef.current = autopilotUndoGoalsSnapshot;
+    }
+    syncToCloud(restoredGoals, autopilotUndoSnapshot, availability, notifications, coachMessages);
+    const undoneLabel = autopilotUndoLabel || "AI Reschedule";
     setAutopilotUndoSnapshot(null);
-    triggerSystemNotification("Autopilot Undo", "Rolled back schedule to pre-autopilot state.", "success");
+    setAutopilotUndoGoalsSnapshot(null);
+    setAutopilotUndoLabel("AI Reschedule");
+    triggerSystemNotification("Schedule Undo", `Rolled back "${undoneLabel}" to your previous schedule.`, "success");
+  };
+
+  const handleConvertStaticGoalsToDynamic = () => {
+    const currentGoals = goalsRef.current;
+    const staticGoals = currentGoals.filter((g) => g.schedulingMode !== "dynamic");
+    if (staticGoals.length === 0) {
+      triggerSystemNotification("All Goals Already Dynamic", "Every goal is already using Dynamic AI Paced scheduling.", "success");
+      return;
+    }
+    const flowProfile = analyzeUserStudyFlow({
+      events: eventsRef.current,
+      goals: currentGoals,
+      availability: availabilityRef.current,
+      energyProfile: energyProfileRef.current,
+      burnoutLimits: burnoutLimitsRef.current
+    });
+    const fallbackStrategy = buildDefaultDynamicTimingFromFlow(flowProfile);
+    const nowIso = new Date().toISOString();
+
+    saveAiUndoSnapshot("Convert Static Goals to Dynamic", eventsRef.current, currentGoals);
+
+    const updatedGoals: Goal[] = currentGoals.map((g) => {
+      if (g.schedulingMode === "dynamic") return g;
+      return {
+        ...g,
+        schedulingMode: "dynamic",
+        dynamicTimingStrategy: g.dynamicTimingStrategy || fallbackStrategy,
+        dynamicReason:
+          g.dynamicReason ||
+          "Converted to Dynamic AI Paced using your observed weekday & weekend study flow.",
+        lastDynamicAdjustedAt: nowIso
+      };
+    });
+
+    const unified = runUnifiedAutoScheduler({
+      goals: updatedGoals,
+      events: eventsRef.current,
+      availability: availabilityRef.current,
+      energyProfile: energyProfileRef.current,
+      burnoutLimits: burnoutLimitsRef.current,
+      horizonDays: 14,
+      rebuildAutoScheduled: true
+    });
+
+    goalsRef.current = updatedGoals;
+    eventsRef.current = unified.optimizedEvents;
+    setGoals(updatedGoals);
+    setEvents(unified.optimizedEvents);
+    syncToCloud(updatedGoals, unified.optimizedEvents, availabilityRef.current, notificationsRef.current, coachMessagesRef.current);
+
+    triggerSystemNotification(
+      "Goals Converted to Dynamic AI Paced",
+      `Switched ${staticGoals.length} goal(s) to Dynamic AI Paced scheduling and aligned upcoming sessions.`,
+      "success"
+    );
   };
 
   const handleTriggerLifeHappened = (chosenDate?: Date) => {
@@ -323,7 +399,7 @@ export default function App() {
       targetDate: target
     });
     if (result.movedCount > 0) {
-      setAutopilotUndoSnapshot([...events]);
+      saveAiUndoSnapshot("Rest Day Shift", events);
       setEvents(result.updatedEvents);
       syncToCloud(goals, result.updatedEvents, availability, notifications, coachMessages);
       triggerSystemNotification(
@@ -1537,7 +1613,7 @@ export default function App() {
 
     if (hasChanges) {
       if (rebuildAutoScheduled) {
-        setAutopilotUndoSnapshot([...currentEvents]);
+        saveAiUndoSnapshot("AI Auto-Schedule", currentEvents);
       }
       setEvents(result.optimizedEvents);
       syncToCloud(currentGoals, result.optimizedEvents, currentAvailability, notifications, coachMessages);
@@ -1644,7 +1720,7 @@ export default function App() {
     });
 
     if (result.overdueRescheduledCount > 0 || result.collisionsResolvedCount > 0) {
-      setAutopilotUndoSnapshot([...events]);
+      saveAiUndoSnapshot("Autopilot Self-Heal", events);
       setEvents(result.healedEvents);
       syncToCloud(goals, result.healedEvents, availability, notifications, coachMessages);
 
@@ -2698,6 +2774,7 @@ export default function App() {
       });
     }
 
+    saveAiUndoSnapshot("Calendar Reset & Regenerate", events);
     setEvents(remainingEvents);
     syncToCloud(goals, remainingEvents, availability, notifications, coachMessages);
 
@@ -2705,7 +2782,7 @@ export default function App() {
       triggerAutoScheduler(goals, remainingEvents, availability);
       triggerSystemNotification(
         "Calendar Regenerated",
-        "⚡ Calendar schedule was cleanly reset and regenerated based on your active goals & availability!",
+        "Calendar schedule was cleanly reset and regenerated based on your active goals & availability.",
         "success"
       );
     }, 150);
@@ -2715,6 +2792,7 @@ export default function App() {
   const handleAlignPrioritiesAndDeduplicate = () => {
     const { optimizedEvents, duplicatesRemoved, quotaExcessRemoved, priorityAdjusted, slumpAdjusted, buffersAdded } = sanitizeAndOptimizeSchedule(events, goals, energyProfile, availability);
     if (duplicatesRemoved > 0 || quotaExcessRemoved > 0 || priorityAdjusted > 0 || (slumpAdjusted && slumpAdjusted > 0) || (buffersAdded && buffersAdded > 0)) {
+      saveAiUndoSnapshot("Priority & Quota Alignment", events);
       setEvents(optimizedEvents);
       syncToCloud(goals, optimizedEvents, availability, notifications, coachMessages);
       const changesList: string[] = [];
@@ -3248,6 +3326,7 @@ export default function App() {
         nextEvents = unified.optimizedEvents;
       }
 
+      saveAiUndoSnapshot("Dynamic AI Pace Rebalance", eventsRef.current, latestGoals);
       goalsRef.current = updatedGoals;
       eventsRef.current = nextEvents;
       setGoals(updatedGoals);
@@ -3413,7 +3492,7 @@ export default function App() {
     });
 
     if (result.addedCount > 0 || result.removedCount > 0 || result.buffersAdded > 0) {
-      setAutopilotUndoSnapshot([...events]);
+      saveAiUndoSnapshot(`Schedule "${targetGoal.name}"`, events);
       setEvents(result.optimizedEvents);
       syncToCloud(goals, result.optimizedEvents, availability, notifications, coachMessages);
       const flexMsg = result.flexedCount > 0 ? ` (${result.flexedCount} flexed to open active window)` : "";
@@ -4101,6 +4180,7 @@ export default function App() {
               autopilotPacing={autopilotPacing}
               onChangeAutopilotPacing={handleSetAutopilotPacing}
               canUndoAutopilot={autopilotUndoSnapshot !== null}
+              autopilotUndoLabel={autopilotUndoLabel}
               onUndoAutopilot={handleUndoAutopilot}
               onLifeHappenedToday={handleTriggerLifeHappened}
               burnoutLimits={burnoutLimits}
@@ -4165,7 +4245,7 @@ export default function App() {
             externalAutopilotMode={autopilotMode}
             onAutopilotModeChange={handleSetAutopilotMode}
             onApplySchedule={(newEvents, summaryMsg) => {
-              setAutopilotUndoSnapshot([...events]);
+              saveAiUndoSnapshot("AI Schedule Proposal", events);
               setEvents(newEvents);
               syncToCloud(goals, newEvents, availability, notifications, coachMessages);
               triggerSystemNotification(
@@ -4276,6 +4356,8 @@ export default function App() {
             }}
             aiCoachExclusiveGoals={aiCoachExclusiveGoals}
             onChangeAiCoachExclusiveGoals={handleSetAiCoachExclusiveGoals}
+            staticGoalsCount={goals.filter((g) => g.schedulingMode !== "dynamic").length}
+            onConvertStaticGoalsToDynamic={handleConvertStaticGoalsToDynamic}
             initialSection={settingsInitialSection}
             themeMode={themeMode}
             onChangeThemeMode={setThemeMode}

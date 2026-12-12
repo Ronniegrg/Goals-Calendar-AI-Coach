@@ -55,7 +55,7 @@ import {
   RotateCcw,
   StickyNote
 } from "lucide-react";
-import { CalendarEvent, Goal, GoalType, TimePreference, AvailabilityWindow, SessionSubStep, AutopilotMode, AutopilotPacing, DailyBurnoutLimits } from "../types";
+import { CalendarEvent, Goal, GoalSchedulingMode, GoalType, TimePreference, AvailabilityWindow, SessionSubStep, AutopilotMode, AutopilotPacing, DailyBurnoutLimits } from "../types";
 import { GoalIconPicker, renderGoalIcon } from "../lib/goalIcons";
 import FocusTimerModal, { triggerFocusTimer, getActiveTimerSnapshot, ActiveTimerData } from "./FocusTimerModal";
 import GoalStartBriefingModal from "./GoalStartBriefingModal";
@@ -78,8 +78,14 @@ import {
   deduplicateDailyGoalEvents, 
   alignDailyEventsByPriority,
   findGoalForEvent,
-  getPriorityScore 
+  getPriorityScore,
+  buildEventPlacementReason
 } from "../lib/scheduleOptimizer";
+import { 
+  analyzeUserStudyFlow, 
+  buildDefaultDynamicTimingFromFlow, 
+  formatDecimalHour 
+} from "../lib/studyFlow";
 import { 
   UserEnergyProfile, 
   DEFAULT_USER_ENERGY_PROFILE,
@@ -187,6 +193,7 @@ interface CalendarViewProps {
   autopilotPacing?: AutopilotPacing;
   onChangeAutopilotPacing?: (pacing: AutopilotPacing) => void;
   canUndoAutopilot?: boolean;
+  autopilotUndoLabel?: string;
   onUndoAutopilot?: () => void;
   onLifeHappenedToday?: (chosenDate?: Date) => void;
   burnoutLimits?: DailyBurnoutLimits;
@@ -226,6 +233,7 @@ export default function CalendarView({
   autopilotPacing = "balanced",
   onChangeAutopilotPacing,
   canUndoAutopilot = false,
+  autopilotUndoLabel = "AI Reschedule",
   onUndoAutopilot,
   onLifeHappenedToday,
   burnoutLimits,
@@ -270,12 +278,25 @@ export default function CalendarView({
   const [isCustomGoalDuration, setIsCustomGoalDuration] = useState(false);
   const [customGoalDurationVal, setCustomGoalDurationVal] = useState("25");
   const [goalTimePref, setGoalTimePref] = useState<TimePreference>(TimePreference.ANY);
+  const [goalSchedulingMode, setGoalSchedulingMode] = useState<GoalSchedulingMode>("static");
   const [goalCustomStart, setGoalCustomStart] = useState("14:00");
   const [goalCustomEnd, setGoalCustomEnd] = useState("16:00");
   const [goalColor, setGoalColor] = useState("#f43f5e");
   const [goalIcon, setGoalIcon] = useState("target");
   const [goalSubSteps, setGoalSubSteps] = useState<SessionSubStep[]>([]);
   const [isGeneratingGoalSubSteps, setIsGeneratingGoalSubSteps] = useState(false);
+
+  const studyFlowPreview = useMemo(
+    () =>
+      analyzeUserStudyFlow({
+        events,
+        goals,
+        availability,
+        energyProfile,
+        burnoutLimits
+      }),
+    [events, goals, availability, energyProfile, burnoutLimits]
+  );
   
   // Event Form State
   const [showAddModal, setShowAddModal] = useState(false);
@@ -3168,6 +3189,7 @@ export default function CalendarView({
     setIsCustomGoalDuration(false);
     setCustomGoalDurationVal("25");
     setGoalTimePref(TimePreference.ANY);
+    setGoalSchedulingMode("static");
     setGoalCustomStart("14:00");
     setGoalCustomEnd("16:00");
     setGoalColor("#f43f5e");
@@ -3192,6 +3214,7 @@ export default function CalendarView({
       setCustomGoalDurationVal("25");
     }
     setGoalTimePref(g.timePreference);
+    setGoalSchedulingMode(g.schedulingMode === "dynamic" ? "dynamic" : "static");
     setGoalCustomStart(g.customTimeStart || "14:00");
     setGoalCustomEnd(g.customTimeEnd || "16:00");
     setGoalColor(g.color);
@@ -3219,6 +3242,11 @@ export default function CalendarView({
 
     if (editingGoalId) {
       if (onEditGoal) {
+        const existingGoal = goals.find((item) => item.id === editingGoalId);
+        const nextDynamicStrategy =
+          goalSchedulingMode === "dynamic"
+            ? existingGoal?.dynamicTimingStrategy || buildDefaultDynamicTimingFromFlow(studyFlowPreview)
+            : undefined;
         onEditGoal(editingGoalId, {
           name: goalName.trim(),
           type: goalType,
@@ -3229,11 +3257,17 @@ export default function CalendarView({
           customTimeStart: customStartVal,
           customTimeEnd: customEndVal,
           color: goalColor,
-          icon: goalIcon
+          icon: goalIcon,
+          schedulingMode: goalSchedulingMode,
+          ...(nextDynamicStrategy ? { dynamicTimingStrategy: nextDynamicStrategy } : {})
         });
       }
     } else {
       if (onAddGoal) {
+        const nextDynamicStrategy =
+          goalSchedulingMode === "dynamic"
+            ? buildDefaultDynamicTimingFromFlow(studyFlowPreview)
+            : undefined;
         onAddGoal({
           name: goalName.trim(),
           type: goalType,
@@ -3244,7 +3278,9 @@ export default function CalendarView({
           customTimeStart: customStartVal,
           customTimeEnd: customEndVal,
           color: goalColor,
-          icon: goalIcon
+          icon: goalIcon,
+          schedulingMode: goalSchedulingMode,
+          ...(nextDynamicStrategy ? { dynamicTimingStrategy: nextDynamicStrategy } : {})
         });
       }
     }
@@ -3737,6 +3773,19 @@ export default function CalendarView({
                 </div>
               )}
             </div>
+
+            {canUndoAutopilot && onUndoAutopilot && (
+              <button
+                type="button"
+                id="cal_direct_undo_ai_btn"
+                onClick={onUndoAutopilot}
+                title={`Undo "${autopilotUndoLabel}" and restore your previous calendar`}
+                className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-500/35 text-xs font-bold flex items-center gap-1.5 min-h-[32px] whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>Undo AI</span>
+              </button>
+            )}
 
             {/* Focus Target Goal Button */}
             <button
@@ -4923,6 +4972,19 @@ export default function CalendarView({
                       {/* Expanded Section: Actions & Controls (ONLY shown when hovered) */}
                       {isHovered && (
                         <div className="flex flex-col gap-1.5 mt-1 pt-1.5 border-t border-black/10 dark:border-white/10" onClick={(e) => e.stopPropagation()}>
+                          {(() => {
+                            const tiedGoal = findGoalForEvent(evt, goals);
+                            const why = buildEventPlacementReason(evt, tiedGoal, energyProfile);
+                            return (
+                              <div
+                                className="text-[9.5px] leading-snug text-slate-700 dark:text-slate-300 flex items-start gap-1"
+                                title={why.detail}
+                              >
+                                <Compass className="w-3 h-3 text-indigo-500 dark:text-indigo-300 shrink-0 mt-0.5" />
+                                <span className="line-clamp-2">{why.headline}</span>
+                              </div>
+                            );
+                          })()}
                           
                           {/* Primary Action Buttons: Start Timer & Done */}
                           <div className="flex items-center gap-1.5">
@@ -5316,6 +5378,19 @@ export default function CalendarView({
                                   </span>
                                 </div>
                               </div>
+                              {(() => {
+                                const tiedGoal = findGoalForEvent(evt, goals);
+                                const why = buildEventPlacementReason(evt, tiedGoal, energyProfile);
+                                return (
+                                  <p
+                                    className="text-[10px] text-slate-600 dark:text-slate-300 mb-1.5 flex items-center gap-1"
+                                    title={why.detail}
+                                  >
+                                    <Compass className="w-3 h-3 text-indigo-500 dark:text-indigo-300 shrink-0" />
+                                    <span className="truncate">{why.headline}</span>
+                                  </p>
+                                );
+                              })()}
                               {evt.notes && <p className="text-[10px] opacity-75 mb-2 italic">"{evt.notes}"</p>}
                               {evt.completionNote && (
                                 <p className="text-[10px] text-amber-700 dark:text-amber-300 font-bold italic mb-2 flex items-start gap-1 bg-amber-500/15 dark:bg-amber-500/10 p-1.5 rounded border border-amber-500/30 dark:border-amber-500/20">
@@ -5534,25 +5609,61 @@ export default function CalendarView({
 
       {/* MODAL WINDOW: Create / Edit Goal */}
       {showGoalForm && (!aiCoachExclusiveGoals || Boolean(editingGoalId)) && (
-        <div id="add_goal_modal_backdrop" className="fixed inset-0 bg-[#020205]/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div id="add_goal_modal_card" className="bg-[#0f111a] border border-white/12 rounded-2xl shadow-2xl w-full max-w-lg p-6 relative">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-4">
-              <h3 className="font-sans font-bold text-white text-base flex items-center gap-2">
-                <Target className="w-5 h-5 text-indigo-400" />
+        <div id="add_goal_modal_backdrop" className="fixed inset-0 bg-slate-950/50 dark:bg-[#020205]/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
+          <div id="add_goal_modal_card" className="bg-white dark:bg-[#0f111a] border border-slate-200 dark:border-white/12 rounded-2xl shadow-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-6 relative text-slate-900 dark:text-white">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/10 pb-3 mb-4">
+              <h3 className="font-sans font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
+                <Target className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
                 {editingGoalId ? "Edit Routine Goal" : "Create New Goal"}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowGoalForm(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                className="p-1 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSaveGoal} className="space-y-4">
+              <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#0b0d17] border border-slate-200 dark:border-white/10 flex-wrap">
+                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                  Scheduling Mode
+                </span>
+                <div className="inline-flex rounded-lg bg-slate-200/80 dark:bg-black/40 border border-slate-300 dark:border-white/10 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setGoalSchedulingMode("static")}
+                    className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                      goalSchedulingMode === "static"
+                        ? "bg-indigo-600 text-white shadow-xs"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    Static Fixed Target
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGoalSchedulingMode("dynamic")}
+                    className={`px-2.5 py-1 rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                      goalSchedulingMode === "dynamic"
+                        ? "bg-emerald-600 text-white shadow-xs"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    <Bot className="w-3 h-3" />
+                    <span>Dynamic AI Paced</span>
+                  </button>
+                </div>
+                {goalSchedulingMode === "dynamic" && (
+                  <p className="w-full text-[11px] text-emerald-700 dark:text-emerald-300 pt-1">
+                    Adapts weekly frequency &amp; weekday (~{formatDecimalHour(studyFlowPreview.weekdayPreferredHour)}) vs. weekend (~{formatDecimalHour(studyFlowPreview.weekendPreferredHour)}) timing from your study flow.
+                  </p>
+                )}
+              </div>
+
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Goal Name *</label>
+                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Goal Name *</label>
                 <input
                   type="text"
                   required
@@ -5560,17 +5671,17 @@ export default function CalendarView({
                   placeholder="e.g. Cybersecurity Study, Strength Workout"
                   value={goalName}
                   onChange={(e) => setGoalName(e.target.value)}
-                  className="w-full text-xs p-2.5 bg-white/5 border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400 focus:bg-white/10 transition placeholder:text-slate-500"
+                  className="w-full text-xs p-2.5 bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition placeholder:text-slate-400 dark:placeholder:text-slate-500"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Type Focus</label>
+                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Type Focus</label>
                   <select
                     value={goalType}
                     onChange={(e) => setGoalType(e.target.value as GoalType)}
-                    className="w-full text-xs p-2.5 bg-[#0f111a] border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400"
+                    className="w-full text-xs p-2.5 bg-slate-50 dark:bg-[#0f111a] border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                   >
                     <option value={GoalType.WORKOUT}>Workout Focus</option>
                     <option value={GoalType.STUDY}>Study Focus</option>
@@ -5582,24 +5693,24 @@ export default function CalendarView({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Subcategory</label>
+                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Subcategory</label>
                   <input
                     type="text"
                     placeholder="e.g. Learning, Fitness"
                     value={goalCategory}
                     onChange={(e) => setGoalCategory(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-white/5 border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400"
+                    className="w-full text-xs p-2.5 bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Weekly Target</label>
+                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Weekly Target</label>
                   <select
                     value={goalWeeklyTarget}
                     onChange={(e) => setGoalWeeklyTarget(Number(e.target.value))}
-                    className="w-full text-xs p-2.5 bg-[#0f111a] border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400"
+                    className="w-full text-xs p-2.5 bg-slate-50 dark:bg-[#0f111a] border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                   >
                     <option value={1}>1 time / week</option>
                     <option value={2}>2 times / week</option>
@@ -5612,7 +5723,7 @@ export default function CalendarView({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Duration (Minutes)</label>
+                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Duration (Minutes)</label>
                   <div className="flex items-center gap-2">
                     <select
                       value={isCustomGoalDuration ? "custom" : goalDuration}
@@ -5626,7 +5737,7 @@ export default function CalendarView({
                           setGoalDuration(Number(e.target.value));
                         }
                       }}
-                      className="w-full text-xs p-2.5 bg-[#0f111a] border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400"
+                      className="w-full text-xs p-2.5 bg-slate-50 dark:bg-[#0f111a] border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                     >
                       <option value={15}>15 minutes (Quick session)</option>
                       <option value={30}>30 minutes</option>
@@ -5654,9 +5765,9 @@ export default function CalendarView({
                               setGoalDuration(valNum);
                             }
                           }}
-                          className="w-full text-xs p-2.5 bg-[#0f111a] border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400 font-bold"
+                          className="w-full text-xs p-2.5 bg-slate-50 dark:bg-[#0f111a] border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 font-bold"
                         />
-                        <span className="text-[10px] text-slate-400 font-medium">mins</span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">mins</span>
                       </div>
                     )}
                   </div>
@@ -5664,11 +5775,13 @@ export default function CalendarView({
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Time Preference</label>
+                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">
+                  {goalSchedulingMode === "dynamic" ? "Fallback Time Preference" : "Time Preference"}
+                </label>
                 <select
                   value={goalTimePref}
                   onChange={(e) => setGoalTimePref(e.target.value as TimePreference)}
-                  className="w-full text-xs p-2.5 bg-[#0f111a] border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400"
+                  className="w-full text-xs p-2.5 bg-slate-50 dark:bg-[#0f111a] border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                 >
                   <option value={TimePreference.ANY}>Any hour of the day</option>
                   <option value={TimePreference.EARLY_MORNING}>Early Morning (05:00 - 08:00)</option>
@@ -5681,26 +5794,26 @@ export default function CalendarView({
 
                 {goalTimePref === TimePreference.CUSTOM && (
                   <div className="mt-2 p-2.5 bg-indigo-500/10 border border-indigo-500/20 rounded-lg space-y-2">
-                    <div className="text-[10px] font-semibold text-indigo-300 flex items-center gap-1">
+                    <div className="text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
                       <Clock className="w-3.5 h-3.5" /> Preferred Custom Window
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="block text-[9px] font-bold text-slate-400 mb-0.5">Start Time</label>
+                        <label className="block text-[9px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Start Time</label>
                         <input
                           type="time"
                           value={goalCustomStart}
                           onChange={(e) => setGoalCustomStart(e.target.value)}
-                          className="w-full text-xs p-2 bg-[#0f111a] border border-white/10 rounded-md text-white focus:outline-none focus:border-indigo-400 font-mono"
+                          className="w-full text-xs p-2 bg-white dark:bg-[#0f111a] border border-slate-300 dark:border-white/10 rounded-md text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 font-mono"
                         />
                       </div>
                       <div>
-                        <label className="block text-[9px] font-bold text-slate-400 mb-0.5">End Time</label>
+                        <label className="block text-[9px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">End Time</label>
                         <input
                           type="time"
                           value={goalCustomEnd}
                           onChange={(e) => setGoalCustomEnd(e.target.value)}
-                          className="w-full text-xs p-2 bg-[#0f111a] border border-white/10 rounded-md text-white focus:outline-none focus:border-indigo-400 font-mono"
+                          className="w-full text-xs p-2 bg-white dark:bg-[#0f111a] border border-slate-300 dark:border-white/10 rounded-md text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 font-mono"
                         />
                       </div>
                     </div>
@@ -5712,7 +5825,7 @@ export default function CalendarView({
               <GoalIconPicker selectedIcon={goalIcon} onSelectIcon={setGoalIcon} accentColor={goalColor} />
 
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Color Tag (Marker Color)</label>
+                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Color Tag (Marker Color)</label>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {[
                     "#f43f5e", "#ef4444", "#f97316", "#f59e0b", "#eab308", 
@@ -5724,36 +5837,36 @@ export default function CalendarView({
                       type="button"
                       onClick={() => setGoalColor(c)}
                       className={`w-5 h-5 rounded-full transition-transform cursor-pointer ${
-                        goalColor === c ? "ring-2 ring-white scale-125" : "opacity-75 hover:opacity-100"
+                        goalColor === c ? "ring-2 ring-indigo-500 dark:ring-white scale-125" : "opacity-75 hover:opacity-100"
                       }`}
                       style={{ backgroundColor: c }}
                       title={c}
                     />
                   ))}
-                  <label className="relative flex items-center justify-center w-5 h-5 rounded-full border border-dashed border-white/30 hover:border-white cursor-pointer bg-white/5 overflow-hidden ml-1" title="Pick custom color">
+                  <label className="relative flex items-center justify-center w-5 h-5 rounded-full border border-dashed border-slate-400 dark:border-white/30 hover:border-slate-700 dark:hover:border-white cursor-pointer bg-slate-100 dark:bg-white/5 overflow-hidden ml-1" title="Pick custom color">
                     <input
                       type="color"
                       value={goalColor}
                       onChange={(e) => setGoalColor(e.target.value)}
                       className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
                     />
-                    <span className="text-[9px] font-bold text-slate-400">+</span>
+                    <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400">+</span>
                   </label>
-                  <span className="text-[10px] font-mono text-slate-400 uppercase ml-1">{goalColor}</span>
+                  <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase ml-1">{goalColor}</span>
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-4 border-t border-white/10">
+              <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-200 dark:border-white/10">
                 <button
                   type="button"
                   onClick={() => setShowGoalForm(false)}
-                  className="text-xs font-semibold px-4 py-2.5 border border-white/10 bg-white/5 hover:bg-white/10 text-white rounded-xl transition cursor-pointer"
+                  className="text-xs font-semibold px-4 py-2.5 border border-slate-300 dark:border-white/10 bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 text-slate-800 dark:text-white rounded-xl transition cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="text-xs font-bold px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-lg shadow-indigo-600/25 cursor-pointer transition"
+                  className="keep-white text-xs font-bold px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white !text-white rounded-xl shadow-lg shadow-indigo-600/25 cursor-pointer transition"
                 >
                   {editingGoalId ? "Save Goal" : "Create Goal"}
                 </button>
@@ -5765,16 +5878,34 @@ export default function CalendarView({
 
       {/* MODAL WINDOW: Create manual schedule events */}
       {showAddModal && (
-        <div id="add_event_modal_backdrop" className="fixed inset-0 bg-[#020205]/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
-          <div id="add_event_modal_card" className="bg-[#0f111a] border border-white/12 rounded-2xl shadow-2xl w-full max-w-md p-6 relative">
-            <h3 className="font-sans font-semibold text-white text-base mb-4 flex items-center gap-1.5">
-              <CalendarIcon className="w-5 h-5 text-indigo-400" />
+        <div id="add_event_modal_backdrop" className="fixed inset-0 bg-slate-950/50 dark:bg-[#020205]/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+          <div id="add_event_modal_card" className="bg-white dark:bg-[#0f111a] border border-slate-200 dark:border-white/12 rounded-2xl shadow-2xl w-full max-w-md max-h-[92vh] overflow-y-auto p-6 relative text-slate-900 dark:text-white">
+            <h3 className="font-sans font-semibold text-slate-900 dark:text-white text-base mb-4 flex items-center gap-1.5">
+              <CalendarIcon className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
               {editingEventId ? "Edit Scheduled Slot" : "Manually Schedule Slot"}
             </h3>
 
+            {editingEventId && (() => {
+              const editingEvtObj = events.find((item) => item.id === editingEventId);
+              if (!editingEvtObj) return null;
+              const tiedGoal = findGoalForEvent(editingEvtObj, goals);
+              const why = buildEventPlacementReason(editingEvtObj, tiedGoal, energyProfile);
+              return (
+                <div className="mb-4 p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-500/30 space-y-1">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-900 dark:text-indigo-200">
+                    <Compass className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>Why here: {why.headline}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                    {why.detail}
+                  </p>
+                </div>
+              );
+            })()}
+
             <form onSubmit={handleCreateEvent} className="space-y-4">
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Event Title</label>
+                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Event Title</label>
                 <input
                   type="text"
                   required
@@ -5782,37 +5913,37 @@ export default function CalendarView({
                   placeholder="e.g. Legs Cardio or React Tutorial"
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
-                  className="w-full text-xs p-2.5 bg-white/5 border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400 focus:bg-white/10 transition placeholder:text-slate-500"
+                  className="w-full text-xs p-2.5 bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition placeholder:text-slate-400 dark:placeholder:text-slate-500"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Type Focus</label>
+                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Type Focus</label>
                   <select
                     id="event_type_select"
                     value={newType}
                     onChange={(e) => setNewType(e.target.value as CalendarEvent["type"])}
-                    className="w-full text-xs p-2.5 bg-[#0f111a] border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400 transition"
+                    className="w-full text-xs p-2.5 bg-slate-50 dark:bg-[#0f111a] border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition"
                   >
-                    <option value="workout" className="bg-[#0f111a]">Workout Session</option>
-                    <option value="study" className="bg-[#0f111a]">Study Block</option>
-                    <option value="job_search" className="bg-[#0f111a]">Job Search Session</option>
-                    <option value="side_project" className="bg-[#0f111a]">Side Project Session</option>
-                    <option value="routine" className="bg-[#0f111a]">Routine / Chores</option>
-                    <option value="personal" className="bg-[#0f111a]">Personal / Leisure</option>
-                    <option value="external" className="bg-[#0f111a]">Busy Block (External)</option>
+                    <option value="workout">Workout Session</option>
+                    <option value="study">Study Block</option>
+                    <option value="job_search">Job Search Session</option>
+                    <option value="side_project">Side Project Session</option>
+                    <option value="routine">Routine / Chores</option>
+                    <option value="personal">Personal / Leisure</option>
+                    <option value="external">Busy Block (External)</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Associate Goal</label>
+                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Associate Goal</label>
                   <select
                     id="event_goal_select"
                     value={newGoalId}
                     onChange={(e) => setNewGoalId(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-[#0f111a] border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400 transition"
+                    className="w-full text-xs p-2.5 bg-slate-50 dark:bg-[#0f111a] border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition"
                   >
-                    <option value="" className="bg-[#0f111a]">None / Standalone</option>
+                    <option value="">None / Standalone</option>
                     {[...goals]
                       .sort((a, b) => {
                         const pScore = (p?: string) => p === "critical" ? 3 : p === "important" ? 2 : 1;
@@ -5821,7 +5952,7 @@ export default function CalendarView({
                       .map((g) => {
                         const tag = g.priority === "critical" ? "🔴 [CRITICAL] " : g.priority === "important" ? "🟠 [IMPORTANT] " : "";
                         return (
-                          <option key={g.id} value={g.id} className="bg-[#0f111a]">
+                          <option key={g.id} value={g.id}>
                             {tag}{g.name} ({g.weeklyTarget}x/wk)
                           </option>
                         );
@@ -5831,59 +5962,59 @@ export default function CalendarView({
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Date</label>
+                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Date</label>
                 <input
                   type="date"
                   required
                   id="event_date_input"
                   value={newDay}
                   onChange={(e) => setNewDay(e.target.value)}
-                  className="w-full text-xs p-2.5 bg-white/5 border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400 focus:bg-white/10 transition"
+                  className="w-full text-xs p-2.5 bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Start Time</label>
+                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Start Time</label>
                   <input
                     type="time"
                     required
                     id="event_start_time_input"
                     value={newStartTime}
                     onChange={(e) => setNewStartTime(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-white/5 border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400 focus:bg-white/10 transition"
+                    className="w-full text-xs p-2.5 bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">End Time</label>
+                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">End Time</label>
                   <input
                     type="time"
                     required
                     id="event_end_time_input"
                     value={newEndTime}
                     onChange={(e) => setNewEndTime(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-white/5 border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400 focus:bg-white/10 transition"
+                    className="w-full text-xs p-2.5 bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Notes / Instructions</label>
+                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1">Notes / Instructions</label>
                 <textarea
                   id="event_notes_textarea"
                   placeholder="e.g. focus on Javascript array methods..."
                   value={newNotes}
                   onChange={(e) => setNewNotes(e.target.value)}
-                  className="w-full text-xs p-2.5 bg-white/5 border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400 focus:bg-white/10 transition placeholder:text-slate-500"
+                  className="w-full text-xs p-2.5 bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition placeholder:text-slate-400 dark:placeholder:text-slate-500"
                   rows={2}
                 />
               </div>
 
               {/* Sub-Steps Breakdown Section */}
-              <div className="bg-[#0b0d18] border border-white/10 rounded-xl p-3 space-y-2">
+              <div className="bg-slate-50 dark:bg-[#0b0d18] border border-slate-200 dark:border-white/10 rounded-xl p-3 space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-[10px] font-bold text-indigo-300 uppercase tracking-widest flex items-center gap-1.5">
-                    <ListOrdered className="w-3.5 h-3.5 text-indigo-400" />
+                  <label className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 uppercase tracking-widest flex items-center gap-1.5">
+                    <ListOrdered className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     Session Sub-Steps ({newEventSubSteps.length})
                   </label>
                   <div className="flex items-center gap-1.5">
@@ -5891,7 +6022,7 @@ export default function CalendarView({
                       type="button"
                       onClick={handleGenerateEventAiSubSteps}
                       disabled={isGeneratingEventSubSteps || !newTitle.trim()}
-                      className="px-2 py-1 bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/30 text-indigo-300 hover:text-white rounded-lg text-[10px] font-bold transition flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      className="px-2 py-1 bg-indigo-50 dark:bg-indigo-500/20 hover:bg-indigo-100 dark:hover:bg-indigo-500/35 border border-indigo-200 dark:border-indigo-400/30 text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-white rounded-lg text-[10px] font-bold transition flex items-center gap-1 cursor-pointer disabled:opacity-40"
                       title="AI Coach generates study/workout phases"
                     >
                       {isGeneratingEventSubSteps ? (
@@ -5925,23 +6056,23 @@ export default function CalendarView({
                         ]);
                         setShowEventSubStepsEditor(true);
                       }}
-                      className="px-2 py-1 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white rounded-lg text-[10px] font-bold transition flex items-center gap-0.5 cursor-pointer"
+                      className="px-2 py-1 bg-white dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-lg text-[10px] font-bold transition flex items-center gap-0.5 cursor-pointer"
                     >
-                      <Plus className="w-3 h-3 text-emerald-400" />
+                      <Plus className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                       <span>Add</span>
                     </button>
                   </div>
                 </div>
 
                 {newEventSubSteps.length === 0 ? (
-                  <p className="text-[11px] text-slate-400 italic">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 italic">
                     No custom sub-steps defined yet. Click <strong>AI Breakdown</strong> to automatically divide this block into review, study, and quiz phases!
                   </p>
                 ) : (
                   <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
                     {newEventSubSteps.map((step, idx) => (
-                      <div key={step.id} className="p-2 bg-black/40 border border-white/5 rounded-lg flex items-center gap-2">
-                        <span className="text-[10px] font-mono text-slate-400 w-4 text-center">{idx + 1}</span>
+                      <div key={step.id} className="p-2 bg-white dark:bg-black/40 border border-slate-200 dark:border-white/5 rounded-lg flex items-center gap-2">
+                        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 w-4 text-center">{idx + 1}</span>
                         <input
                           type="text"
                           value={step.title}
@@ -5950,7 +6081,7 @@ export default function CalendarView({
                             setNewEventSubSteps(newEventSubSteps.map((s, i) => i === idx ? { ...s, title: val } : s));
                           }}
                           placeholder="e.g. 15m Review"
-                          className="flex-1 text-xs bg-white/5 border border-white/10 rounded px-2 py-1 text-white focus:outline-none focus:border-indigo-400"
+                          className="flex-1 text-xs bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded px-2 py-1 text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                         />
                         <div className="flex items-center gap-1">
                           <input
@@ -5962,14 +6093,14 @@ export default function CalendarView({
                               const val = Math.max(1, Number(e.target.value) || 1);
                               setNewEventSubSteps(newEventSubSteps.map((s, i) => i === idx ? { ...s, durationMinutes: val } : s));
                             }}
-                            className="w-12 text-xs bg-white/5 border border-white/10 rounded px-1.5 py-1 text-white text-center font-mono focus:outline-none focus:border-indigo-400"
+                            className="w-12 text-xs bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded px-1.5 py-1 text-slate-900 dark:text-white text-center font-mono focus:outline-none focus:border-indigo-500"
                           />
-                          <span className="text-[10px] font-mono text-slate-400">m</span>
+                          <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">m</span>
                         </div>
                         <button
                           type="button"
                           onClick={() => setNewEventSubSteps(newEventSubSteps.filter((_, i) => i !== idx))}
-                          className="p-1 text-slate-500 hover:text-rose-400 transition cursor-pointer"
+                          className="p-1 text-slate-400 hover:text-rose-500 dark:text-slate-500 dark:hover:text-rose-400 transition cursor-pointer"
                           title="Remove phase"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -5986,17 +6117,17 @@ export default function CalendarView({
                   id="event_completed_checkbox"
                   checked={newCompleted}
                   onChange={(e) => setNewCompleted(e.target.checked)}
-                  className="w-4 h-4 rounded border-white/10 bg-white/5 text-indigo-600 focus:ring-indigo-500 focus:ring-offset-0 transition cursor-pointer"
+                  className="w-4 h-4 rounded border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-indigo-600 focus:ring-indigo-500 focus:ring-offset-0 transition cursor-pointer"
                 />
-                <label htmlFor="event_completed_checkbox" className="text-xs text-slate-300 font-medium cursor-pointer">
+                <label htmlFor="event_completed_checkbox" className="text-xs text-slate-700 dark:text-slate-300 font-medium cursor-pointer">
                   Mark this slot as completed
                 </label>
               </div>
 
               {newCompleted && (
-                <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl space-y-1">
-                  <label className="block text-[10px] font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <div className="p-3 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 rounded-xl space-y-1">
+                  <label className="block text-[10px] font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wider flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                     Where did you finish? (Session Completion Note)
                   </label>
                   <textarea
@@ -6004,13 +6135,13 @@ export default function CalendarView({
                     placeholder="e.g. Completed Chapter 3 up to page 45; resume page 46 next time..."
                     value={newCompletionNote}
                     onChange={(e) => setNewCompletionNote(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-white/5 border border-white/10 rounded-lg text-white focus:outline-none focus:border-amber-400 focus:bg-white/10 transition placeholder:text-slate-500"
+                    className="w-full text-xs p-2.5 bg-white dark:bg-white/5 border border-amber-300 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 transition placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     rows={2}
                   />
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-4 border-t border-white/10">
+              <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-200 dark:border-white/10">
                 <button
                   type="button"
                   id="close_add_event_modal_btn"
@@ -6023,14 +6154,14 @@ export default function CalendarView({
                     setNewGoalId("");
                     setNewCompleted(false);
                   }}
-                  className="text-xs font-semibold px-4 py-2.5 border border-white/10 bg-white/5 hover:bg-white/10 text-white rounded-xl transition cursor-pointer"
+                  className="text-xs font-semibold px-4 py-2.5 border border-slate-300 dark:border-white/10 bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 text-slate-800 dark:text-white rounded-xl transition cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   id="submit_add_event_btn"
-                  className="text-xs font-semibold px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-lg shadow-indigo-600/25 cursor-pointer transition"
+                  className="keep-white text-xs font-semibold px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white !text-white rounded-xl shadow-lg shadow-indigo-600/25 cursor-pointer transition"
                 >
                   {editingEventId ? "Save Changes" : "Confirm Slot"}
                 </button>
@@ -6042,28 +6173,28 @@ export default function CalendarView({
 
       {/* CUSTOM DIALOG MODAL (Saves from cross-origin iframe window.confirm blockages) */}
       {customDialog.isOpen && (
-        <div id="custom_dialog_backdrop" className="fixed inset-0 bg-[#020205]/85 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div id="custom_dialog_card" className="bg-[#111322] border border-white/10 rounded-2xl shadow-2xl w-full max-w-sm p-6 relative">
-            <div className="flex items-center gap-2.5 mb-3 text-indigo-400">
-              <span className="p-2 bg-indigo-500/10 rounded-xl">
-                <CalendarCheck className="w-5 h-5 text-indigo-400" />
+        <div id="custom_dialog_backdrop" className="fixed inset-0 bg-slate-950/55 dark:bg-[#020205]/85 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
+          <div id="custom_dialog_card" className="bg-white dark:bg-[#111322] border border-slate-200 dark:border-white/10 rounded-2xl shadow-2xl w-full max-w-sm p-6 relative text-slate-900 dark:text-white">
+            <div className="flex items-center gap-2.5 mb-3 text-indigo-600 dark:text-indigo-400">
+              <span className="p-2 bg-indigo-50 dark:bg-indigo-500/10 rounded-xl">
+                <CalendarCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
               </span>
-              <h3 className="font-sans font-extrabold text-white text-base">
+              <h3 className="font-sans font-extrabold text-slate-900 dark:text-white text-base">
                 {customDialog.title}
               </h3>
             </div>
             
-            <div className="text-xs text-slate-300 leading-relaxed font-sans mb-5 whitespace-pre-wrap">
+            <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-sans mb-5 whitespace-pre-wrap">
               {customDialog.message}
             </div>
             
-            <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-white/5">
+            <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200 dark:border-white/5">
               {!customDialog.isAlertOnly && (
                 <button
                   type="button"
                   id="custom_dialog_cancel_btn"
                   onClick={() => setCustomDialog(prev => ({ ...prev, isOpen: false }))}
-                  className="text-xs font-semibold px-4 py-2 border border-white/10 bg-white/5 hover:bg-white/10 text-slate-300 rounded-xl transition cursor-pointer"
+                  className="text-xs font-semibold px-4 py-2 border border-slate-300 dark:border-white/10 bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-slate-300 rounded-xl transition cursor-pointer"
                 >
                   {customDialog.cancelText || "Cancel"}
                 </button>
@@ -6072,7 +6203,7 @@ export default function CalendarView({
                 type="button"
                 id="custom_dialog_confirm_btn"
                 onClick={customDialog.onConfirm}
-                className="text-xs font-bold px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-lg shadow-indigo-600/25 cursor-pointer transition flex items-center gap-1.5"
+                className="keep-white text-xs font-bold px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white !text-white rounded-xl shadow-lg shadow-indigo-600/25 cursor-pointer transition flex items-center gap-1.5"
               >
                 {customDialog.confirmText || "OK"}
               </button>
@@ -6083,30 +6214,30 @@ export default function CalendarView({
 
       {/* MODAL WINDOW: Reset & Regenerate Calendar */}
       {showResetModal && (
-        <div id="reset_calendar_modal_backdrop" className="fixed inset-0 bg-[#020205]/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div id="reset_calendar_modal_card" className="bg-[#0f111a] border border-purple-500/30 rounded-2xl shadow-2xl w-full max-w-lg p-6 relative space-y-5">
-            <div className="flex items-center justify-between border-b border-white/10 pb-4">
+        <div id="reset_calendar_modal_backdrop" className="fixed inset-0 bg-slate-950/55 dark:bg-[#020205]/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
+          <div id="reset_calendar_modal_card" className="bg-white dark:bg-[#0f111a] border border-purple-200 dark:border-purple-500/30 rounded-2xl shadow-2xl w-full max-w-lg p-6 relative space-y-5 text-slate-900 dark:text-white">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/10 pb-4">
               <div className="flex items-center gap-2.5">
-                <div className="p-2.5 bg-purple-500/20 text-purple-400 rounded-xl border border-purple-500/30">
+                <div className="p-2.5 bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-400 rounded-xl border border-purple-200 dark:border-purple-500/30">
                   <RefreshCw className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-sans font-bold text-white text-base">Reset & Regenerate Calendar</h3>
-                  <p className="text-xs text-slate-400">Re-map optimal time slots automatically for active goals</p>
+                  <h3 className="font-sans font-bold text-slate-900 dark:text-white text-base">Reset & Regenerate Calendar</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Re-map optimal time slots automatically for active goals</p>
                 </div>
               </div>
               <button
                 type="button"
                 id="close_reset_calendar_modal_btn"
                 onClick={() => setShowResetModal(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-3">
-              <p className="text-xs text-slate-300 leading-relaxed">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 Choose how you would like to reset your calendar schedule. The auto-scheduler will recalculate free windows based on your goals and availability preferences.
               </p>
 
@@ -6116,8 +6247,8 @@ export default function CalendarView({
                   onClick={() => setResetClearMode("uncompleted_goals")}
                   className={`p-3.5 rounded-xl border cursor-pointer transition flex items-start gap-3 ${
                     resetClearMode === "uncompleted_goals"
-                      ? "bg-purple-500/15 border-purple-500/50 text-white shadow-lg shadow-purple-500/10"
-                      : "bg-white/5 border-white/10 text-slate-300 hover:bg-white/10"
+                      ? "bg-purple-50 dark:bg-purple-500/15 border-purple-400 dark:border-purple-500/50 text-slate-900 dark:text-white shadow-sm dark:shadow-lg dark:shadow-purple-500/10"
+                      : "bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10"
                   }`}
                 >
                   <input
@@ -6125,14 +6256,14 @@ export default function CalendarView({
                     name="reset_mode"
                     checked={resetClearMode === "uncompleted_goals"}
                     onChange={() => setResetClearMode("uncompleted_goals")}
-                    className="mt-1 accent-purple-500 cursor-pointer"
+                    className="mt-1 accent-purple-600 cursor-pointer"
                   />
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs text-white">Clean Reset & Reschedule</span>
-                      <span className="text-[10px] bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded-md font-bold">Recommended</span>
+                      <span className="font-bold text-xs text-slate-900 dark:text-white">Clean Reset & Reschedule</span>
+                      <span className="text-[10px] bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 px-2 py-0.5 rounded-md font-bold">Recommended</span>
                     </div>
-                    <p className="text-[11px] text-slate-400 leading-snug">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
                       Wipes uncompleted future/upcoming sessions and cleanly recalculates goal sessions for the next 4 weeks. Keeps your completed history & streak records.
                     </p>
                   </div>
@@ -6143,8 +6274,8 @@ export default function CalendarView({
                   onClick={() => setResetClearMode("all_events")}
                   className={`p-3.5 rounded-xl border cursor-pointer transition flex items-start gap-3 ${
                     resetClearMode === "all_events"
-                      ? "bg-amber-500/15 border-amber-500/50 text-white shadow-lg shadow-amber-500/10"
-                      : "bg-white/5 border-white/10 text-slate-300 hover:bg-white/10"
+                      ? "bg-amber-50 dark:bg-amber-500/15 border-amber-400 dark:border-amber-500/50 text-slate-900 dark:text-white shadow-sm dark:shadow-lg dark:shadow-amber-500/10"
+                      : "bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10"
                   }`}
                 >
                   <input
@@ -6152,14 +6283,14 @@ export default function CalendarView({
                     name="reset_mode"
                     checked={resetClearMode === "all_events"}
                     onChange={() => setResetClearMode("all_events")}
-                    className="mt-1 accent-amber-500 cursor-pointer"
+                    className="mt-1 accent-amber-600 cursor-pointer"
                   />
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs text-white">Full Slate Wipe & Reschedule</span>
-                      <span className="text-[10px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-md font-bold">Wipe All</span>
+                      <span className="font-bold text-xs text-slate-900 dark:text-white">Full Slate Wipe & Reschedule</span>
+                      <span className="text-[10px] bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 px-2 py-0.5 rounded-md font-bold">Wipe All</span>
                     </div>
-                    <p className="text-[11px] text-slate-400 leading-snug">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
                       Removes all existing sessions from the calendar completely and builds a fresh new schedule from scratch.
                     </p>
                   </div>
@@ -6168,27 +6299,27 @@ export default function CalendarView({
 
               {/* Option toggle for external calendar events */}
               <div className="pt-2">
-                <label className="flex items-center gap-2.5 p-3 bg-white/5 border border-white/10 rounded-xl cursor-pointer hover:bg-white/10 transition">
+                <label className="flex items-center gap-2.5 p-3 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl cursor-pointer hover:bg-slate-100 dark:hover:bg-white/10 transition">
                   <input
                     type="checkbox"
                     checked={resetKeepExternal}
                     onChange={(e) => setResetKeepExternal(e.target.checked)}
-                    className="w-4 h-4 rounded border-white/20 bg-white/10 text-purple-500 focus:ring-purple-500 focus:ring-offset-0 cursor-pointer"
+                    className="w-4 h-4 rounded border-slate-300 dark:border-white/20 bg-white dark:bg-white/10 text-purple-600 focus:ring-purple-500 focus:ring-offset-0 cursor-pointer"
                   />
                   <div className="text-xs">
-                    <span className="font-semibold text-white block">Preserve External Connected Feeds</span>
-                    <span className="text-[11px] text-slate-400">Keep imported Google Calendar / external busy blocks untouched</span>
+                    <span className="font-semibold text-slate-900 dark:text-white block">Preserve External Connected Feeds</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">Keep imported Google Calendar / external busy blocks untouched</span>
                   </div>
                 </label>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-white/10">
+            <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200 dark:border-white/10">
               <button
                 type="button"
                 id="cancel_reset_calendar_btn"
                 onClick={() => setShowResetModal(false)}
-                className="text-xs font-semibold px-4 py-2.5 border border-white/10 bg-white/5 hover:bg-white/10 text-white rounded-xl transition cursor-pointer"
+                className="text-xs font-semibold px-4 py-2.5 border border-slate-300 dark:border-white/10 bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 text-slate-800 dark:text-white rounded-xl transition cursor-pointer"
               >
                 Cancel
               </button>
@@ -6204,7 +6335,7 @@ export default function CalendarView({
                   }
                   setShowResetModal(false);
                 }}
-                className="text-xs font-bold px-4 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl shadow-lg shadow-purple-600/25 cursor-pointer transition flex items-center gap-1.5"
+                className="keep-white text-xs font-bold px-4 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white !text-white rounded-xl shadow-lg shadow-purple-600/25 cursor-pointer transition flex items-center gap-1.5"
               >
                 <Sparkles className="w-4 h-4" />
                 Confirm Reset & Regenerate

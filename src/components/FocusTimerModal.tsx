@@ -3350,8 +3350,45 @@ export default function FocusTimerModal({
     }
 
     if (isPartialSession) {
-      saveProgressToMap(timerState);
-      updateTimerState((prev) => prev ? { ...prev, isOpen: false, isMinimized: false } : null);
+      let stateToPersist = timerState;
+
+      // Save any open inline step note draft or checkpoint the active unfinished step before closing
+      const targetGoalId = timerState.goalId || activeGoal?.id;
+      const nowIso = new Date().toISOString();
+
+      if (editingStepNoteId && editingStepNoteText.trim()) {
+        const draftStep = subStepsWithOffsets.find((s) => s.id === editingStepNoteId) || activeStepInfo;
+        const stepTitle = draftStep?.title || timerState.title;
+        const trimmedDraft = editingStepNoteText.trim();
+        const normTitle = stepTitle.trim().toLowerCase();
+        const updatedSteps = timerState.subSteps?.map((s) =>
+          s.id === editingStepNoteId || (normTitle && s.title.trim().toLowerCase() === normTitle)
+            ? { ...s, carryoverNote: trimmedDraft, carryoverNoteDate: nowIso }
+            : s
+        );
+        stateToPersist = { ...timerState, subSteps: updatedSteps };
+        if (targetGoalId && onSaveStepNoteRef.current) {
+          onSaveStepNoteRef.current(targetGoalId, editingStepNoteId, stepTitle, trimmedDraft, timerState.eventId);
+        }
+        setEditingStepNoteId(null);
+        setEditingStepNoteText("");
+      } else if (activeStepInfo && !activeStepInfo.carryoverNote?.trim() && timeSpentSec >= 60) {
+        const totalMins = Math.max(1, Math.round(timerState.totalSec / 60));
+        const checkpointNote = `Paused ${timeSpentMins}m / ${totalMins}m into "${activeStepInfo.title}" — resume from here.`;
+        const normTitle = activeStepInfo.title.trim().toLowerCase();
+        const updatedSteps = timerState.subSteps?.map((s) =>
+          s.id === activeStepInfo.id || (normTitle && s.title.trim().toLowerCase() === normTitle)
+            ? { ...s, carryoverNote: checkpointNote, carryoverNoteDate: nowIso }
+            : s
+        );
+        stateToPersist = { ...timerState, subSteps: updatedSteps };
+        if (targetGoalId && onSaveStepNoteRef.current) {
+          onSaveStepNoteRef.current(targetGoalId, activeStepInfo.id, activeStepInfo.title, checkpointNote, timerState.eventId);
+        }
+      }
+
+      saveProgressToMap(stateToPersist);
+      updateTimerState((prev) => prev ? { ...stateToPersist, isOpen: false, isMinimized: false } : null);
       if (propOnClose) propOnClose();
       return;
     }
@@ -6051,19 +6088,19 @@ export default function FocusTimerModal({
 
         {/* SUB-STEPS / PHASES PROGRESS BAR & CURRENT PHASE CARD */}
         {subStepsWithOffsets.length > 0 && activeStepInfo && !showCustomBreakdownBuilder && (
-          <div className="mb-4 bg-[#0a0c16] border border-indigo-500/30 rounded-2xl p-3 space-y-2.5">
+          <div className="mb-4 bg-slate-50 dark:bg-[#0a0c16] border border-slate-200 dark:border-indigo-500/30 rounded-2xl p-3 space-y-2.5">
             {/* Segmented Phase Bar */}
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[10px]">
-                <span className="font-bold text-indigo-300 uppercase tracking-wider flex items-center gap-1 font-mono">
-                  <ListOrdered className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="font-bold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider flex items-center gap-1 font-mono">
+                  <ListOrdered className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                   Phase Breakdown ({activeStepInfo.index + 1} of {subStepsWithOffsets.length})
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={handleOpenCustomBreakdown}
-                    className="text-indigo-300 hover:text-white transition cursor-pointer text-[10px] flex items-center gap-1 bg-indigo-500/20 hover:bg-indigo-500/30 px-2 py-0.5 rounded-md border border-indigo-500/30 font-semibold"
+                    className="text-indigo-700 dark:text-indigo-300 hover:text-indigo-950 dark:hover:text-white transition cursor-pointer text-[10px] flex items-center gap-1 bg-indigo-50 dark:bg-indigo-500/20 hover:bg-indigo-100 dark:hover:bg-indigo-500/30 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-500/30 font-semibold"
                     title="Customize sub-step phases & timings"
                   >
                     <Sliders className="w-3 h-3" />
@@ -6072,7 +6109,7 @@ export default function FocusTimerModal({
                   <button
                     type="button"
                     onClick={() => setShowSubStepsEditor(!showSubStepsEditor)}
-                    className="text-slate-400 hover:text-white transition cursor-pointer text-[10px] flex items-center gap-0.5"
+                    className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer text-[10px] flex items-center gap-0.5 font-semibold"
                   >
                     <span>{showSubStepsEditor ? "Hide" : "View All"}</span>
                   </button>
@@ -6080,7 +6117,7 @@ export default function FocusTimerModal({
               </div>
 
               {/* Segmented Track */}
-              <div className="flex gap-1.5 w-full h-2 rounded-full overflow-hidden bg-black/40 p-0.5">
+              <div className="flex gap-1.5 w-full h-2 rounded-full overflow-hidden bg-slate-200 dark:bg-black/40 p-0.5">
                 {subStepsWithOffsets.map((step) => {
                   const isPast = timeSpentSec >= step.endSec;
                   const isCurrent = timeSpentSec >= step.startSec && timeSpentSec < step.endSec;
@@ -6090,19 +6127,19 @@ export default function FocusTimerModal({
                     <div 
                       key={step.id} 
                       onClick={() => handleJumpToSubStep(step.index)}
-                      className={`h-full rounded-full transition-all duration-300 relative cursor-pointer group flex-1 bg-white/10 hover:bg-white/20`}
+                      className="h-full rounded-full transition-all duration-300 relative cursor-pointer group flex-1 bg-slate-300/70 dark:bg-white/10 hover:bg-slate-400/70 dark:hover:bg-white/20"
                       title={`${step.title} (${step.durationMinutes}m) - Click to jump`}
                     >
                       <div 
                         className={`h-full rounded-full transition-all duration-500 ${
                           isPast 
-                            ? "bg-emerald-400" 
+                            ? "bg-emerald-500 dark:bg-emerald-400" 
                             : isCurrent 
                             ? isKnowledgeTesterStep(step)
-                              ? "bg-violet-400"
+                              ? "bg-violet-500 dark:bg-violet-400"
                               : isReviewStep(step)
-                              ? "bg-cyan-400"
-                              : "bg-indigo-400"
+                              ? "bg-cyan-500 dark:bg-cyan-400"
+                              : "bg-indigo-500 dark:bg-indigo-400"
                             : "bg-transparent"
                         }`}
                         style={{ width: `${currentPercent}%` }}
@@ -6120,10 +6157,10 @@ export default function FocusTimerModal({
               );
               if (notedSteps.length === 0) return null;
               return (
-                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1.5">
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                      <StickyNote className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                      <StickyNote className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                       <span>Where You Left Off ({notedSteps.length} Step {notedSteps.length === 1 ? "Note" : "Notes"})</span>
                     </span>
                   </div>
@@ -6135,18 +6172,18 @@ export default function FocusTimerModal({
                           key={`where_left_off_${ns.id}`}
                           className={`px-2 py-1.5 rounded-lg border flex items-start justify-between gap-2 text-[11px] ${
                             isCurrentPhase
-                              ? "bg-amber-500/15 border-amber-400/50"
-                              : "bg-black/30 border-amber-500/20"
+                              ? "bg-amber-100/80 dark:bg-amber-500/15 border-amber-300 dark:border-amber-400/50"
+                              : "bg-white dark:bg-black/30 border-amber-200 dark:border-amber-500/20"
                           }`}
                         >
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-200 font-mono text-[9px] font-bold">
+                              <span className="px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-500/25 text-amber-900 dark:text-amber-200 font-mono text-[9px] font-bold">
                                 Step {ns.index + 1}
                               </span>
-                              <span className="font-bold text-slate-100 truncate">{ns.title}</span>
+                              <span className="font-bold text-slate-900 dark:text-slate-100 truncate">{ns.title}</span>
                             </div>
-                            <p className="italic text-amber-100/95 leading-snug break-words">
+                            <p className="italic text-amber-950 dark:text-amber-100/95 leading-snug break-words">
                               "{ns.carryoverNote}"
                             </p>
                           </div>
@@ -6158,7 +6195,7 @@ export default function FocusTimerModal({
                                 setEditingStepNoteText(ns.carryoverNote || "");
                                 handleJumpToSubStep(ns.index);
                               }}
-                              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-amber-200 text-[9px] font-bold cursor-pointer"
+                              className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/20 text-amber-800 dark:text-amber-200 text-[9px] font-bold cursor-pointer"
                             >
                               Edit
                             </button>
@@ -6166,7 +6203,7 @@ export default function FocusTimerModal({
                               <button
                                 type="button"
                                 onClick={() => handleJumpToSubStep(ns.index)}
-                                className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[9px] font-bold cursor-pointer flex items-center gap-0.5"
+                                className="keep-white px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white !text-white text-[9px] font-bold cursor-pointer flex items-center gap-0.5"
                                 title={`Jump directly to Step ${ns.index + 1}`}
                               >
                                 <span>Jump</span>
@@ -6216,36 +6253,36 @@ export default function FocusTimerModal({
               return (
                 <div className={`border p-2.5 rounded-xl space-y-2 ${
                   isSelfTestPhase
-                    ? "bg-violet-950/45 border-violet-500/40"
+                    ? "bg-violet-50/90 dark:bg-violet-950/45 border-violet-200 dark:border-violet-500/40"
                     : isReviewPhase
-                    ? "bg-cyan-950/35 border-cyan-500/40"
-                    : "bg-indigo-950/40 border-indigo-500/25"
+                    ? "bg-cyan-50/90 dark:bg-cyan-950/35 border-cyan-200 dark:border-cyan-500/40"
+                    : "bg-indigo-50/85 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-500/25"
                 }`}>
                   <div className="flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className={`p-1.5 border rounded-lg shrink-0 ${
                         isSelfTestPhase
-                          ? "bg-violet-600/35 border-violet-400/50 text-violet-200"
+                          ? "bg-violet-100 dark:bg-violet-600/35 border-violet-300 dark:border-violet-400/50 text-violet-700 dark:text-violet-200"
                           : isReviewPhase
-                          ? "bg-cyan-600/30 border-cyan-400/50 text-cyan-200"
-                          : "bg-indigo-600/30 border-indigo-400/40 text-indigo-300"
+                          ? "bg-cyan-100 dark:bg-cyan-600/30 border-cyan-300 dark:border-cyan-400/50 text-cyan-700 dark:text-cyan-200"
+                          : "bg-indigo-100 dark:bg-indigo-600/30 border-indigo-300 dark:border-indigo-400/40 text-indigo-700 dark:text-indigo-300"
                       }`}>
                         {isSelfTestPhase ? (
-                          <ClipboardCheck className="w-4 h-4 text-violet-300" />
+                          <ClipboardCheck className="w-4 h-4 text-violet-700 dark:text-violet-300" />
                         ) : isReviewPhase ? (
-                          <Link2 className="w-4 h-4 text-cyan-300" />
+                          <Link2 className="w-4 h-4 text-cyan-700 dark:text-cyan-300" />
                         ) : (
-                          <Flame className="w-4 h-4 text-amber-400" />
+                          <Flame className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                         )}
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded font-mono ${
+                          <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded font-mono ${
                             isSelfTestPhase
-                              ? "text-violet-200 bg-violet-500/30"
+                              ? "text-violet-800 dark:text-violet-200 bg-violet-100 dark:bg-violet-500/30"
                               : isReviewPhase
-                              ? "text-cyan-200 bg-cyan-500/25"
-                              : "text-indigo-300 bg-indigo-500/20"
+                              ? "text-cyan-800 dark:text-cyan-200 bg-cyan-100 dark:bg-cyan-500/25"
+                              : "text-indigo-800 dark:text-indigo-300 bg-indigo-100 dark:bg-indigo-500/20"
                           }`}>
                             {isSelfTestPhase
                               ? `Knowledge Tester · Phase ${activeStepInfo.index + 1}`
@@ -6253,20 +6290,20 @@ export default function FocusTimerModal({
                               ? `Anki Review · Phase ${activeStepInfo.index + 1}`
                               : `Phase ${activeStepInfo.index + 1}`}
                           </span>
-                          <span className="text-[10px] text-slate-300 font-mono">
+                          <span className="text-[10px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
                             {formatTime(activeStepInfo.stepRemainingSec)} left in phase
                           </span>
                           {typeof activeStepInfo.lastTestScore === "number" && (
-                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300">
+                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300">
                               Score: {activeStepInfo.lastTestScore}%
                             </span>
                           )}
                         </div>
-                        <h4 className="text-xs font-bold text-white truncate drop-shadow-xs">
+                        <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
                           {activeStepInfo.title}
                         </h4>
                         {activeStepInfo.description && (
-                          <p className="text-[10px] text-slate-400 truncate max-w-[200px] sm:max-w-[240px]">
+                          <p className="text-[10px] text-slate-600 dark:text-slate-400 truncate max-w-[200px] sm:max-w-[240px]">
                             {activeStepInfo.description}
                           </p>
                         )}
@@ -6286,10 +6323,10 @@ export default function FocusTimerModal({
                                 handleLoadOrGenerateSelfTest(false);
                               }
                             }}
-                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1 cursor-pointer ${
+                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                               showSelfTestPanel
-                                ? "bg-violet-600 text-white border-violet-400"
-                                : "bg-violet-600/35 hover:bg-violet-600 border-violet-400/50 text-violet-100"
+                                ? "keep-white bg-violet-600 text-white !text-white border-violet-600"
+                                : "bg-violet-100 dark:bg-violet-600/35 hover:bg-violet-600 border-violet-300 dark:border-violet-400/50 text-violet-900 dark:text-violet-100 hover:text-white"
                             }`}
                           >
                             <ClipboardCheck className="w-3.5 h-3.5" />
@@ -6302,7 +6339,7 @@ export default function FocusTimerModal({
                                 setKnowledgeHubInitialTab("tester");
                                 setShowKnowledgeHubModal(true);
                               }}
-                              className="px-2 py-1.5 rounded-xl text-[10px] font-bold bg-white/5 hover:bg-violet-500/25 border border-violet-400/30 text-violet-200 transition cursor-pointer"
+                              className="px-2 py-1.5 rounded-xl text-[10px] font-bold bg-white dark:bg-white/5 hover:bg-violet-100 dark:hover:bg-violet-500/25 border border-violet-300 dark:border-violet-400/30 text-violet-800 dark:text-violet-200 transition cursor-pointer whitespace-nowrap"
                               title="Open full Knowledge Tester modal"
                             >
                               Hub Tester
@@ -6318,8 +6355,8 @@ export default function FocusTimerModal({
                             onClick={() => setShowReviewQueuePanel(prev => !prev)}
                             className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                               showReviewQueuePanel
-                                ? "bg-cyan-600 text-white border-cyan-400"
-                                : "bg-cyan-600/30 hover:bg-cyan-600 border-cyan-400/50 text-cyan-100"
+                                ? "keep-white bg-cyan-600 text-white !text-white border-cyan-600"
+                                : "bg-cyan-100 dark:bg-cyan-600/30 hover:bg-cyan-600 border-cyan-300 dark:border-cyan-400/50 text-cyan-900 dark:text-cyan-100 hover:text-white"
                             }`}
                           >
                             <Link2 className="w-3.5 h-3.5 shrink-0" />
@@ -6338,7 +6375,7 @@ export default function FocusTimerModal({
                                 setKnowledgeHubInitialTab("flashcards");
                                 setShowKnowledgeHubModal(true);
                               }}
-                              className="px-2 py-1.5 rounded-xl text-[10px] font-bold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 transition cursor-pointer whitespace-nowrap tabular-nums"
+                              className="px-2 py-1.5 rounded-xl text-[10px] font-bold bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 dark:hover:bg-emerald-500/30 border border-emerald-300 dark:border-emerald-400/40 text-emerald-800 dark:text-emerald-200 transition cursor-pointer whitespace-nowrap tabular-nums"
                               title="Open due Anki flashcards in Knowledge Hub"
                             >
                               Flashcards ({dueFlashcardsCount})
@@ -6357,21 +6394,21 @@ export default function FocusTimerModal({
                             setEditingStepNoteText(activeStepInfo.carryoverNote || "");
                           }
                         }}
-                        className={`px-2 py-1.5 rounded-xl text-[10px] font-bold border transition flex items-center gap-1 cursor-pointer ${
+                        className={`px-2 py-1.5 rounded-xl text-[10px] font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                           activeStepInfo.carryoverNote || editingStepNoteId === activeStepInfo.id
-                            ? "bg-amber-500/20 border-amber-400/45 text-amber-200 hover:bg-amber-500/30"
-                            : "bg-white/5 hover:bg-amber-500/15 border-white/10 text-slate-300 hover:text-amber-200"
+                            ? "bg-amber-100 dark:bg-amber-500/20 border-amber-300 dark:border-amber-400/45 text-amber-900 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-500/30"
+                            : "bg-white dark:bg-white/5 hover:bg-amber-50 dark:hover:bg-amber-500/15 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-amber-800 dark:hover:text-amber-200"
                         }`}
                         title={activeStepInfo.carryoverNote ? "Edit carryover note for this step" : "Add carryover note for this step"}
                       >
-                        <StickyNote className="w-3 h-3 text-amber-400" />
+                        <StickyNote className="w-3 h-3 text-amber-600 dark:text-amber-400" />
                         <span>{activeStepInfo.carryoverNote ? "Step Note" : "+ Note"}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={handleCompleteCurrentSubStep}
-                        className="px-2.5 py-1.5 bg-indigo-600/30 hover:bg-indigo-600 border border-indigo-400/40 text-indigo-200 hover:text-white rounded-xl text-[11px] font-bold transition flex items-center gap-1 cursor-pointer shadow-xs"
+                        className="px-2.5 py-1.5 bg-indigo-100 dark:bg-indigo-600/30 hover:bg-indigo-600 border border-indigo-300 dark:border-indigo-400/40 text-indigo-800 dark:text-indigo-200 hover:text-white rounded-xl text-[11px] font-bold transition flex items-center gap-1 cursor-pointer shadow-xs whitespace-nowrap"
                         title={activeStepInfo.isLastStep ? "Finish Session" : "Mark phase complete & advance to next phase"}
                       >
                         <span>{activeStepInfo.isLastStep ? "Finish" : "Next Phase"}</span>
@@ -6382,21 +6419,21 @@ export default function FocusTimerModal({
 
                   {/* Active Step Inline Note Editor or Saved Note Callout (right under Active Phase Header) */}
                   {editingStepNoteId === activeStepInfo.id ? (
-                    <div className="space-y-1.5 pt-1.5 border-t border-white/10">
+                    <div className="space-y-1.5 pt-1.5 border-t border-slate-200 dark:border-white/10">
                       <textarea
                         rows={2}
                         autoFocus
                         value={editingStepNoteText}
                         onChange={(e) => setEditingStepNoteText(e.target.value)}
                         placeholder={`Where to pick up next time for "${activeStepInfo.title}"...`}
-                        className="w-full text-[11px] p-2 rounded-lg bg-slate-950/80 border border-amber-500/45 text-amber-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                        className="w-full text-[11px] p-2 rounded-lg bg-white dark:bg-slate-950/80 border border-amber-300 dark:border-amber-500/45 text-slate-900 dark:text-amber-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
                       />
                       <div className="flex items-center justify-between gap-2">
                         {activeStepInfo.carryoverNote ? (
                           <button
                             type="button"
                             onClick={() => handleSaveModalStepNote(activeStepInfo.id, activeStepInfo.title, "")}
-                            className="text-[10px] font-semibold text-rose-400 hover:text-rose-300 cursor-pointer"
+                            className="text-[10px] font-semibold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 cursor-pointer"
                           >
                             Clear Note
                           </button>
@@ -6405,14 +6442,14 @@ export default function FocusTimerModal({
                           <button
                             type="button"
                             onClick={() => setEditingStepNoteId(null)}
-                            className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-white cursor-pointer"
+                            className="px-2 py-0.5 text-[10px] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                           >
                             Cancel
                           </button>
                           <button
                             type="button"
                             onClick={() => handleSaveModalStepNote(activeStepInfo.id, activeStepInfo.title, editingStepNoteText)}
-                            className="px-2.5 py-0.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                            className="keep-white px-2.5 py-0.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white !text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
                           >
                             <Check className="w-3 h-3" />
                             <span>Save Step Note</span>
@@ -6426,11 +6463,11 @@ export default function FocusTimerModal({
                         setEditingStepNoteId(activeStepInfo.id);
                         setEditingStepNoteText(activeStepInfo.carryoverNote || "");
                       }}
-                      className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200/95 flex items-start justify-between gap-2 cursor-pointer hover:bg-amber-500/15 transition"
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-[11px] text-amber-950 dark:text-amber-200/95 flex items-start justify-between gap-2 cursor-pointer hover:bg-amber-100/70 dark:hover:bg-amber-500/15 transition"
                       title="Click to edit carryover note for this step"
                     >
                       <span className="italic leading-snug break-words">📝 "{activeStepInfo.carryoverNote}"</span>
-                      <span className="text-[9px] text-amber-300 underline font-bold shrink-0">Edit</span>
+                      <span className="text-[9px] text-amber-700 dark:text-amber-300 underline font-bold shrink-0">Edit</span>
                     </div>
                   ) : null}
 
@@ -7569,9 +7606,9 @@ export default function FocusTimerModal({
 
         {/* Quick Time Adjustment Buttons */}
         <div className="bg-slate-50 dark:bg-[#0c0d16] border border-slate-200 dark:border-white/10 rounded-2xl p-2.5 mb-3 sm:mb-4">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold mb-1.5">
+          <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400 font-semibold mb-1.5">
             <span className="flex items-center gap-1">
-              <Flame className="w-3.5 h-3.5 text-amber-400" />
+              <Flame className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
               Adjust Time On The Fly
             </span>
             <div className="flex items-center gap-2">
@@ -7583,13 +7620,13 @@ export default function FocusTimerModal({
                   const deltaMins = Math.round((targetSec - timerState.timeRemaining) / 60);
                   handleAdjustMinutes(deltaMins);
                 }}
-                className="text-[10px] font-extrabold px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition flex items-center gap-1 cursor-pointer active:scale-95"
+                className="text-[10px] font-extrabold px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 dark:bg-amber-500/20 dark:hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-500/30 transition flex items-center gap-1 cursor-pointer active:scale-95"
                 title="5-Minute Rule: Just commit to 5 mins. You have full permission to stop after 5 mins with zero guilt!"
               >
-                <Zap className="w-3 h-3 fill-current text-amber-400" />
+                <Zap className="w-3 h-3 fill-current text-amber-600 dark:text-amber-400" />
                 <span>5-Min Lazy Start</span>
               </button>
-              <span className="font-mono text-indigo-300">
+              <span className="font-mono text-indigo-700 dark:text-indigo-300 tabular-nums">
                 {timerState.timeRemaining > 0 ? `${remainingMins}m left` : "0m"}
               </span>
             </div>
@@ -7599,58 +7636,58 @@ export default function FocusTimerModal({
             <button
               type="button"
               onClick={() => handleAdjustMinutes(-15)}
-              className="py-1.5 px-0.5 sm:px-1 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
+              className="py-1.5 px-0.5 sm:px-1 bg-white dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
               title="Reduce by 15 mins"
             >
-              <Minus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-rose-400 shrink-0" /> 15m
+              <Minus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-rose-500 dark:text-rose-400 shrink-0" /> 15m
             </button>
             <button
               type="button"
               onClick={() => handleAdjustMinutes(-5)}
-              className="py-1.5 px-0.5 sm:px-1 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
+              className="py-1.5 px-0.5 sm:px-1 bg-white dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
               title="Reduce by 5 mins"
             >
-              <Minus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-rose-400 shrink-0" /> 5m
+              <Minus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-rose-500 dark:text-rose-400 shrink-0" /> 5m
             </button>
             <button
               type="button"
               onClick={() => handleAdjustMinutes(-1)}
-              className="py-1.5 px-0.5 sm:px-1 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
+              className="py-1.5 px-0.5 sm:px-1 bg-white dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
               title="Reduce by 1 min"
             >
-              <Minus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-rose-400 shrink-0" /> 1m
+              <Minus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-rose-500 dark:text-rose-400 shrink-0" /> 1m
             </button>
             <button
               type="button"
               onClick={() => handleAdjustMinutes(1)}
-              className="py-1.5 px-0.5 sm:px-1 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
+              className="py-1.5 px-0.5 sm:px-1 bg-white dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
               title="Add 1 min"
             >
-              <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-400 shrink-0" /> 1m
+              <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-600 dark:text-emerald-400 shrink-0" /> 1m
             </button>
             <button
               type="button"
               onClick={() => handleAdjustMinutes(5)}
-              className="py-1.5 px-0.5 sm:px-1 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
+              className="py-1.5 px-0.5 sm:px-1 bg-white dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
               title="Add 5 mins"
             >
-              <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-400 shrink-0" /> 5m
+              <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-600 dark:text-emerald-400 shrink-0" /> 5m
             </button>
             <button
               type="button"
               onClick={() => handleAdjustMinutes(15)}
-              className="py-1.5 px-0.5 sm:px-1 bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/40 text-indigo-200 hover:text-white rounded-xl text-[10px] sm:text-xs font-extrabold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer shadow-sm shadow-indigo-500/20 ring-1 ring-indigo-400/30"
+              className="py-1.5 px-0.5 sm:px-1 bg-indigo-50 dark:bg-indigo-500/25 hover:bg-indigo-100 dark:hover:bg-indigo-500/40 border border-indigo-300 dark:border-indigo-400/40 text-indigo-700 dark:text-indigo-200 hover:text-indigo-950 dark:hover:text-white rounded-xl text-[10px] sm:text-xs font-extrabold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer shadow-xs ring-1 ring-indigo-300/60 dark:ring-indigo-400/30"
               title="Add 15 mins (Quick Extend)"
             >
-              <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-indigo-300 shrink-0" /> 15m
+              <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-indigo-600 dark:text-indigo-300 shrink-0" /> 15m
             </button>
             <button
               type="button"
               onClick={() => handleAdjustMinutes(30)}
-              className="py-1.5 px-0.5 sm:px-1 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
+              className="py-1.5 px-0.5 sm:px-1 bg-white dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-[10px] sm:text-xs font-bold font-mono transition flex items-center justify-center gap-0.5 cursor-pointer"
               title="Add 30 mins"
             >
-              <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-400 shrink-0" /> 30m
+              <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-600 dark:text-emerald-400 shrink-0" /> 30m
             </button>
           </div>
         </div>
@@ -7663,7 +7700,7 @@ export default function FocusTimerModal({
                 type="button"
                 id="timer_start_btn"
                 onClick={handleStart}
-                className="py-3 px-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-bold rounded-xl shadow-lg shadow-emerald-500/20 transition flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                className="keep-white py-3 px-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white !text-white font-bold rounded-xl shadow-lg shadow-emerald-500/20 transition flex items-center justify-center gap-2 cursor-pointer active:scale-95"
               >
                 <Play className="w-5 h-5 fill-current" />
                 <span>{timerState.isCompleted ? "Restart Timer" : isPartialSession ? `Resume (${remainingMins}m left)` : "Start Session"}</span>
@@ -7673,7 +7710,7 @@ export default function FocusTimerModal({
                 type="button"
                 id="timer_pause_btn"
                 onClick={handlePause}
-                className="py-3 px-4 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 font-bold rounded-xl transition flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                className="py-3 px-4 bg-amber-100 hover:bg-amber-200 dark:bg-amber-500/20 dark:hover:bg-amber-500/30 border border-amber-300 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 font-bold rounded-xl transition flex items-center justify-center gap-2 cursor-pointer active:scale-95"
               >
                 <Pause className="w-5 h-5 fill-current" />
                 <span>Pause</span>
@@ -7684,7 +7721,7 @@ export default function FocusTimerModal({
               type="button"
               id="timer_reset_btn"
               onClick={handleReset}
-              className="py-3 px-4 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white font-bold rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+              className="py-3 px-4 bg-slate-100 hover:bg-slate-200 dark:bg-white/5 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-bold rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
               title={`Reset session to full ${Math.round(timerState.totalSec / 60)} minutes`}
             >
               <RotateCcw className="w-4 h-4" />
@@ -7701,10 +7738,10 @@ export default function FocusTimerModal({
             const targetStepObj = subStepsWithOffsets.find(s => s.id === effectiveTargetStepId);
 
             return (
-              <div className="bg-[#0c0d16] border border-white/10 rounded-2xl p-2.5 space-y-2">
+              <div className="bg-slate-50 dark:bg-[#0c0d16] border border-slate-200 dark:border-white/10 rounded-2xl p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <label className="text-[10px] font-bold text-amber-300/90 uppercase tracking-wider flex items-center gap-1">
-                    <StickyNote className="w-3 h-3 text-amber-400" />
+                  <label className="text-[10px] font-bold text-amber-800 dark:text-amber-300/90 uppercase tracking-wider flex items-center gap-1">
+                    <StickyNote className="w-3 h-3 text-amber-600 dark:text-amber-400" />
                     <span>Goal Step Carryover Note:</span>
                   </label>
 
@@ -7716,11 +7753,11 @@ export default function FocusTimerModal({
                       const found = subStepsWithOffsets.find(s => s.id === nextId);
                       updateTimerState((prev) => prev ? { ...prev, sessionTakeawayNote: found?.carryoverNote || "" } : null);
                     }}
-                    className="text-[10px] px-2 py-0.5 rounded-lg bg-white/5 border border-white/15 text-amber-200 focus:outline-none focus:border-amber-400 max-w-[190px] truncate"
+                    className="text-[10px] px-2 py-0.5 rounded-lg bg-white dark:bg-[#0f111a] border border-slate-300 dark:border-white/15 text-amber-800 dark:text-amber-200 focus:outline-none focus:border-amber-500 max-w-[190px] truncate"
                     title="Choose which goal step to attach a note to"
                   >
                     {subStepsWithOffsets.map((st, idx) => (
-                      <option key={st.id} value={st.id} className="bg-[#0f111a] text-white">
+                      <option key={st.id} value={st.id}>
                         Step {idx + 1}: {st.title}
                       </option>
                     ))}
@@ -7735,14 +7772,14 @@ export default function FocusTimerModal({
                   }}
                   placeholder={`Note for "${targetStepObj?.title || "selected step"}"...`}
                   rows={2}
-                  className="w-full text-xs p-2 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-none focus:border-amber-400 focus:bg-white/10 transition placeholder:text-slate-500"
+                  className="w-full text-xs p-2 bg-white dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 transition placeholder:text-slate-400 dark:placeholder:text-slate-500"
                 />
 
                 <div className="flex items-center justify-between gap-2">
                   {bottomStepSavedToast ? (
-                    <span className="text-[10px] text-emerald-400 font-semibold">{bottomStepSavedToast}</span>
+                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">{bottomStepSavedToast}</span>
                   ) : (
-                    <span className="text-[10px] text-slate-400">Saves directly to selected goal step</span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">Saves directly to selected goal step</span>
                   )}
                   <button
                     type="button"
@@ -7752,7 +7789,7 @@ export default function FocusTimerModal({
                       setBottomStepSavedToast("Saved to step!");
                       setTimeout(() => setBottomStepSavedToast(null), 2500);
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer transition shrink-0"
+                    className="keep-white px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white !text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer transition shrink-0"
                   >
                     <Save className="w-3 h-3" />
                     <span>Save to Step</span>

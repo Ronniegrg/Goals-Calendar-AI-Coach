@@ -192,6 +192,9 @@ export interface KnowledgeQuestion {
   difficulty?: "easy" | "medium" | "hard";
   sourceType?: "note" | "ai";
   sourceLabel?: string;
+  wrongCount?: number;
+  lastWrongAt?: string;
+  lastCorrect?: boolean;
 }
 
 export interface KnowledgeTestArtifact {

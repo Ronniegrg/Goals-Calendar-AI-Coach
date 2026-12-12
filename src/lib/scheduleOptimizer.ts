@@ -1327,7 +1327,24 @@ export function autonomousSelfHealCalendar({
       ov.start = nextSlot.start.toISOString();
       ov.end = nextSlot.end.toISOString();
       ov.energyLevel = taskEnergy;
-      ov.notes = (ov.notes ? ov.notes + " | " : "") + "🤖 AI Autopilot: Rescheduled overdue session";
+      ov.isBufferCatchUp = true;
+      if (parentGoal?.subSteps && (!ov.subSteps || ov.subSteps.length === 0)) {
+        ov.subSteps = parentGoal.subSteps.map((s) => ({ ...s }));
+      }
+      if (parentGoal?.subtasks && (!ov.subtasks || ov.subtasks.length === 0)) {
+        ov.subtasks = parentGoal.subtasks.map((s) => ({ ...s }));
+      }
+      const hasCarryoverMarker = Boolean(
+        ov.subSteps?.some((s) => s.carryoverNote && s.carryoverNote.trim()) ||
+          parentGoal?.lastSessionNote
+      );
+      if (!ov.notes?.includes("Rescheduled overdue session")) {
+        ov.notes =
+          (ov.notes ? ov.notes + " | " : "") +
+          (hasCarryoverMarker
+            ? "Rescheduled overdue session · Carryover notes & progress attached"
+            : "Rescheduled overdue session");
+      }
       overdueRescheduledCount++;
       details.push(
         `Rescheduled missed session "${ov.title}" to ${nextSlot.start.toLocaleDateString([], {
@@ -1476,7 +1493,16 @@ export function handleLifeHappenedToday({
       ev.start = placedSlot.start.toISOString();
       ev.end = placedSlot.end.toISOString();
       ev.energyLevel = taskEnergy;
-      ev.notes = (ev.notes ? ev.notes + " | " : "") + "🌴 Shifted: Life Happened / Rest Day";
+      ev.isBufferCatchUp = true;
+      if (parentGoal?.subSteps && (!ev.subSteps || ev.subSteps.length === 0)) {
+        ev.subSteps = parentGoal.subSteps.map((s) => ({ ...s }));
+      }
+      if (parentGoal?.subtasks && (!ev.subtasks || ev.subtasks.length === 0)) {
+        ev.subtasks = parentGoal.subtasks.map((s) => ({ ...s }));
+      }
+      if (!ev.notes?.includes("Life Happened")) {
+        ev.notes = (ev.notes ? ev.notes + " | " : "") + "Shifted: Rest Day / Life Happened";
+      }
       movedCount++;
       details.push(
         `Moved "${ev.title}" to ${placedSlot.start.toLocaleDateString([], {
@@ -1984,4 +2010,82 @@ export function scheduleSpacedRepetitionBlocks({
   }
 
   return { addedReviewEvents: result };
+}
+
+export function buildEventPlacementReason(
+  evt: CalendarEvent,
+  goal?: Goal,
+  energyProfile: UserEnergyProfile = DEFAULT_USER_ENERGY_PROFILE
+): { headline: string; detail: string } {
+  if (evt.type === "external") {
+    return {
+      headline: "External calendar block",
+      detail: "Imported busy event kept fixed while goal sessions schedule around it."
+    };
+  }
+
+  const startDt = new Date(evt.start);
+  const dow = startDt.getDay();
+  const isWeekend = dow === 0 || dow === 6;
+  const parts: string[] = [];
+
+  const priorityLabel =
+    goal?.priority === "critical"
+      ? "Critical priority"
+      : goal?.priority === "important"
+      ? "Important priority"
+      : goal
+      ? "Standard priority"
+      : "";
+  if (priorityLabel) parts.push(priorityLabel);
+
+  if (evt.isBufferCatchUp || evt.title?.includes("[Buffer Catch-Up]")) {
+    parts.push("Catch-up slot");
+  }
+
+  if (goal?.schedulingMode === "dynamic" && goal.dynamicTimingStrategy) {
+    const pref = isWeekend
+      ? goal.dynamicTimingStrategy.weekendPreferredHour
+      : goal.dynamicTimingStrategy.weekdayPreferredHour;
+    const h = Math.floor(pref);
+    const m = Math.round((pref - h) * 60);
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    const formattedPref = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    parts.push(
+      isWeekend
+        ? `Dynamic weekend flow (~${formattedPref})`
+        : `Dynamic weekday flow (~${formattedPref})`
+    );
+  } else if (goal?.timePreference && goal.timePreference !== TimePreference.ANY) {
+    const prefMap: Record<TimePreference, string> = {
+      [TimePreference.ANY]: "Flexible timing",
+      [TimePreference.EARLY_MORNING]: "Early morning preference",
+      [TimePreference.MORNING]: "Morning preference",
+      [TimePreference.AFTERNOON]: "Afternoon preference",
+      [TimePreference.EVENING]: "Evening preference",
+      [TimePreference.NIGHT]: "Night preference",
+      [TimePreference.CUSTOM]:
+        goal.customTimeStart && goal.customTimeEnd
+          ? `Custom window (${goal.customTimeStart}–${goal.customTimeEnd})`
+          : "Custom window"
+    };
+    parts.push(prefMap[goal.timePreference] || "Preferred window");
+  }
+
+  const fit = calculateEventEnergyFit(evt, goal, energyProfile);
+  if (fit.isPeakMatch || fit.status === "ideal") {
+    parts.push("Peak energy match");
+  } else if (fit.isSlumpConflict || fit.status === "conflict") {
+    parts.push("Outside peak energy (fallback slot)");
+  }
+
+  const headline = parts.length > 0 ? parts.slice(0, 3).join(" · ") : "Balanced open slot";
+  const detail =
+    goal?.dynamicReason?.trim() ||
+    (evt.notes?.includes("Carryover")
+      ? "Rescheduled with your unfinished step progress and carryover notes intact."
+      : fit.message || "Placed to honor your availability, buffers, and daily burnout limits.");
+
+  return { headline, detail };
 }
