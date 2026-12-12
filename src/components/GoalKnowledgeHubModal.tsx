@@ -80,7 +80,8 @@ import {
 } from "../lib/readingSuggestions";
 import {
   findExistingDuplicateGroups,
-  findPotentialDuplicateNotes
+  findPotentialDuplicateNotes,
+  formatStudyNoteTypeLabel
 } from "../lib/noteDuplicateCheck";
 import { DuplicateWarningBanner, HighlightedDuplicateText } from "./DuplicateWarningBanner";
 import { TableNoteEditor, StudyNoteTableView } from "./TableNoteEditor";
@@ -4007,7 +4008,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               <div className="flex items-center gap-1.5 min-w-0 flex-1 text-amber-950 dark:text-amber-200">
                                 <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0" />
                                 <span className="font-semibold truncate">
-                                  {topDup.similarityPercent}% similar to &quot;{topDup.relatedNote.title}&quot;
+                                  {topDup.similarityPercent}% similar to {formatStudyNoteTypeLabel(topDup.relatedNote.category)} &quot;{topDup.relatedNote.title}&quot;
                                 </span>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">

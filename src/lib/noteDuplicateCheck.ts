@@ -39,6 +39,45 @@ export interface ExistingDuplicateReport {
   pairCount: number;
 }
 
+export function formatStudyNoteTypeLabel(category?: string): string {
+  switch (category) {
+    case "concept":
+      return "Concept";
+    case "cheat_sheet":
+      return "Cheat Sheet";
+    case "code_snippet":
+      return "Code Snippet";
+    case "summary":
+      return "Summary";
+    case "formula":
+      return "Formula";
+    case "table":
+      return "Table";
+    case "qa":
+      return "Question & Answer";
+    case "fill_in_blank":
+      return "Fill in the Blank";
+    case "multiple_choice":
+      return "Multiple Choice Question";
+    case "multiple_select":
+      return "Multiple Select Question";
+    case "true_false":
+      return "True / False";
+    case "definition":
+      return "Definition";
+    case "reading_passage":
+      return "Reading Passage";
+    case "url":
+      return "URL / Video";
+    case "all":
+      return "All";
+    default:
+      return (category || "Note")
+        .replace(/_/g, " ")
+        .replace(/\b\w/g, ch => ch.toUpperCase());
+  }
+}
+
 const DUPLICATE_STOP_WORDS = new Set([
   "the", "and", "for", "that", "this", "with", "from", "your", "have", "what",
   "which", "when", "where", "who", "whom", "why", "how", "are", "was", "were",

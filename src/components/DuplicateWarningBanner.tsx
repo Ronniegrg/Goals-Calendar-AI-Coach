@@ -1,6 +1,6 @@
 import React from "react";
 import { AlertTriangle, ArrowRight, CheckSquare, Square } from "lucide-react";
-import { DuplicateNoteMatch } from "../lib/noteDuplicateCheck";
+import { DuplicateNoteMatch, formatStudyNoteTypeLabel } from "../lib/noteDuplicateCheck";
 
 export const HighlightedDuplicateText: React.FC<{
   text: string;
@@ -93,15 +93,22 @@ export const DuplicateWarningBanner: React.FC<DuplicateWarningBannerProps> = ({
       <div className={`space-y-1.5 ${compact ? "max-h-36 overflow-y-auto pr-0.5 custom-scrollbar" : ""}`}>
         {matches.map(({ note, similarityPercent, matchedWords, reason }) => {
           const previewText = note.definition || note.answer || note.urlNotes || note.content || "";
+          const noteTypeLabel = formatStudyNoteTypeLabel(note.category);
           return (
             <div
               key={note.id}
               className="p-2 rounded-lg bg-white/90 dark:bg-slate-900/80 border border-amber-200 dark:border-amber-700/40 space-y-1"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200 font-bold shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
+                  <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200 font-bold shrink-0 tabular-nums">
                     {similarityPercent}% similar
+                  </span>
+                  <span
+                    className="text-[9.5px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200/80 dark:bg-indigo-500/20 dark:text-indigo-200 dark:border-indigo-400/30 font-semibold shrink-0"
+                    title={`Saved note type: ${noteTypeLabel}`}
+                  >
+                    {noteTypeLabel}
                   </span>
                   <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                     <HighlightedDuplicateText text={note.title} matchedWords={matchedWords} />
