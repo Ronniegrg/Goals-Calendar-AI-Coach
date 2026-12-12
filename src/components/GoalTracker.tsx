@@ -48,7 +48,7 @@ import {
   Lock
 } from "lucide-react";
 import { Goal, GoalType, TimePreference, AvailabilityWindow, CalendarEvent, SubTask, SessionSubStep, GoalPriority, EnergyLevel, UserEnergyProfile, DailyBurnoutLimits, GoalKnowledgeHub, GoalStepType, GoalSchedulingMode } from "../types";
-import { isStepActive, isKnowledgeTesterStep, reorderSteps, subTaskToSessionSubStep, sessionSubStepToSubTask } from "../lib/stepOrdering";
+import { isStepActive, isKnowledgeTesterStep, isReviewStep, reorderSteps, subTaskToSessionSubStep, sessionSubStepToSubTask } from "../lib/stepOrdering";
 import { GoalIconPicker, renderGoalIcon } from "../lib/goalIcons";
 import FocusTimerModal, { triggerFocusTimer, getSavedProgress } from "./FocusTimerModal";
 import GoalStartBriefingModal from "./GoalStartBriefingModal";
@@ -1131,24 +1131,24 @@ export default function GoalTracker({
       const recapMins = Math.min(10, Math.max(5, Math.floor(total * 0.15)));
       const coreMins = Math.max(10, total - revMins - recapMins);
       newSteps = [
-        { id: `phase_rev_${Date.now()}`, title: "15m Concept Review & Carryover Notes", durationMinutes: revMins, completed: false },
-        { id: `phase_core_${Date.now()}`, title: "Core Focus & Hands-on Deep Work", durationMinutes: coreMins, completed: false },
-        { id: `phase_recap_${Date.now()}`, title: "Recap, Flashcards & Key Takeaways", durationMinutes: recapMins, completed: false }
+        { id: `phase_rev_${Date.now()}`, title: "15m Concept Review & Carryover Notes", durationMinutes: revMins, completed: false, stepType: "review" },
+        { id: `phase_core_${Date.now()}`, title: "Core Focus & Hands-on Deep Work", durationMinutes: coreMins, completed: false, stepType: "study" },
+        { id: `phase_recap_${Date.now()}`, title: "Recap, Flashcards & Key Takeaways", durationMinutes: recapMins, completed: false, stepType: "review" }
       ];
     } else if (presetType === "pomodoro") {
       newSteps = [
         { id: `phase_pomo1_${Date.now()}`, title: "Sprint 1: Deep Immersion", durationMinutes: 25, completed: false },
         { id: `phase_break1_${Date.now()}`, title: "Cognitive Breath & Quick Break", durationMinutes: 5, completed: false },
         { id: `phase_pomo2_${Date.now()}`, title: "Sprint 2: Application & Problem Solving", durationMinutes: 25, completed: false },
-        { id: `phase_review_${Date.now()}`, title: "Synthesis & Wrap-up", durationMinutes: Math.max(5, total - 55), completed: false }
+        { id: `phase_review_${Date.now()}`, title: "Synthesis & Wrap-up", durationMinutes: Math.max(5, total - 55), completed: false, stepType: "review" }
       ];
     } else if (presetType === "spaced_recall") {
       const recallMins = Math.min(10, Math.floor(total * 0.2));
       const recapMins = Math.min(10, Math.floor(total * 0.2));
       const mainMins = Math.max(15, total - recallMins - recapMins);
       newSteps = [
-        { id: `phase_recall_${Date.now()}`, title: "Active Recall: Quiz & Previous Mistakes", durationMinutes: recallMins, completed: false },
-        { id: `phase_deep_${Date.now()}`, title: "Deep Practice & New Material", durationMinutes: mainMins, completed: false },
+        { id: `phase_recall_${Date.now()}`, title: "Active Recall: Quiz & Previous Mistakes", durationMinutes: recallMins, completed: false, stepType: "review" },
+        { id: `phase_deep_${Date.now()}`, title: "Deep Practice & New Material", durationMinutes: mainMins, completed: false, stepType: "study" },
         { id: `phase_synth_${Date.now()}`, title: "Knowledge Tester: Material MCQs & Link Review", durationMinutes: recapMins, completed: false, enabled: true, stepType: "self_test" }
       ];
     } else if (presetType === "lab_practice") {
@@ -2766,6 +2766,7 @@ export default function GoalTracker({
                   const isNoteOpen = expandedFormPhaseNoteIdx === idx;
                   const hasNote = Boolean(phase.carryoverNote && phase.carryoverNote.trim().length > 0);
                   const isSelfTest = isKnowledgeTesterStep(phase);
+                  const isReview = !isSelfTest && isReviewStep(phase);
                   const isActivePhase = isStepActive(phase);
                   const isDragging = draggedFormPhaseIdx === idx;
                   const isDropTarget = dragOverFormPhaseIdx === idx && draggedFormPhaseIdx !== null && draggedFormPhaseIdx !== idx;
@@ -2802,6 +2803,8 @@ export default function GoalTracker({
                           ? "bg-slate-900/40 border-dashed border-white/10 opacity-60"
                           : isSelfTest
                           ? "bg-violet-950/25 border-violet-500/35 hover:border-violet-400/60"
+                          : isReview
+                          ? "bg-cyan-950/25 border-cyan-500/35 hover:border-cyan-400/60"
                           : "bg-[#0c0e16] border-white/10 hover:border-indigo-500/40"
                       } ${isDragging ? "opacity-40 scale-[0.99]" : ""} ${
                         isDropTarget ? "ring-2 ring-indigo-400/80 border-indigo-400 bg-indigo-950/35" : ""
@@ -2851,23 +2854,38 @@ export default function GoalTracker({
                           </div>
                         </div>
 
-                        {/* Step Type Toggle (Study vs Knowledge Tester) */}
+                        {/* Step Type Toggle (Study -> Review -> Knowledge Tester) */}
                         <button
                           type="button"
-                          onClick={() => handleUpdatePhase(idx, {
-                            stepType: isSelfTest ? "study" : "self_test",
-                            enabled: true,
-                            title: !isSelfTest && !phase.title.trim() ? "Knowledge Tester" : phase.title
-                          })}
+                          onClick={() => {
+                            const nextType: GoalStepType = isSelfTest
+                              ? "study"
+                              : isReview
+                              ? "self_test"
+                              : "review";
+                            handleUpdatePhase(idx, {
+                              stepType: nextType,
+                              enabled: true,
+                              title: nextType === "self_test" && !phase.title.trim() ? "Knowledge Tester" : phase.title
+                            });
+                          }}
                           className={`px-2 py-1 rounded-md text-[10px] font-bold border transition cursor-pointer flex items-center gap-1 shrink-0 ${
                             isSelfTest
                               ? "bg-violet-600/30 text-violet-200 border-violet-400/50"
-                              : "bg-white/5 text-slate-400 hover:text-violet-300 border-white/10"
+                              : isReview
+                              ? "bg-cyan-600/25 text-cyan-200 border-cyan-400/50"
+                              : "bg-white/5 text-slate-400 hover:text-cyan-300 border-white/10"
                           }`}
-                          title={isSelfTest ? "Knowledge Tester step (MCQs + study review). Click to switch to Study step." : "Click to make this a Knowledge Tester step"}
+                          title="Cycle step type: Study -> Review (Anki Queue) -> Knowledge Tester"
                         >
-                          <ClipboardCheck className="w-3 h-3" />
-                          <span>{isSelfTest ? "Knowledge Tester" : "Study"}</span>
+                          {isSelfTest ? (
+                            <ClipboardCheck className="w-3 h-3" />
+                          ) : isReview ? (
+                            <Link2 className="w-3 h-3" />
+                          ) : (
+                            <BookOpen className="w-3 h-3" />
+                          )}
+                          <span>{isSelfTest ? "Knowledge Tester" : isReview ? "Anki Review" : "Study"}</span>
                         </button>
 
                         {/* Activate / Inactivate Toggle for Knowledge Tester Step */}
@@ -3055,31 +3073,58 @@ export default function GoalTracker({
                   <button
                     type="button"
                     onClick={() => {
-                      const nextType: GoalStepType = newPhaseType === "self_test" ? "study" : "self_test";
+                      const nextType: GoalStepType =
+                        newPhaseType === "self_test"
+                          ? "study"
+                          : newPhaseType === "review"
+                          ? "self_test"
+                          : "review";
                       setNewPhaseType(nextType);
-                      if (nextType === "self_test" && !newPhaseTitle.trim()) {
+                      if (nextType === "review" && !newPhaseTitle.trim()) {
+                        setNewPhaseTitle("Anki Study & Reading Review");
+                        setNewPhaseDuration(15);
+                      } else if (nextType === "self_test" && (!newPhaseTitle.trim() || newPhaseTitle === "Anki Study & Reading Review")) {
                         setNewPhaseTitle("Knowledge Tester");
                         setNewPhaseDuration(10);
-                      } else if (nextType === "study" && (newPhaseTitle === "Self Test: Material Quiz & Link Review" || newPhaseTitle === "Knowledge Tester")) {
+                      } else if (
+                        nextType === "study" &&
+                        (newPhaseTitle === "Self Test: Material Quiz & Link Review" ||
+                          newPhaseTitle === "Knowledge Tester" ||
+                          newPhaseTitle === "Anki Study & Reading Review")
+                      ) {
                         setNewPhaseTitle("");
                       }
                     }}
                     className={`px-2.5 py-2 rounded-lg border text-[11px] font-bold transition cursor-pointer flex items-center gap-1 shrink-0 ${
                       newPhaseType === "self_test"
                         ? "bg-violet-600/30 text-violet-200 border-violet-400/50"
-                        : "bg-[#0f111a] text-slate-300 hover:text-violet-300 border-white/10"
+                        : newPhaseType === "review"
+                        ? "bg-cyan-600/25 text-cyan-200 border-cyan-400/50"
+                        : "bg-[#0f111a] text-slate-300 hover:text-cyan-300 border-white/10"
                     }`}
-                    title="Switch between Study step and Knowledge Tester step"
+                    title="Cycle step type: Study -> Review (Anki Queue) -> Knowledge Tester"
                   >
-                    <ClipboardCheck className="w-3.5 h-3.5" />
-                    <span>{newPhaseType === "self_test" ? "Knowledge Tester" : "Study"}</span>
+                    {newPhaseType === "self_test" ? (
+                      <ClipboardCheck className="w-3.5 h-3.5" />
+                    ) : newPhaseType === "review" ? (
+                      <Link2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <BookOpen className="w-3.5 h-3.5" />
+                    )}
+                    <span>{newPhaseType === "self_test" ? "Knowledge Tester" : newPhaseType === "review" ? "Anki Review" : "Study"}</span>
                   </button>
 
                   <input
                     type="text"
                     value={newPhaseTitle}
                     onChange={(e) => setNewPhaseTitle(e.target.value)}
-                    placeholder={newPhaseType === "self_test" ? "Knowledge Tester step title..." : "Add custom phase (e.g. 15m Review, 35m Hands-on Lab, 10m Recap)..."}
+                    placeholder={
+                      newPhaseType === "self_test"
+                        ? "Knowledge Tester step title..."
+                        : newPhaseType === "review"
+                        ? "Review step title (connects to Anki Queue)..."
+                        : "Add custom phase (e.g. 15m Review, 35m Hands-on Lab, 10m Recap)..."
+                    }
                     className="flex-1 min-w-[160px] text-xs p-2 bg-[#0f111a] border border-white/10 rounded-lg text-white focus:outline-none focus:border-indigo-400"
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {

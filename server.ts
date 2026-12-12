@@ -143,7 +143,7 @@ function orderModelsByAvailability(models: string[]): string[] {
 
 /**
  * Resilient Gemini Content Generator with cooldown-aware multi-tier model fallback.
- * Cascades between gemini-4-hydrogen and gemini-3.1-flash-lite.
+ * Cascades between gemini-4-hydrogen and gemini-3.5-flash-lite.
  */
 async function generateWithFallback(params: {
   contents: any;
@@ -160,7 +160,7 @@ async function generateWithFallback(params: {
 
   const uniqueModels = orderModelsByAvailability([
     params.primaryModel || "gemini-4-hydrogen",
-    params.fallbackModel || "gemini-3.1-flash-lite"
+    params.fallbackModel || "gemini-3.5-flash-lite"
   ]);
 
   for (let i = 0; i < uniqueModels.length; i++) {
@@ -171,10 +171,18 @@ async function generateWithFallback(params: {
         timer = setTimeout(() => reject(new Error(`Model ${model} request timeout after ${requestTimeout}ms`)), requestTimeout);
       });
 
+      const modelConfig =
+        model.startsWith("gemini-4-") && params.config?.thinkingConfig?.thinkingLevel === ThinkingLevel.MINIMAL
+          ? {
+              ...params.config,
+              thinkingConfig: { ...params.config.thinkingConfig, thinkingLevel: ThinkingLevel.LOW }
+            }
+          : params.config;
+
       const apiPromise = ai.models.generateContent({
         model,
         contents: params.contents,
-        config: params.config
+        config: modelConfig
       });
 
       const result = await Promise.race([apiPromise, timeoutPromise]) as any;
@@ -223,7 +231,7 @@ async function generateContentWithModelFallback(params: {
   const baseModels = orderModelsByAvailability(
     params.models && params.models.length > 0
       ? params.models
-      : ["gemini-4-hydrogen", "gemini-3.1-flash-lite"]
+      : ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]
   );
   const requestTimeout = params.timeoutMs || 28000;
   let lastErr: any = null;
@@ -237,10 +245,18 @@ async function generateContentWithModelFallback(params: {
           timer = setTimeout(() => reject(new Error(`Model ${model} request timeout after ${requestTimeout}ms`)), requestTimeout);
         });
 
+        const modelConfig =
+          model.startsWith("gemini-4-") && params.config?.thinkingConfig?.thinkingLevel === ThinkingLevel.MINIMAL
+            ? {
+                ...params.config,
+                thinkingConfig: { ...params.config.thinkingConfig, thinkingLevel: ThinkingLevel.LOW }
+              }
+            : params.config;
+
         const apiPromise = ai.models.generateContent({
           model,
           contents: params.contents,
-          config: params.config
+          config: modelConfig
         });
 
         const result = await Promise.race([apiPromise, timeoutPromise]) as any;
@@ -1068,7 +1084,7 @@ ${JSON.stringify(availability, null, 2)}`;
 
       const result = await generateWithFallback({
         primaryModel: "gemini-4-hydrogen",
-        fallbackModel: "gemini-3.1-flash-lite",
+        fallbackModel: "gemini-3.5-flash-lite",
         contents: contentsPayload,
         config: {
           systemInstruction: systemPrompt,
@@ -1174,7 +1190,7 @@ Provide 3 high-impact, concrete recommendedAdjustments tailored to the user's re
     const userPrompt = `Goals: ${JSON.stringify(goals)}\nCompleted/Scheduled Events: ${JSON.stringify(events)}\nAvailability: ${JSON.stringify(availability)}`;
     const result = await generateWithFallback({
       primaryModel: "gemini-4-hydrogen",
-      fallbackModel: "gemini-3.1-flash-lite",
+      fallbackModel: "gemini-3.5-flash-lite",
       contents: userPrompt,
       config: {
         systemInstruction: systemPrompt,
@@ -1235,7 +1251,7 @@ Burnout Ceiling: ${burnoutLimits.weekdayMaxHours || 3.5}h weekday / ${burnoutLim
 
       const result = await generateWithFallback({
         primaryModel: "gemini-4-hydrogen",
-        fallbackModel: "gemini-3.1-flash-lite",
+        fallbackModel: "gemini-3.5-flash-lite",
         contents: userPrompt,
         config: {
           systemInstruction: systemPrompt,
@@ -1438,7 +1454,7 @@ Return ONLY valid JSON. No markdown ticks.`;
 
     const result = await generateWithFallback({
       primaryModel: "gemini-4-hydrogen",
-      fallbackModel: "gemini-3.1-flash-lite",
+      fallbackModel: "gemini-3.5-flash-lite",
       contents: userPrompt,
       config: {
         systemInstruction: systemPrompt,
@@ -1560,7 +1576,7 @@ Return ONLY valid JSON. No markdown ticks outside the JSON.`;
 
     const result = await generateWithFallback({
       primaryModel: "gemini-4-hydrogen",
-      fallbackModel: "gemini-3.1-flash-lite",
+      fallbackModel: "gemini-3.5-flash-lite",
       contents: userPrompt,
       config: {
         systemInstruction: systemPrompt,
@@ -2258,7 +2274,7 @@ Return ONLY valid JSON. No markdown ticks outside the JSON.`;
 
     const result = await generateWithFallback({
       primaryModel: "gemini-4-hydrogen",
-      fallbackModel: "gemini-3.1-flash-lite",
+      fallbackModel: "gemini-3.5-flash-lite",
       contents: userPrompt,
       timeoutMs: 22000,
       config: {
@@ -2480,7 +2496,7 @@ Target Exam: "${examTitle || "General Mastery"}"${missedBlock}${existingBlock}`;
 
     const result = await generateWithFallback({
       primaryModel: "gemini-4-hydrogen",
-      fallbackModel: "gemini-3.1-flash-lite",
+      fallbackModel: "gemini-3.5-flash-lite",
       contents: userPrompt,
       timeoutMs: 9000,
       config: {
@@ -2616,7 +2632,7 @@ ${explanation ? `\nQuiz Explanation: ${String(explanation).trim()}` : ""}`;
 
   try {
     const result = await generateContentWithModelFallback({
-      models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
       contents: userPrompt,
       timeoutMs: 25000,
       config: {
@@ -3018,7 +3034,7 @@ Task (mode="${mode}"):
     if (canonicalYoutubeUrl) {
       try {
         const ytResult = await generateContentWithModelFallback({
-          models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+          models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
           timeoutMs: 32000,
           contents: [
             {
@@ -3081,7 +3097,7 @@ Return ONLY valid JSON matching this schema:
       let webResult: any = null;
       try {
         webResult = await generateContentWithModelFallback({
-          models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+          models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
           timeoutMs: 32000,
           contents: urlPrompt,
           config: {
@@ -3095,7 +3111,7 @@ Return ONLY valid JSON matching this schema:
         // If combined urlContext+googleSearch fails for non-quota reasons (e.g. unsupported tool on a model), retry with googleSearch or provided user notes
         if (safeUserNotes) {
           webResult = await generateContentWithModelFallback({
-            models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+            models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
             timeoutMs: 28000,
             contents: urlPrompt,
             config: {
@@ -3105,7 +3121,7 @@ Return ONLY valid JSON matching this schema:
           });
         } else {
           webResult = await generateContentWithModelFallback({
-            models: ["gemini-3.1-flash-lite", "gemini-4-hydrogen"],
+            models: ["gemini-3.5-flash-lite", "gemini-4-hydrogen"],
             timeoutMs: 28000,
             contents: urlPrompt,
             config: {
@@ -3127,7 +3143,7 @@ Return ONLY valid JSON matching this schema:
       // If the tool-grounded call returned prose instead of JSON, structure it cleanly with responseSchema
       if (!rawParsed && webResult?.text && webResult.text.trim().length > 20) {
         const formatResult = await generateContentWithModelFallback({
-          models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+          models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
           timeoutMs: 25000,
           contents: `Convert the following extracted study analysis for URL "${targetUrl}" into the exact JSON structure. Preserve honest accessStatus and accessNote.\n\nAnalysis:\n${webResult.text}`,
           config: {
@@ -3555,7 +3571,7 @@ Return ONLY valid JSON matching the requested schema.`;
       contentParts.push({ text: promptText });
 
       let rawParsed: any = null;
-      const uploadModels = orderModelsByAvailability(["gemini-4-hydrogen", "gemini-3.1-flash-lite"]);
+      const uploadModels = orderModelsByAvailability(["gemini-4-hydrogen", "gemini-3.5-flash-lite"]);
       const uploadTimeoutMs = verifiedVideoPath ? 75000 : 35000;
       let lastModelErr: any = null;
 
@@ -4138,7 +4154,7 @@ Custom Focus/Request: ${customPrompt || "None"}`;
 
     const result = await generateWithFallback({
       primaryModel: "gemini-4-hydrogen",
-      fallbackModel: "gemini-3.1-flash-lite",
+      fallbackModel: "gemini-3.5-flash-lite",
       timeoutMs: 3500,
       contents: userPrompt,
       config: {
@@ -4245,7 +4261,7 @@ Unified Algorithmic Baseline Suggestion: ${JSON.stringify({ diff: baseline.diff,
 
       const result = await generateWithFallback({
         primaryModel: "gemini-4-hydrogen",
-        fallbackModel: "gemini-3.1-flash-lite",
+        fallbackModel: "gemini-3.5-flash-lite",
         contents,
         config: {
           systemInstruction,
@@ -4276,7 +4292,7 @@ Unified Algorithmic Baseline Suggestion: ${JSON.stringify({ diff: baseline.diff,
   return res.json(baseline);
 });
 
-// 8. SMART PASTE PARSER (AUTO-DETECT MCQ, MULTI-SELECT, TRUE/FALSE, DEFINITION, OR CONCEPT)
+// 8. SMART PASTE PARSER (AUTO-DETECT MCQ, MULTI-SELECT, TRUE/FALSE, Q&A, DEFINITION, OR CONCEPT)
 app.post("/api/coach/parse-question", async (req, res) => {
   const {
     rawText = "",
@@ -4295,49 +4311,48 @@ app.post("/api/coach/parse-question", async (req, res) => {
     return res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server." });
   }
 
-  const systemPrompt = `You parse raw pasted study material (exam questions, terms, or study notes) into a clean structured item.
+  const systemPrompt = `Parse raw pasted study text into ONE structured JSON study item. Be concise and accurate.
+
 Supported questionType values:
-1. "true_false": When the pasted text is a True/False statement or question (with or without explicit True/False options). Set options to ["True", "False"] and trueFalseAnswer to "true" or "false".
-2. "multiple_select": When the question asks for multiple answers (e.g., "Select all that apply", "Choose two", "Select 2", "Which two..."), OR when 2+ options are explicitly marked correct, OR when multiple provided choices are objectively required/correct. Put 2 to 6 clean options and list ALL correct 0-based indices in correctOptionIndices.
-3. "multiple_choice": When there are 2 to 6 answer options and exactly 1 correct answer. Put 2 to 6 clean options and set the 0-based index in correctOptionIndex.
-4. "definition": When the pasted text is a term + its definition (e.g. "Zero Trust: A security model..."), a glossary entry, a "What is X?" / "Define X" prompt without choices, OR a short standalone technical term/acronym (e.g. "DNS", "CIA Triad"). Set "term" to the concise term/concept name and "definition" to a clear, accurate 1-3 sentence definition (preserving pasted wording if provided, or writing a crisp study definition if only the term/prompt was pasted).
-5. "concept": When the pasted text is a multi-point study note, paragraph, lecture excerpt, comparison, or conceptual breakdown without multiple-choice options (or a broad "Explain X" topic). Set "title" to a crisp descriptive heading and "content" to well-structured, clean markdown study notes (bullet points / short sections) preserving all key details from the pasted text (or expanding clearly if only a topic title was pasted).
+1. "true_false": A True/False statement or question. Set options to ["True", "False"] and trueFalseAnswer to "true" or "false".
+2. "multiple_select": A question requiring 2+ answers ("Select all", "Choose two", etc.) OR 2+ marked-correct options, with 2–6 clean choices in options and ALL 0-based indices in correctOptionIndices.
+3. "multiple_choice": A question with 2–6 answer choices (1 correct) in options and 0-based correctOptionIndex. Note: web-copied quizzes often list choices on separate lines/paragraphs WITHOUT A/B/C/1/2/3 labels — extract those plain-line choices into options.
+4. "qa": An open-ended Question & Answer without multiple-choice options, OR a standalone question without choices (provide a clear, accurate "answer").
+5. "definition": A term + definition (e.g. "DNS: ..."), "What is X?" / "Define X", or a short standalone term/acronym. Set "term" and a clear 1–3 sentence "definition".
+6. "concept": A multi-point note, paragraph, explanation, comparison, or topic summary without quiz choices. Set a concise "title" and clean markdown "content" (bullets/key points).
 
-Formatting & cleanup rules:
-- For quiz types ("multiple_choice", "multiple_select", "true_false"):
-  - Strip pasted answer-key lines (e.g. "Answer: B", "Correct Answer: A, C", "Explanation: ...") from "question" and "options".
-  - Strip leading option prefixes like "A.", "B)", "1.", "[ ]", "[x]", "*", or checkmarks from each option string.
-  - Preserve full meaning of the question stem and every choice.
-  - Provide a concise 1-2 sentence "explanation".
-- Answer / content origin ("answerSource"):
-  - Set "explicit_in_text" if the pasted text already contained the answer key (for quiz types) OR already included the definition / full note content (for definition / concept).
-  - Set "ai_inferred" if the AI solved/identified the correct answer(s), wrote the missing definition, or generated/structured the concept breakdown.
-- Rate confidence as "high", "medium", or "low".`;
+CRITICAL RULES:
+- NEVER return "multiple_choice" or "multiple_select" unless options has at least 2 distinct non-empty choices. If there are fewer than 2 choices, use "true_false", "qa", "definition", or "concept" instead.
+- Strip answer-key markers ("Answer: B", "[x]", "✓") and option prefixes ("A.", "B)", "1.") from options and question.
+- Provide a brief 1-sentence "explanation".
+- "answerSource": "explicit_in_text" if the answer/definition/content was already in the pasted text; "ai_inferred" if you solved/generated it.
+- "confidence": "high", "medium", or "low".`;
 
-  const userPrompt = `Study Goal Context: "${String(goalTitle || "Study Goal").slice(0, 120)}" (${String(goalCategory || "General").slice(0, 80)})
+  const userPrompt = `Goal: "${String(goalTitle || "Study Goal").slice(0, 100)}" (${String(goalCategory || "General").slice(0, 60)})
 
-Pasted Text:
+Text:
 """
 ${trimmedRaw}
 """`;
 
   try {
     const result = await generateContentWithModelFallback({
-      models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      models: ["gemini-3.5-flash-lite", "gemini-4-hydrogen"],
       contents: userPrompt,
-      timeoutMs: 20000,
+      timeoutMs: 12000,
       config: {
         systemInstruction: systemPrompt,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
           properties: {
             questionType: {
               type: Type.STRING,
-              description: 'Must be "multiple_choice", "multiple_select", "true_false", "definition", or "concept".'
+              description: 'Must be "multiple_choice", "multiple_select", "true_false", "qa", "definition", or "concept".'
             },
             question: { type: Type.STRING },
+            answer: { type: Type.STRING },
             options: {
               type: Type.ARRAY,
               items: { type: Type.STRING }
@@ -4377,11 +4392,13 @@ ${trimmedRaw}
 
     const rawParsed = JSON.parse(responseText);
 
-    const detectedType: "multiple_choice" | "multiple_select" | "true_false" | "definition" | "concept" =
+    let detectedType: "multiple_choice" | "multiple_select" | "true_false" | "qa" | "definition" | "concept" =
       rawParsed?.questionType === "true_false"
         ? "true_false"
         : rawParsed?.questionType === "multiple_select"
         ? "multiple_select"
+        : rawParsed?.questionType === "qa"
+        ? "qa"
         : rawParsed?.questionType === "definition"
         ? "definition"
         : rawParsed?.questionType === "concept"
@@ -4395,9 +4412,34 @@ ${trimmedRaw}
         ? rawParsed.confidence
         : "high";
 
+    const stripOptionPrefix = (opt: string) =>
+      opt
+        .trim()
+        .replace(/^(\[[ xX✓✔]?\]\s*)/, "")
+        .replace(/^([A-Fa-f][\).:\-]\s+|\d+[\).:\-]\s+|[•\-*✓✔]\s+)/, "")
+        .replace(/\s*(\(correct\)|\[correct\]|✓|✔)$/i, "")
+        .trim();
+
+    let options: string[] = Array.isArray(rawParsed?.options)
+      ? rawParsed.options.map((o: any) => stripOptionPrefix(String(o || ""))).filter(Boolean).slice(0, 6)
+      : [];
+    const cleanedQuestion = String(rawParsed?.question || "").trim();
+    const cleanedAnswer = String(rawParsed?.answer || "").trim();
+
+    // Graceful fallback if Gemini tagged MCQ/Multi-Select without >= 2 answer options
+    if ((detectedType === "multiple_choice" || detectedType === "multiple_select") && options.length < 2) {
+      if (cleanedQuestion && (options.length === 1 || cleanedAnswer || /\?$/.test(cleanedQuestion) || /^(what|which|who|where|when|why|how|name|list|explain|describe)\b/i.test(cleanedQuestion))) {
+        detectedType = "qa";
+      } else if (rawParsed?.term || rawParsed?.definition) {
+        detectedType = "definition";
+      } else {
+        detectedType = "concept";
+      }
+    }
+
     if (detectedType === "definition") {
-      const term = String(rawParsed?.term || rawParsed?.title || rawParsed?.question || "").trim();
-      const definition = String(rawParsed?.definition || rawParsed?.content || rawParsed?.explanation || "").trim();
+      const term = String(rawParsed?.term || rawParsed?.title || cleanedQuestion || trimmedRaw.split(/[:\n]/)[0] || "").trim();
+      const definition = String(rawParsed?.definition || rawParsed?.content || cleanedAnswer || rawParsed?.explanation || trimmedRaw).trim();
       if (!term || !definition) {
         return res.status(422).json({ error: "Could not extract a term and definition from the pasted text." });
       }
@@ -4405,6 +4447,7 @@ ${trimmedRaw}
         parsed: {
           questionType: "definition",
           question: term,
+          answer: definition,
           options: [],
           correctOptionIndex: 0,
           correctOptionIndices: [],
@@ -4421,8 +4464,10 @@ ${trimmedRaw}
     }
 
     if (detectedType === "concept") {
-      const title = String(rawParsed?.title || rawParsed?.term || rawParsed?.question || "").trim();
-      const content = String(rawParsed?.content || rawParsed?.definition || rawParsed?.explanation || "").trim();
+      const firstLine = trimmedRaw.split("\n").map(l => l.trim()).find(Boolean) || "Study Concept";
+      const fallbackHeading = firstLine.length > 72 ? `${firstLine.slice(0, 69).trimEnd()}...` : firstLine;
+      const title = String(rawParsed?.title || rawParsed?.term || cleanedQuestion || fallbackHeading).trim();
+      const content = String(rawParsed?.content || rawParsed?.definition || cleanedAnswer || rawParsed?.explanation || trimmedRaw).trim();
       if (!title || !content) {
         return res.status(422).json({ error: "Could not structure a concept title and breakdown from the pasted text." });
       }
@@ -4430,6 +4475,7 @@ ${trimmedRaw}
         parsed: {
           questionType: "concept",
           question: title,
+          answer: content,
           options: [],
           correctOptionIndex: 0,
           correctOptionIndices: [],
@@ -4445,22 +4491,35 @@ ${trimmedRaw}
       });
     }
 
-    const cleanedQuestion = String(rawParsed?.question || "").trim();
+    if (detectedType === "qa") {
+      const qText = cleanedQuestion || String(rawParsed?.title || trimmedRaw).trim();
+      const aText = cleanedAnswer || options[0] || String(rawParsed?.definition || rawParsed?.content || rawParsed?.explanation || "").trim();
+      if (!qText || !aText) {
+        return res.status(422).json({ error: "Could not detect a question and answer from the pasted text." });
+      }
+      return res.json({
+        parsed: {
+          questionType: "qa",
+          question: qText,
+          answer: aText,
+          options: [],
+          correctOptionIndex: 0,
+          correctOptionIndices: [],
+          trueFalseAnswer: "true",
+          term: "",
+          definition: "",
+          title: qText,
+          content: aText,
+          explanation: String(rawParsed?.explanation || "").trim(),
+          answerSource,
+          confidence
+        }
+      });
+    }
+
     if (!cleanedQuestion) {
       return res.status(422).json({ error: "Could not detect a clear question in the pasted text." });
     }
-
-    const stripOptionPrefix = (opt: string) =>
-      opt
-        .trim()
-        .replace(/^(\[[ xX✓✔]?\]\s*)/, "")
-        .replace(/^([A-Fa-f][\).:\-]\s+|\d+[\).:\-]\s+|[•\-*✓✔]\s+)/, "")
-        .replace(/\s*(\(correct\)|\[correct\]|✓|✔)$/i, "")
-        .trim();
-
-    let options: string[] = Array.isArray(rawParsed?.options)
-      ? rawParsed.options.map((o: any) => stripOptionPrefix(String(o || ""))).filter(Boolean).slice(0, 6)
-      : [];
 
     let trueFalseAnswer: "true" | "false" =
       String(rawParsed?.trueFalseAnswer || "").trim().toLowerCase() === "false" ? "false" : "true";
@@ -4479,11 +4538,6 @@ ${trimmedRaw}
       correctOptionIndex = trueFalseAnswer === "true" ? 0 : 1;
       correctOptionIndices = [correctOptionIndex];
     } else {
-      if (options.length < 2) {
-        return res.status(422).json({
-          error: "Could not detect at least 2 answer choices. Include the choices or switch to Definition, Concept, or True/False."
-        });
-      }
       if (detectedType === "multiple_select") {
         const rawIndices: number[] = Array.isArray(rawParsed?.correctOptionIndices)
           ? rawParsed.correctOptionIndices
@@ -4515,6 +4569,7 @@ ${trimmedRaw}
       parsed: {
         questionType: detectedType,
         question: cleanedQuestion,
+        answer: cleanedAnswer || options[correctOptionIndex] || "",
         options,
         correctOptionIndex,
         correctOptionIndices,
@@ -4639,7 +4694,7 @@ Rules:
 
   try {
     const result = await generateContentWithModelFallback({
-      models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
       contents: [{ role: "user", parts }],
       timeoutMs: 30000,
       config: {
@@ -4846,7 +4901,7 @@ Respond with strict JSON evaluating whether to accept, reject, or ask clarifying
 
   try {
     const result = await generateContentWithModelFallback({
-      models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
       contents: userPrompt,
       timeoutMs: 25000,
       config: {
@@ -5088,7 +5143,7 @@ Decide strictly according to Priority > Consistency & Knowledge Hub Quiz Scores 
 
   try {
     const result = await generateContentWithModelFallback({
-      models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
       contents: userPrompt,
       timeoutMs: 25000,
       config: {

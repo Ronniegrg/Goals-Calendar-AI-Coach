@@ -161,6 +161,8 @@ export interface StudyArtifactNote {
   screenshots?: string[];
   requiresLogin?: boolean;
   urlAccessNote?: string;
+  readingProgressNote?: string;
+  readingProgressUpdatedAt?: string;
   reviewCompleted?: boolean;
   lastStudiedAt?: string;
   studyCount?: number;

@@ -15,8 +15,9 @@ import {
 import { StudyArtifactNote } from "../types";
 
 export interface ParsedQuestionDraft {
-  questionType: "multiple_choice" | "multiple_select" | "true_false" | "definition" | "concept";
+  questionType: "multiple_choice" | "multiple_select" | "true_false" | "qa" | "definition" | "concept";
   question: string;
+  answer?: string;
   options: string[];
   correctOptionIndex: number;
   correctOptionIndices: number[];
@@ -40,7 +41,7 @@ export function buildStudyArtifactNoteFromParsedQuestion(
 
   if (draft.questionType === "definition") {
     const trimmedTerm = (draft.term || draft.question || draft.title || "").trim();
-    const trimmedDefinition = (draft.definition || draft.content || trimmedExplanation || "").trim();
+    const trimmedDefinition = (draft.definition || draft.content || draft.answer || trimmedExplanation || "").trim();
     return {
       id,
       title: trimmedTerm,
@@ -56,7 +57,7 @@ export function buildStudyArtifactNoteFromParsedQuestion(
 
   if (draft.questionType === "concept") {
     const trimmedTitle = (draft.title || draft.term || draft.question || "").trim();
-    const trimmedContent = (draft.content || draft.definition || trimmedExplanation || "").trim();
+    const trimmedContent = (draft.content || draft.definition || draft.answer || trimmedExplanation || "").trim();
     return {
       id,
       title: trimmedTitle,
@@ -69,6 +70,24 @@ export function buildStudyArtifactNoteFromParsedQuestion(
   }
 
   const trimmedQuestion = draft.question.trim();
+
+  if (draft.questionType === "qa") {
+    const trimmedAnswer = (draft.answer || draft.content || draft.definition || trimmedExplanation || "").trim();
+    return {
+      id,
+      title: trimmedQuestion,
+      category: "qa",
+      content: `Q: ${trimmedQuestion}\n\nA: ${trimmedAnswer}${
+        trimmedExplanation && trimmedExplanation !== trimmedAnswer ? `\n\nExplanation: ${trimmedExplanation}` : ""
+      }`,
+      question: trimmedQuestion,
+      answer: trimmedAnswer,
+      explanation: trimmedExplanation && trimmedExplanation !== trimmedAnswer ? trimmedExplanation : undefined,
+      chapterTitle: chapterTitle || undefined,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+  }
 
   if (draft.questionType === "true_false") {
     const answerLabel = draft.trueFalseAnswer === "false" ? "False" : "True";
@@ -174,11 +193,15 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [preview, setPreview] = useState<ParsedQuestionDraft | null>(null);
   const pasteTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     requestAnimationFrame(() => {
       pasteTextareaRef.current?.focus();
     });
+    return () => {
+      abortRef.current?.abort();
+    };
   }, []);
 
   const analyzeQuestionText = async (textOverride?: string) => {
@@ -188,6 +211,10 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
       return;
     }
 
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setIsAnalyzing(true);
     setErrorMsg(null);
     setSavedBanner(null);
@@ -196,6 +223,7 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
       const res = await fetch("/api/coach/parse-question", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           rawText: textToAnalyze,
           goalTitle,
@@ -203,6 +231,7 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
         })
       });
       const data = await res.json().catch(() => ({}));
+      if (controller.signal.aborted) return;
       if (!res.ok) {
         setErrorMsg(data?.error || "Could not parse this text. Check the pasted content and try again.");
         return;
@@ -212,10 +241,13 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
         return;
       }
       setPreview(data.parsed as ParsedQuestionDraft);
-    } catch {
+    } catch (err: any) {
+      if (err?.name === "AbortError") return;
       setErrorMsg("Network error while analyzing. Please try again.");
     } finally {
-      setIsAnalyzing(false);
+      if (abortRef.current === controller) {
+        setIsAnalyzing(false);
+      }
     }
   };
 
@@ -229,7 +261,7 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
     const nextText = `${rawText.slice(0, start)}${pasted}${rawText.slice(end)}`;
     setTimeout(() => {
       void analyzeQuestionText(nextText);
-    }, 30);
+    }, 10);
   };
 
   const handleTypeSwitch = (nextType: ParsedQuestionDraft["questionType"]) => {
@@ -240,7 +272,7 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
         ...preview,
         questionType: "definition",
         term: preview.term || preview.title || preview.question || "",
-        definition: preview.definition || preview.content || preview.explanation || ""
+        definition: preview.definition || preview.answer || preview.content || preview.explanation || ""
       });
       return;
     }
@@ -250,12 +282,24 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
         ...preview,
         questionType: "concept",
         title: preview.title || preview.term || preview.question || "",
-        content: preview.content || preview.definition || preview.explanation || ""
+        content: preview.content || preview.answer || preview.definition || preview.explanation || ""
       });
       return;
     }
 
     const fallbackQuestion = preview.question || preview.term || preview.title || "";
+
+    if (nextType === "qa") {
+      const selectedChoice =
+        preview.options[preview.correctOptionIndex] || preview.options.find(Boolean) || "";
+      setPreview({
+        ...preview,
+        questionType: "qa",
+        question: fallbackQuestion,
+        answer: preview.answer || selectedChoice || preview.definition || preview.content || preview.explanation || ""
+      });
+      return;
+    }
 
     if (nextType === "true_false") {
       setPreview({
@@ -271,10 +315,11 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
 
     const baseOptions =
       preview.questionType === "true_false" ||
+      preview.questionType === "qa" ||
       preview.questionType === "definition" ||
       preview.questionType === "concept" ||
       preview.options.length < 2
-        ? ["", "", "", ""]
+        ? [preview.answer || "", "", "", ""]
         : preview.options;
     const validIdx = Math.min(Math.max(0, preview.correctOptionIndex), Math.max(0, baseOptions.length - 1));
     const validIndices =
@@ -302,6 +347,11 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
     } else if (preview.questionType === "concept") {
       if (!(preview.title || "").trim() || !(preview.content || "").trim()) {
         setErrorMsg("Both concept title and content are required.");
+        return;
+      }
+    } else if (preview.questionType === "qa") {
+      if (!preview.question.trim() || !(preview.answer || "").trim()) {
+        setErrorMsg("Both question and answer are required.");
         return;
       }
     } else {
@@ -340,6 +390,8 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
       ? "Definition"
       : preview?.questionType === "concept"
       ? "Concept Breakdown"
+      : preview?.questionType === "qa"
+      ? "Question & Answer"
       : preview?.questionType === "true_false"
       ? "True / False"
       : preview?.questionType === "multiple_select"
@@ -354,6 +406,8 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
       ? "Save Definition"
       : preview?.questionType === "concept"
       ? "Save Concept"
+      : preview?.questionType === "qa"
+      ? "Save Q&A"
       : "Save Question";
 
   return (
@@ -365,11 +419,11 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <Sparkles className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" />
-          <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-            AI Smart Paste &amp; Preview
+          <span className="text-xs font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+            AI Smart Paste
           </span>
           <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400 truncate">
-            · Auto-detects MCQ, Multi-Select, T/F, Definition &amp; Concept
+            · Auto-detects type &amp; answer
           </span>
         </div>
         <button
@@ -491,12 +545,13 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
             </div>
 
             {/* Quick Type Override */}
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-white/5 p-0.5 rounded-lg border border-slate-200 dark:border-white/10">
+            <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-white/5 p-0.5 rounded-lg border border-slate-200 dark:border-white/10 overflow-x-auto">
               {(
                 [
                   { id: "multiple_choice", label: "MCQ" },
                   { id: "multiple_select", label: "Multi" },
                   { id: "true_false", label: "T/F" },
+                  { id: "qa", label: "Q&A" },
                   { id: "definition", label: "Def" },
                   { id: "concept", label: "Concept" }
                 ] as const
@@ -505,7 +560,7 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
                   key={t.id}
                   type="button"
                   onClick={() => handleTypeSwitch(t.id)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                     preview.questionType === t.id
                       ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs"
                       : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
@@ -568,6 +623,33 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
                   onChange={(e) => setPreview({ ...preview, content: e.target.value })}
                   placeholder="Structured concept notes..."
                   className="w-full text-xs p-2 rounded-lg bg-slate-50 dark:bg-[#090c15] border border-slate-200 dark:border-white/12 text-slate-900 dark:text-white focus:outline-none focus:border-violet-500 custom-scrollbar"
+                />
+              </div>
+            </div>
+          ) : preview.questionType === "qa" ? (
+            <div className="space-y-2">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  Question
+                </label>
+                <textarea
+                  rows={2}
+                  value={preview.question}
+                  onChange={(e) => setPreview({ ...preview, question: e.target.value })}
+                  placeholder="Study question..."
+                  className="w-full text-xs p-2 rounded-lg bg-slate-50 dark:bg-[#090c15] border border-amber-300 dark:border-amber-700/50 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 custom-scrollbar"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  Answer
+                </label>
+                <textarea
+                  rows={3}
+                  value={preview.answer || ""}
+                  onChange={(e) => setPreview({ ...preview, answer: e.target.value })}
+                  placeholder="Answer..."
+                  className="w-full text-xs p-2 rounded-lg bg-slate-50 dark:bg-[#090c15] border border-emerald-300 dark:border-emerald-700/50 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 custom-scrollbar"
                 />
               </div>
             </div>

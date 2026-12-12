@@ -14,6 +14,16 @@ export function isKnowledgeTesterStep(
   );
 }
 
+export function isReviewStep(
+  step: { stepType?: GoalStepType; title?: string } | null | undefined
+): boolean {
+  if (!step || isKnowledgeTesterStep(step)) return false;
+  return (
+    step.stepType === "review" ||
+    /\b(review|anki|flashcard|spaced[\s_-]*recall|recap)\b/i.test(step.title || "")
+  );
+}
+
 export function reorderSteps<T>(list: T[], fromIndex: number, toIndex: number): T[] {
   if (
     fromIndex === toIndex ||

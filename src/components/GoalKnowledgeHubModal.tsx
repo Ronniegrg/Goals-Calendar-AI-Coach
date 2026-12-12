@@ -99,6 +99,10 @@ import {
 } from "./SmartQuestionPastePanel";
 import { ReadingPassageReaderModal } from "./ReadingPassageReaderModal";
 import {
+  ReadingProgressNoteBar,
+  ReadingProgressTriggerButton
+} from "./ReadingProgressNoteBar";
+import {
   createEmptyTableHeaders,
   createEmptyTableRows,
   formatTableAsMarkdown,
@@ -115,7 +119,8 @@ import {
   isTrackedReadingNote,
   previewSrsIntervals,
   sortFlashcardsForStudy,
-  sortReadingLinksForStudy
+  sortReadingLinksForStudy,
+  updateReadingLinkProgressNote
 } from "../lib/spacedRepetition";
 import { HubTestRunnerView } from "./knowledge-hub/HubTestRunnerView";
 import { HubFlashcardsTab } from "./knowledge-hub/HubFlashcardsTab";
@@ -258,6 +263,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const [hubScreenshotNotice, setHubScreenshotNotice] = useState<string | null>(null);
   const [lightboxScreenshotUrl, setLightboxScreenshotUrl] = useState<string | null>(null);
   const [activeReaderNoteId, setActiveReaderNoteId] = useState<string | null>(null);
+  const [editingQueueProgressNoteId, setEditingQueueProgressNoteId] = useState<string | null>(null);
   const [generatingPassageTestNoteId, setGeneratingPassageTestNoteId] = useState<string | null>(null);
   const [readerQuizError, setReaderQuizError] = useState<string | null>(null);
   const hubScreenshotFileInputRef = React.useRef<HTMLInputElement>(null);
@@ -989,10 +995,13 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const handleApplyHubSmartPaste = (draft: ParsedQuestionDraft) => {
     if (draft.questionType === "definition") {
       setNewNoteTerm(draft.term || draft.question || draft.title || "");
-      setNewNoteDefinition(draft.definition || draft.content || draft.explanation || "");
+      setNewNoteDefinition(draft.definition || draft.content || draft.answer || draft.explanation || "");
     } else if (draft.questionType === "concept") {
       setNewNoteTitle(draft.title || draft.term || draft.question || "");
-      setNewNoteContent(draft.content || draft.definition || draft.explanation || "");
+      setNewNoteContent(draft.content || draft.definition || draft.answer || draft.explanation || "");
+    } else if (draft.questionType === "qa") {
+      setNewNoteQuestion(draft.question);
+      setNewNoteAnswer(draft.answer || draft.content || draft.definition || draft.explanation || "");
     } else {
       setNewNoteQuestion(draft.question);
       setNewNoteExplanation(draft.explanation);
@@ -1022,6 +1031,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
         ? "Definition"
         : draft.questionType === "concept"
         ? "Concept Breakdown"
+        : draft.questionType === "qa"
+        ? "Question & Answer"
         : draft.questionType === "true_false"
         ? "True / False question"
         : draft.questionType === "multiple_select"
@@ -1511,6 +1522,16 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
         updatedAt: nowIso
       };
     });
+    saveHub({
+      ...currentHub,
+      notes: updatedNotes
+    });
+  };
+
+  const handleSaveReadingProgress = (noteId: string, progressText: string) => {
+    const updatedNotes = currentHub.notes.map(n =>
+      n.id === noteId ? updateReadingLinkProgressNote(n, progressText) : n
+    );
     saveHub({
       ...currentHub,
       notes: updatedNotes
@@ -4987,6 +5008,16 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                 <FormattedStudyText text={note.urlNotes} richContent={note.richContentHtml} />
                               </div>
                             )}
+                            {(isTrackedReading || note.readingProgressNote) && (
+                              <ReadingProgressNoteBar
+                                noteId={note.id}
+                                progressNote={note.readingProgressNote}
+                                updatedAt={note.readingProgressUpdatedAt}
+                                itemTitle={note.title}
+                                onSaveProgress={handleSaveReadingProgress}
+                                showEmptyTrigger={isTrackedReading}
+                              />
+                            )}
                             {isTrackedReading && (
                               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                                 <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
@@ -5127,6 +5158,16 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               <div className="max-h-60 overflow-y-auto pr-1 custom-scrollbar bg-slate-50 dark:bg-slate-950/40 p-3 rounded-lg border border-slate-200 dark:border-slate-900">
                                 <FormattedStudyText text={note.content} richContent={note.richContentHtml} />
                               </div>
+                              {(isTrackedPassage || note.readingProgressNote) && (
+                                <ReadingProgressNoteBar
+                                  noteId={note.id}
+                                  progressNote={note.readingProgressNote}
+                                  updatedAt={note.readingProgressUpdatedAt}
+                                  itemTitle={note.title}
+                                  onSaveProgress={handleSaveReadingProgress}
+                                  showEmptyTrigger={isTrackedPassage}
+                                />
+                              )}
                               {isTrackedPassage && (
                                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                                   <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
@@ -5562,25 +5603,48 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                     )}
                                   </div>
 
-                                  <div className="flex flex-wrap items-center gap-1.5 pl-6">
-                                    {(
-                                      [
-                                        { key: "again", label: "Again", cls: "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-700/40 dark:text-rose-200" },
-                                        { key: "hard", label: "Hard", cls: "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-700/40 dark:text-amber-200" },
-                                        { key: "good", label: "Good", cls: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-700/40 dark:text-emerald-200" },
-                                        { key: "easy", label: "Easy", cls: "bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-800 dark:bg-cyan-950/40 dark:border-cyan-700/40 dark:text-cyan-200" }
-                                      ] as const
-                                    ).map(btn => (
-                                      <button
-                                        key={btn.key}
-                                        type="button"
-                                        onClick={() => handleRateReadingLink(linkNote.id, btn.key)}
-                                        className={`px-2 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${btn.cls}`}
-                                      >
-                                        <span>{btn.label}</span>
-                                        <span className="opacity-75 font-mono">{previews[btn.key]}</span>
-                                      </button>
-                                    ))}
+                                  {(linkNote.readingProgressNote || editingQueueProgressNoteId === linkNote.id) && (
+                                    <ReadingProgressNoteBar
+                                      noteId={linkNote.id}
+                                      progressNote={linkNote.readingProgressNote}
+                                      updatedAt={linkNote.readingProgressUpdatedAt}
+                                      itemTitle={linkNote.title}
+                                      onSaveProgress={handleSaveReadingProgress}
+                                      isEditing={editingQueueProgressNoteId === linkNote.id}
+                                      onStartEdit={() => setEditingQueueProgressNoteId(linkNote.id)}
+                                      onCloseEdit={() => setEditingQueueProgressNoteId(null)}
+                                      className="ml-6"
+                                    />
+                                  )}
+
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5 pl-6">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {(
+                                        [
+                                          { key: "again", label: "Again", cls: "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-700/40 dark:text-rose-200" },
+                                          { key: "hard", label: "Hard", cls: "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-700/40 dark:text-amber-200" },
+                                          { key: "good", label: "Good", cls: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-700/40 dark:text-emerald-200" },
+                                          { key: "easy", label: "Easy", cls: "bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-800 dark:bg-cyan-950/40 dark:border-cyan-700/40 dark:text-cyan-200" }
+                                        ] as const
+                                      ).map(btn => (
+                                        <button
+                                          key={btn.key}
+                                          type="button"
+                                          onClick={() => handleRateReadingLink(linkNote.id, btn.key)}
+                                          className={`px-2 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${btn.cls}`}
+                                        >
+                                          <span>{btn.label}</span>
+                                          <span className="opacity-75 font-mono">{previews[btn.key]}</span>
+                                        </button>
+                                      ))}
+                                    </div>
+
+                                    {!linkNote.readingProgressNote && editingQueueProgressNoteId !== linkNote.id && (
+                                      <ReadingProgressTriggerButton
+                                        hasNote={false}
+                                        onClick={() => setEditingQueueProgressNoteId(linkNote.id)}
+                                      />
+                                    )}
                                   </div>
                                 </div>
                               );
@@ -5903,6 +5967,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
               onToggleLinkAssignment={handleToggleLinkAssignment}
               onOpenReaderNote={(noteId) => setActiveReaderNoteId(noteId)}
               onRateReadingLink={handleRateReadingLink}
+              onSaveReadingProgress={handleSaveReadingProgress}
               isAddingFlashcard={isAddingFlashcard}
               setIsAddingFlashcard={setIsAddingFlashcard}
               newCardFront={newCardFront}
@@ -5957,6 +6022,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
           }}
           onRate={handleRateReadingLink}
           onQueueDue={handleToggleLinkAssignment}
+          onSaveProgress={handleSaveReadingProgress}
           onZoomImage={(src) => setLightboxScreenshotUrl(src)}
           onGenerateTest={(n) => void handleGenerateTestFromPassage(n, { startImmediately: true })}
           isGeneratingTest={generatingPassageTestNoteId === activeReaderNote.id}

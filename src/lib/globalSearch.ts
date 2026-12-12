@@ -232,6 +232,8 @@ export function searchAcrossWorkspace(
         note.term || "",
         note.chapterTitle || "",
         note.url || "",
+        note.urlNotes || "",
+        note.readingProgressNote || "",
         note.sourceFileName || "",
         ...(note.keyTerms || []),
         goal.name

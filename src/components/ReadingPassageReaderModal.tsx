@@ -4,12 +4,14 @@ import { SrsRating, StudyArtifactNote } from "../types";
 import { FormattedStudyText } from "./StudyNoteTextEditor";
 import { StudyMediaImage } from "./StudyMediaImage";
 import { formatReadingDueBadge, previewSrsIntervals } from "../lib/spacedRepetition";
+import { ReadingProgressNoteBar } from "./ReadingProgressNoteBar";
 
 interface ReadingPassageReaderModalProps {
   note: StudyArtifactNote;
   onClose: () => void;
   onRate: (noteId: string, rating: SrsRating) => void;
   onQueueDue?: (noteId: string) => void;
+  onSaveProgress?: (noteId: string, progressText: string) => void;
   onZoomImage?: (src: string) => void;
   onGenerateTest?: (note: StudyArtifactNote) => Promise<void> | void;
   isGeneratingTest?: boolean;
@@ -21,6 +23,7 @@ export const ReadingPassageReaderModal: React.FC<ReadingPassageReaderModalProps>
   onClose,
   onRate,
   onQueueDue,
+  onSaveProgress,
   onZoomImage,
   onGenerateTest,
   isGeneratingTest = false,
@@ -160,6 +163,20 @@ export const ReadingPassageReaderModal: React.FC<ReadingPassageReaderModalProps>
             </button>
           </div>
         </div>
+
+        {/* Reading Bookmark / Where I Left Off Bar */}
+        {(onSaveProgress || note.readingProgressNote) && (
+          <div className="px-5 py-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-50/50 dark:bg-[#111528] shrink-0">
+            <ReadingProgressNoteBar
+              noteId={note.id}
+              progressNote={note.readingProgressNote}
+              updatedAt={note.readingProgressUpdatedAt}
+              itemTitle={note.title}
+              onSaveProgress={onSaveProgress || (() => {})}
+              showEmptyTrigger={Boolean(onSaveProgress)}
+            />
+          </div>
+        )}
 
         {/* Scrollable Passage Content (Text + Page Images in exact saved format) */}
         <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-5 space-y-5 custom-scrollbar">

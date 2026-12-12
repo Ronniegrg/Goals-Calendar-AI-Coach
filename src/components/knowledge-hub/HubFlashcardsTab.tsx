@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   BookOpen,
   Check,
@@ -16,6 +16,10 @@ import {
   formatReadingDueBadge,
   previewSrsIntervals
 } from "../../lib/spacedRepetition";
+import {
+  ReadingProgressNoteBar,
+  ReadingProgressTriggerButton
+} from "../ReadingProgressNoteBar";
 
 interface HubFlashcardsTabProps {
   loginStudyLinks: StudyArtifactNote[];
@@ -24,6 +28,7 @@ interface HubFlashcardsTabProps {
   onToggleLinkAssignment: (noteId: string) => void;
   onOpenReaderNote: (noteId: string) => void;
   onRateReadingLink: (noteId: string, rating: SrsRating) => void;
+  onSaveReadingProgress?: (noteId: string, progressText: string) => void;
   isAddingFlashcard: boolean;
   setIsAddingFlashcard: (val: boolean) => void;
   newCardFront: string;
@@ -55,6 +60,7 @@ export const HubFlashcardsTab: React.FC<HubFlashcardsTabProps> = ({
   onToggleLinkAssignment,
   onOpenReaderNote,
   onRateReadingLink,
+  onSaveReadingProgress,
   isAddingFlashcard,
   setIsAddingFlashcard,
   newCardFront,
@@ -78,6 +84,8 @@ export const HubFlashcardsTab: React.FC<HubFlashcardsTabProps> = ({
   onDeleteFlashcard,
   onToggleCardMastery
 }) => {
+  const [editingReadingProgressId, setEditingReadingProgressId] = useState<string | null>(null);
+
   return (
     <div className="max-w-2xl mx-auto space-y-6">
       {loginStudyLinks.length > 0 && (() => {
@@ -177,25 +185,48 @@ export const HubFlashcardsTab: React.FC<HubFlashcardsTabProps> = ({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 pl-6">
-                      {(
-                        [
-                          { key: "again", label: "Again", cls: "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-700/40 dark:text-rose-200" },
-                          { key: "hard", label: "Hard", cls: "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-700/40 dark:text-amber-200" },
-                          { key: "good", label: "Good", cls: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-700/40 dark:text-emerald-200" },
-                          { key: "easy", label: "Easy", cls: "bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-800 dark:bg-cyan-950/40 dark:border-cyan-700/40 dark:text-cyan-200" }
-                        ] as const
-                      ).map(btn => (
-                        <button
-                          key={btn.key}
-                          type="button"
-                          onClick={() => onRateReadingLink(linkNote.id, btn.key)}
-                          className={`px-2 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${btn.cls}`}
-                        >
-                          <span>{btn.label}</span>
-                          <span className="opacity-75 font-mono">{previews[btn.key]}</span>
-                        </button>
-                      ))}
+                    {(linkNote.readingProgressNote || editingReadingProgressId === linkNote.id) && onSaveReadingProgress && (
+                      <ReadingProgressNoteBar
+                        noteId={linkNote.id}
+                        progressNote={linkNote.readingProgressNote}
+                        updatedAt={linkNote.readingProgressUpdatedAt}
+                        itemTitle={linkNote.title}
+                        onSaveProgress={onSaveReadingProgress}
+                        isEditing={editingReadingProgressId === linkNote.id}
+                        onStartEdit={() => setEditingReadingProgressId(linkNote.id)}
+                        onCloseEdit={() => setEditingReadingProgressId(null)}
+                        className="ml-6"
+                      />
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 pl-6">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { key: "again", label: "Again", cls: "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-700/40 dark:text-rose-200" },
+                            { key: "hard", label: "Hard", cls: "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-700/40 dark:text-amber-200" },
+                            { key: "good", label: "Good", cls: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-700/40 dark:text-emerald-200" },
+                            { key: "easy", label: "Easy", cls: "bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-800 dark:bg-cyan-950/40 dark:border-cyan-700/40 dark:text-cyan-200" }
+                          ] as const
+                        ).map(btn => (
+                          <button
+                            key={btn.key}
+                            type="button"
+                            onClick={() => onRateReadingLink(linkNote.id, btn.key)}
+                            className={`px-2 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${btn.cls}`}
+                          >
+                            <span>{btn.label}</span>
+                            <span className="opacity-75 font-mono">{previews[btn.key]}</span>
+                          </button>
+                        ))}
+                      </div>
+
+                      {onSaveReadingProgress && !linkNote.readingProgressNote && editingReadingProgressId !== linkNote.id && (
+                        <ReadingProgressTriggerButton
+                          hasNote={false}
+                          onClick={() => setEditingReadingProgressId(linkNote.id)}
+                        />
+                      )}
                     </div>
                   </div>
                 );

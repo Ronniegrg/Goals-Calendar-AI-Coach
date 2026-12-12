@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   ArrowRight,
   Award,
@@ -41,6 +41,10 @@ import {
   TopicLessonStyle
 } from "../../lib/readingSuggestions";
 import { FormattedStudyText } from "../StudyNoteTextEditor";
+import {
+  ReadingProgressNoteBar,
+  ReadingProgressTriggerButton
+} from "../ReadingProgressNoteBar";
 
 export interface PromptedStudyLinkItem {
   id: string;
@@ -76,6 +80,7 @@ interface FocusSelfTestPanelProps {
   onToggleLiveLinkAssignment: (noteId: string) => void;
   onToggleCustomStepLink: (stepId: string) => void;
   onRateLiveReadingLink: (noteId: string, rating: SrsRating) => void;
+  onSaveLiveReadingProgress?: (noteId: string, progressText: string) => void;
   onOpenHubTesterModal: () => void;
   onLoadOrGenerateSelfTest: (forceNew: boolean, modeOverride?: TestSourceMode) => void;
   onOpenSavedNoteFromSelfTest: (noteId: string) => void;
@@ -114,6 +119,7 @@ export const FocusSelfTestPanel: React.FC<FocusSelfTestPanelProps> = ({
   onToggleLiveLinkAssignment,
   onToggleCustomStepLink,
   onRateLiveReadingLink,
+  onSaveLiveReadingProgress,
   onOpenHubTesterModal,
   onLoadOrGenerateSelfTest,
   onOpenSavedNoteFromSelfTest,
@@ -123,6 +129,8 @@ export const FocusSelfTestPanel: React.FC<FocusSelfTestPanelProps> = ({
   onSubmitSelfTest,
   onCompleteAndAdvancePhase
 }) => {
+  const [editingReadingProgressId, setEditingReadingProgressId] = useState<string | null>(null);
+
   return (
     <div className="pt-2 border-t border-violet-500/25 space-y-3 animate-fade-in">
       {/* 1. Login Link Reading / Review Prompt */}
@@ -189,26 +197,51 @@ export const FocusSelfTestPanel: React.FC<FocusSelfTestPanelProps> = ({
                     </a>
                   </div>
 
+                  {lk.isSavedNote && lk.noteObj && onSaveLiveReadingProgress && (lk.noteObj.readingProgressNote || editingReadingProgressId === lk.id) && (
+                    <ReadingProgressNoteBar
+                      noteId={lk.id}
+                      progressNote={lk.noteObj.readingProgressNote}
+                      updatedAt={lk.noteObj.readingProgressUpdatedAt}
+                      itemTitle={lk.title}
+                      onSaveProgress={onSaveLiveReadingProgress}
+                      isEditing={editingReadingProgressId === lk.id}
+                      onStartEdit={() => setEditingReadingProgressId(lk.id)}
+                      onCloseEdit={() => setEditingReadingProgressId(null)}
+                      tone="dark"
+                      className="ml-6"
+                    />
+                  )}
+
                   {lk.isSavedNote && previews && (
-                    <div className="flex flex-wrap items-center gap-1 pl-6">
-                      {(
-                        [
-                          { key: "again", label: "Again", cls: "bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/35 text-rose-200" },
-                          { key: "hard", label: "Hard", cls: "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-200" },
-                          { key: "good", label: "Good", cls: "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-200" },
-                          { key: "easy", label: "Easy", cls: "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/35 text-cyan-200" }
-                        ] as const
-                      ).map(btn => (
-                        <button
-                          key={btn.key}
-                          type="button"
-                          onClick={() => onRateLiveReadingLink(lk.id, btn.key)}
-                          className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${btn.cls}`}
-                        >
-                          <span>{btn.label}</span>
-                          <span className="opacity-75 font-mono">{previews[btn.key]}</span>
-                        </button>
-                      ))}
+                    <div className="flex flex-wrap items-center justify-between gap-1 pl-6">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(
+                          [
+                            { key: "again", label: "Again", cls: "bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/35 text-rose-200" },
+                            { key: "hard", label: "Hard", cls: "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-200" },
+                            { key: "good", label: "Good", cls: "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-200" },
+                            { key: "easy", label: "Easy", cls: "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/35 text-cyan-200" }
+                          ] as const
+                        ).map(btn => (
+                          <button
+                            key={btn.key}
+                            type="button"
+                            onClick={() => onRateLiveReadingLink(lk.id, btn.key)}
+                            className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${btn.cls}`}
+                          >
+                            <span>{btn.label}</span>
+                            <span className="opacity-75 font-mono">{previews[btn.key]}</span>
+                          </button>
+                        ))}
+                      </div>
+
+                      {onSaveLiveReadingProgress && !lk.noteObj?.readingProgressNote && editingReadingProgressId !== lk.id && (
+                        <ReadingProgressTriggerButton
+                          hasNote={false}
+                          onClick={() => setEditingReadingProgressId(lk.id)}
+                          tone="dark"
+                        />
+                      )}
                     </div>
                   )}
                 </div>

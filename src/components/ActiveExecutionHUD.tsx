@@ -3138,11 +3138,11 @@ export default function ActiveExecutionHUD({
             <div className="flex items-center gap-1.5 flex-wrap pt-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-0.5">Quick Add:</span>
               {[
-                { title: "Review Prior Notes", mins: 10 },
+                { title: "Review Prior Notes", mins: 10, stepType: "review" as GoalStepType },
                 { title: "Practice Problems", mins: 20 },
-                { title: "Active Recall / Flashcards", mins: 15 },
+                { title: "Active Recall / Flashcards", mins: 15, stepType: "review" as GoalStepType },
                 { title: "Knowledge Tester", mins: 10, stepType: "self_test" as GoalStepType },
-                { title: "Summary Notes & Recap", mins: 5 }
+                { title: "Summary Notes & Recap", mins: 5, stepType: "review" as GoalStepType }
               ].map((chip, cIdx) => (
                 <button
                   key={cIdx}
@@ -3161,6 +3161,8 @@ export default function ActiveExecutionHUD({
                   className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition cursor-pointer flex items-center gap-1 ${
                     chip.stepType === "self_test"
                       ? "bg-violet-500/15 hover:bg-violet-500/30 text-violet-300 border-violet-500/35"
+                      : chip.stepType === "review"
+                      ? "bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border-cyan-500/35"
                       : "bg-white/5 hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-300 border-white/10 hover:border-indigo-500/30"
                   }`}
                   title={`Add "${chip.title}" (${chip.mins}m)`}

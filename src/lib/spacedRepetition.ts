@@ -316,6 +316,12 @@ export function sortFlashcardsForStudy(
   });
 }
 
+function parseTimestampMs(iso?: string): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 export function sortReadingLinksForStudy(
   notes: StudyArtifactNote[],
   nowMs: number = Date.now()
@@ -325,13 +331,51 @@ export function sortReadingLinksForStudy(
     const bDue = isReadingLinkDue(b, nowMs);
     if (aDue !== bDue) return aDue ? -1 : 1;
 
-    const aAgain = a.srsLastRating === "again" && (a.srsIntervalDays ?? 0) === 0;
-    const bAgain = b.srsLastRating === "again" && (b.srsIntervalDays ?? 0) === 0;
-    if (aAgain !== bAgain) return aAgain ? 1 : -1;
+    const aNextRaw = parseTimestampMs(a.nextReviewAt);
+    const bNextRaw = parseTimestampMs(b.nextReviewAt);
 
-    const aNext = a.nextReviewAt ? new Date(a.nextReviewAt).getTime() : 0;
-    const bNext = b.nextReviewAt ? new Date(b.nextReviewAt).getTime() : 0;
-    return aNext - bNext;
+    if (aDue && bDue) {
+      // Intra-session "Again 10m" items cooling down rotate behind active due items
+      const aIsAgain = a.srsLastRating === "again" && (a.srsIntervalDays ?? 0) === 0;
+      const bIsAgain = b.srsLastRating === "again" && (b.srsIntervalDays ?? 0) === 0;
+      const aAgainCooldown = aIsAgain && aNextRaw > nowMs;
+      const bAgainCooldown = bIsAgain && bNextRaw > nowMs;
+      if (aAgainCooldown !== bAgainCooldown) return aAgainCooldown ? 1 : -1;
+
+      if (aAgainCooldown && bAgainCooldown && aNextRaw !== bNextRaw) {
+        return aNextRaw - bNextRaw;
+      }
+
+      // Items with a saved "Left off" progress bookmark come first so you continue where you stopped
+      const aInProgress = Boolean(a.readingProgressNote?.trim());
+      const bInProgress = Boolean(b.readingProgressNote?.trim());
+      if (aInProgress !== bInProgress) return aInProgress ? -1 : 1;
+
+      // Overdue scheduled re-reads come before brand-new unread items (most overdue first)
+      const aOverdue = aNextRaw > 0 && aNextRaw <= nowMs;
+      const bOverdue = bNextRaw > 0 && bNextRaw <= nowMs;
+      if (aOverdue !== bOverdue) return aOverdue ? -1 : 1;
+
+      if (aOverdue && bOverdue && aNextRaw !== bNextRaw) {
+        return aNextRaw - bNextRaw;
+      }
+
+      // Unread queued items: oldest added first (FIFO) so the first item queued stays at the top
+      const aCreated = parseTimestampMs(a.createdAt);
+      const bCreated = parseTimestampMs(b.createdAt);
+      if (aCreated !== bCreated) return aCreated - bCreated;
+
+      return a.id.localeCompare(b.id);
+    }
+
+    // Completed / scheduled for future: soonest upcoming review first
+    if (aNextRaw !== bNextRaw) return aNextRaw - bNextRaw;
+
+    const aCreated = parseTimestampMs(a.createdAt);
+    const bCreated = parseTimestampMs(b.createdAt);
+    if (aCreated !== bCreated) return aCreated - bCreated;
+
+    return a.id.localeCompare(b.id);
   });
 }
 
@@ -382,3 +426,32 @@ export function applySrsRatingToReadingLink(
     updatedAt: nowIso
   };
 }
+
+export function updateReadingLinkProgressNote(
+  note: StudyArtifactNote,
+  progressNote: string,
+  nowMs: number = Date.now()
+): StudyArtifactNote {
+  const trimmed = progressNote.trim();
+  const nowIso = new Date(nowMs).toISOString();
+  const {
+    readingProgressNote: _prevProgressNote,
+    readingProgressUpdatedAt: _prevProgressUpdatedAt,
+    ...rest
+  } = note;
+
+  if (!trimmed) {
+    return {
+      ...rest,
+      updatedAt: nowIso
+    };
+  }
+
+  return {
+    ...rest,
+    readingProgressNote: trimmed,
+    readingProgressUpdatedAt: nowIso,
+    updatedAt: nowIso
+  };
+}
+
