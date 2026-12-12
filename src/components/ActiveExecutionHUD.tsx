@@ -111,6 +111,7 @@ export default function ActiveExecutionHUD({
   const [editingSubtaskNoteText, setEditingSubtaskNoteText] = useState<string>("");
   const [isGeneratingAiSteps, setIsGeneratingAiSteps] = useState(false);
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
+  const [showStepTools, setShowStepTools] = useState(false);
   const [draggedHudStepIdx, setDraggedHudStepIdx] = useState<number | null>(null);
   const [dragOverHudStepIdx, setDragOverHudStepIdx] = useState<number | null>(null);
 
@@ -1626,12 +1627,9 @@ export default function ActiveExecutionHUD({
 
               {/* Status indicator */}
               {isTimerRunning ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
-                  <span className="relative flex h-1.5 w-1.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
-                  </span>
-                  LIVE • {formatCountdown(realTimeRemainingSec)}
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
+                  <span className="inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400 shrink-0" />
+                  LIVE · {formatCountdown(realTimeRemainingSec)}
                 </span>
               ) : isTimerPaused ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
@@ -1846,12 +1844,9 @@ export default function ActiveExecutionHUD({
               {/* Badges / Context row (Zero-pill discipline: unboxed clean typographic metadata) */}
               <div className="flex items-center gap-2 flex-wrap">
                 {isTimerRunning ? (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 animate-pulse">
-                    <span className="relative flex h-2 w-2">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-                    </span>
-                    STUDYING NOW (TIMER RUNNING)
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    <span className="inline-flex rounded-full h-2 w-2 bg-emerald-400 shrink-0" />
+                    STUDYING NOW
                   </span>
                 ) : isTimerPaused ? (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30">
@@ -2367,7 +2362,7 @@ export default function ActiveExecutionHUD({
                           isPassed 
                             ? "bg-emerald-500" 
                             : isCurrent 
-                              ? "bg-indigo-400 animate-pulse" 
+                              ? "bg-indigo-400" 
                               : "bg-white/20"
                         }`}
                       />
@@ -2400,7 +2395,7 @@ export default function ActiveExecutionHUD({
             {/* Left: Streak Flame, Count & Milestone Status */}
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-gradient-to-r from-amber-500/15 via-orange-500/15 to-rose-500/15 border border-amber-500/30 text-amber-950 dark:text-amber-200 font-extrabold text-xs shadow-2xs">
-                <Flame className={`w-3.5 h-3.5 text-amber-500 ${dailyMomentum.currentStreak > 0 ? "fill-amber-500 animate-pulse" : ""}`} />
+                <Flame className={`w-3.5 h-3.5 text-amber-500 ${dailyMomentum.currentStreak > 0 ? "fill-amber-500" : ""}`} />
                 <span>{dailyMomentum.currentStreak > 0 ? `${dailyMomentum.currentStreak}-Day Streak` : "Start a Daily Streak"}</span>
               </div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -2539,159 +2534,176 @@ export default function ActiveExecutionHUD({
                   )}
                 </div>
 
-                {/* Top Action Buttons: AI Breakdown, Templates, Reset & Helpers */}
+                {/* Top Action Buttons: Compact Time Summary + Step Planning Tools Toggle */}
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {/* AI Smart Breakdown Button */}
-                  <button
-                    type="button"
-                    onClick={handleGenerateAiSubtasks}
-                    disabled={isGeneratingAiSteps}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-400/40 text-[11px] font-bold transition cursor-pointer disabled:opacity-50 shadow-xs"
-                    title="Use AI to automatically break down this session into timed study phases"
-                  >
-                    {isGeneratingAiSteps ? (
-                      <>
-                        <Loader2 className="w-3 h-3 animate-spin text-indigo-300" />
-                        <span>Generating...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Wand2 className="w-3 h-3 text-amber-300" />
-                        <span>AI Breakdown</span>
-                      </>
-                    )}
-                  </button>
-
-                  {/* Study Templates Dropdown Menu */}
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setShowTemplatesMenu(!showTemplatesMenu)}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white border border-white/10 text-[11px] font-semibold transition cursor-pointer"
-                      title="Load standard study method step templates"
-                    >
-                      <Sparkles className="w-3 h-3 text-indigo-400" />
-                      <span>Templates</span>
-                      <ChevronDown className="w-3 h-3" />
-                    </button>
-
-                    {showTemplatesMenu && (
-                      <div className="absolute right-0 top-full mt-1.5 w-64 p-1.5 bg-[#0e1220] border border-white/15 rounded-xl shadow-xl z-50 space-y-1">
-                        <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Study Method Templates
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleApplyStudyTemplate("three_phase")}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-slate-200 transition cursor-pointer flex flex-col"
-                        >
-                          <span className="text-xs font-bold text-indigo-300">🎓 3-Phase Master</span>
-                          <span className="text-[10px] text-slate-400">Review (20%) • Deep Practice (65%) • Recap (15%)</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleApplyStudyTemplate("pomodoro")}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-slate-200 transition cursor-pointer flex flex-col"
-                        >
-                          <span className="text-xs font-bold text-amber-300">🍅 Pomodoro Sprint</span>
-                          <span className="text-[10px] text-slate-400">25m Focused Blocks + 5m Active Recall</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleApplyStudyTemplate("problem_solving")}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-slate-200 transition cursor-pointer flex flex-col"
-                        >
-                          <span className="text-xs font-bold text-emerald-300">💡 Problem Solving</span>
-                          <span className="text-[10px] text-slate-400">Warm-up (20%) • Challenge Drills (60%) • Debrief</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleApplyStudyTemplate("flashcard")}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-slate-200 transition cursor-pointer flex flex-col"
-                        >
-                          <span className="text-xs font-bold text-cyan-300">⚡ Flashcards & Recall</span>
-                          <span className="text-[10px] text-slate-400">Spaced Review • Speed Testing • Tough Concepts</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Reset & Clear Helpers if tasks are completed */}
-                  {completedSubtasksCount > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleResetAllSubtasks}
-                        className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white border border-white/10 text-[10px] font-bold transition cursor-pointer"
-                        title="Uncheck all completed steps to re-run this session"
-                      >
-                        <RefreshCw className="w-2.5 h-2.5" />
-                        <span>Reset</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleClearCompletedSubtasks}
-                        className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-white/10 text-[10px] font-bold transition cursor-pointer"
-                        title="Remove finished steps"
-                      >
-                        <X className="w-2.5 h-2.5" />
-                        <span>Clear Done</span>
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Time Budget Status & Auto-Budgeting Helpers */}
-              <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5 border-t border-white/5">
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-xs font-mono">
-                  <Hourglass className="w-3.5 h-3.5 text-indigo-400" />
-                  <span className="text-slate-300 font-bold">
-                    Planned: <span className={isOverallocated ? "text-amber-400" : "text-emerald-400"}>{allocatedMinutes}m</span> / {totalSessionMinutes}m
-                  </span>
-                  {unallocatedMinutes > 0 && (
-                    <span className="text-slate-400 text-[10px]">({unallocatedMinutes}m buffer)</span>
-                  )}
-                  {isOverallocated && (
-                    <span className="text-amber-400 text-[10px] flex items-center gap-0.5">
-                      <AlertTriangle className="w-3 h-3" /> +{allocatedMinutes - totalSessionMinutes}m over
+                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-xs font-mono tabular-nums">
+                    <Hourglass className="w-3.5 h-3.5 text-indigo-400" />
+                    <span className="text-slate-300 font-bold">
+                      <span className={isOverallocated ? "text-amber-400" : "text-emerald-400"}>{allocatedMinutes}m</span> / {totalSessionMinutes}m
                     </span>
-                  )}
-                </div>
-
-                {activeSubtasks.length > 0 && (
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={handleDistributeEvenly}
-                      className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-slate-300 hover:text-white transition cursor-pointer"
-                      title={`Split ${totalSessionMinutes}m equally across all ${activeSubtasks.length} steps`}
-                    >
-                      Split Evenly
-                    </button>
                     {isOverallocated && (
-                      <button
-                        type="button"
-                        onClick={handleAutoScaleToSession}
-                        className="px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/30 text-[10px] font-bold text-indigo-300 transition cursor-pointer"
-                        title="Proportionally scale down all steps to fit session"
-                      >
-                        Auto-Fit to {totalSessionMinutes}m
-                      </button>
-                    )}
-                    {allocatedMinutes > 0 && allocatedMinutes !== totalSessionMinutes && (
-                      <button
-                        type="button"
-                        onClick={handleMatchSessionToSteps}
-                        className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-[10px] font-bold text-emerald-300 transition cursor-pointer"
-                        title="Adjust total session duration to match step sum"
-                      >
-                        Set Session to {allocatedMinutes}m
-                      </button>
+                      <span className="text-amber-400 text-[10px] flex items-center gap-0.5">
+                        <AlertTriangle className="w-3 h-3" /> +{allocatedMinutes - totalSessionMinutes}m
+                      </span>
                     )}
                   </div>
-                )}
+
+                  {activeSubtasks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowStepTools(prev => !prev)}
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                        showStepTools
+                          ? "bg-indigo-600/25 border-indigo-400/50 text-indigo-200"
+                          : "bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white border-white/10"
+                      }`}
+                    >
+                      <Sliders className="w-3 h-3" />
+                      <span>Step Tools</span>
+                      <ChevronDown className={`w-3 h-3 transition-transform ${showStepTools ? "rotate-180" : ""}`} />
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {/* Expanded Planning Tools (shown automatically when no steps exist, or when toggled open) */}
+              {(activeSubtasks.length === 0 || showStepTools) && (
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-white/5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {/* AI Smart Breakdown Button */}
+                    <button
+                      type="button"
+                      onClick={handleGenerateAiSubtasks}
+                      disabled={isGeneratingAiSteps}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-400/40 text-[11px] font-bold transition cursor-pointer disabled:opacity-50 shadow-xs"
+                      title="Use AI to automatically break down this session into timed study phases"
+                    >
+                      {isGeneratingAiSteps ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin text-indigo-300" />
+                          <span>Generating...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Wand2 className="w-3 h-3 text-amber-300" />
+                          <span>AI Breakdown</span>
+                        </>
+                      )}
+                    </button>
+
+                    {/* Study Templates Dropdown Menu */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowTemplatesMenu(!showTemplatesMenu)}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white border border-white/10 text-[11px] font-semibold transition cursor-pointer"
+                        title="Load standard study method step templates"
+                      >
+                        <Sparkles className="w-3 h-3 text-indigo-400" />
+                        <span>Templates</span>
+                        <ChevronDown className="w-3 h-3" />
+                      </button>
+
+                      {showTemplatesMenu && (
+                        <div className="absolute left-0 sm:right-0 sm:left-auto top-full mt-1.5 w-64 p-1.5 bg-[#0e1220] border border-white/15 rounded-xl shadow-xl z-50 space-y-1">
+                          <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Study Method Templates
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleApplyStudyTemplate("three_phase")}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-slate-200 transition cursor-pointer flex flex-col"
+                          >
+                            <span className="text-xs font-bold text-indigo-300">🎓 3-Phase Master</span>
+                            <span className="text-[10px] text-slate-400">Review (20%) • Deep Practice (65%) • Recap (15%)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleApplyStudyTemplate("pomodoro")}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-slate-200 transition cursor-pointer flex flex-col"
+                          >
+                            <span className="text-xs font-bold text-amber-300">🍅 Pomodoro Sprint</span>
+                            <span className="text-[10px] text-slate-400">25m Focused Blocks + 5m Active Recall</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleApplyStudyTemplate("problem_solving")}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-slate-200 transition cursor-pointer flex flex-col"
+                          >
+                            <span className="text-xs font-bold text-emerald-300">💡 Problem Solving</span>
+                            <span className="text-[10px] text-slate-400">Warm-up (20%) • Challenge Drills (60%) • Debrief</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleApplyStudyTemplate("flashcard")}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-slate-200 transition cursor-pointer flex flex-col"
+                          >
+                            <span className="text-xs font-bold text-cyan-300">⚡ Flashcards & Recall</span>
+                            <span className="text-[10px] text-slate-400">Spaced Review • Speed Testing • Tough Concepts</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Reset & Clear Helpers if tasks are completed */}
+                    {completedSubtasksCount > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleResetAllSubtasks}
+                          className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white border border-white/10 text-[10px] font-bold transition cursor-pointer"
+                          title="Uncheck all completed steps to re-run this session"
+                        >
+                          <RefreshCw className="w-2.5 h-2.5" />
+                          <span>Reset</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearCompletedSubtasks}
+                          className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-white/10 text-[10px] font-bold transition cursor-pointer"
+                          title="Remove finished steps"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                          <span>Clear Done</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {activeSubtasks.length > 0 && (
+                    <div className="flex items-center gap-1 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={handleDistributeEvenly}
+                        className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-slate-300 hover:text-white transition cursor-pointer"
+                        title={`Split ${totalSessionMinutes}m equally across all ${activeSubtasks.length} steps`}
+                      >
+                        Split Evenly
+                      </button>
+                      {isOverallocated && (
+                        <button
+                          type="button"
+                          onClick={handleAutoScaleToSession}
+                          className="px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/30 text-[10px] font-bold text-indigo-300 transition cursor-pointer"
+                          title="Proportionally scale down all steps to fit session"
+                        >
+                          Auto-Fit to {totalSessionMinutes}m
+                        </button>
+                      )}
+                      {allocatedMinutes > 0 && allocatedMinutes !== totalSessionMinutes && (
+                        <button
+                          type="button"
+                          onClick={handleMatchSessionToSteps}
+                          className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-[10px] font-bold text-emerald-300 transition cursor-pointer"
+                          title="Adjust total session duration to match step sum"
+                        >
+                          Set Session to {allocatedMinutes}m
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* List of subtasks with drag-and-drop reordering, Knowledge Tester toggles & duration controls */}
@@ -2850,7 +2862,7 @@ export default function ActiveExecutionHUD({
                                     {task.title}
                                   </span>
                                   {isCurrentPaced && (
-                                    <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 animate-pulse shrink-0">
+                                    <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shrink-0">
                                       ACTIVE NOW
                                     </span>
                                   )}

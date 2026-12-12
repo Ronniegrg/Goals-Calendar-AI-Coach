@@ -7,6 +7,7 @@ import {
   LogIn,
   LogOut,
   RotateCcw,
+  Search,
   Settings as SettingsIcon,
   Sparkles,
   Wifi,
@@ -32,6 +33,7 @@ interface AppHeaderProps {
   syncStatus: "synced" | "syncing" | "offline";
   lastSynced: string;
   onForceSync: () => void;
+  onOpenQuickSearch: () => void;
 }
 
 export default function AppHeader({
@@ -49,7 +51,8 @@ export default function AppHeader({
   onSignOutFirebase,
   syncStatus,
   lastSynced,
-  onForceSync
+  onForceSync,
+  onOpenQuickSearch
 }: AppHeaderProps) {
   return (
     <>
@@ -82,8 +85,22 @@ export default function AppHeader({
             </div>
           </div>
 
-          {/* Controls: Profile, Google Account Sign-In & Cloud Sync */}
+          {/* Controls: Quick Search, Profile, Google Account Sign-In & Cloud Sync */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 text-xs font-medium" id="sync_status_anchor_indicators">
+            <button
+              type="button"
+              id="header_quick_search_btn"
+              onClick={onOpenQuickSearch}
+              title="Search across goals, study notes, colored code, flashcards & tests (Cmd/Ctrl + K)"
+              className="flex items-center gap-1.5 bg-white/5 hover:bg-white/15 text-slate-200 hover:text-white px-2.5 py-1 rounded-xl border border-white/10 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Search className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+              <span className="hidden sm:inline text-[11px] font-semibold">Search</span>
+              <kbd className="hidden md:inline-block px-1.5 py-0.5 rounded bg-black/30 border border-white/10 font-mono text-[9.5px] text-slate-300 tabular-nums">
+                ⌘K
+              </kbd>
+            </button>
+
             <div className="flex items-center gap-1.5 bg-white/5 px-2.5 sm:px-3 py-1 rounded-full border border-white/10 text-[11px] sm:text-xs">
               {firebaseUser?.emailVerified && (
                 <span
@@ -141,7 +158,7 @@ export default function AppHeader({
               {syncStatus === "syncing" && (
                 <div
                   id="sync-status-syncing-indicator"
-                  className="flex items-center gap-1 sm:gap-1.5 bg-amber-500/15 text-amber-400 px-2 sm:px-3 py-1 rounded-full border border-amber-500/20 animate-pulse"
+                  className="flex items-center gap-1 sm:gap-1.5 bg-amber-500/15 text-amber-400 px-2 sm:px-3 py-1 rounded-full border border-amber-500/20"
                 >
                   <RotateCcw className="w-3.5 h-3.5 animate-spin" />
                   <span className="font-bold text-[10px] uppercase">Syncing...</span>
@@ -177,150 +194,93 @@ export default function AppHeader({
                   onSelectTab("calendar");
                   onNavigateCalendar();
                 }}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+                className={`text-xs font-semibold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer ${
                   activeTab === "calendar"
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25 ring-2 ring-indigo-400/50"
+                    ? "bg-indigo-600 text-white shadow-sm shadow-indigo-500/25"
                     : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
                 }`}
               >
                 <CalendarIcon className="w-4 h-4 shrink-0" />
                 <span>Schedule Grid</span>
-                {activeTab === "calendar" && (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Active</span>
-                  </span>
-                )}
               </button>
 
               <button
                 id="tab_trigger_goals"
                 onClick={() => onSelectTab("goals")}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+                className={`text-xs font-semibold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer tabular-nums ${
                   activeTab === "goals"
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-2 ring-indigo-400/50"
+                    ? "bg-indigo-600 text-white shadow-sm shadow-indigo-600/25"
                     : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
                 }`}
                 title="Manage goals, milestones, and constraints"
               >
                 <Layers className={`w-4 h-4 shrink-0 ${activeTab === "goals" ? "text-white" : "text-indigo-400"}`} />
                 <span>Goals</span>
-                {activeTab === "goals" ? (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Active</span>
-                  </span>
-                ) : (
-                  <span className="text-[10px] font-bold bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded-full leading-none">
-                    {goalsCount}
-                  </span>
-                )}
+                <span
+                  className={`text-[10.5px] font-mono font-bold ${
+                    activeTab === "goals"
+                      ? "text-indigo-100"
+                      : "text-slate-500 dark:text-slate-400"
+                  }`}
+                >
+                  {goalsCount}
+                </span>
               </button>
 
               <button
                 id="tab_trigger_ai_schedule"
                 onClick={() => onSelectTab("ai-schedule")}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+                className={`text-xs font-semibold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer ${
                   activeTab === "ai-schedule"
-                    ? "bg-gradient-to-r from-purple-600 via-indigo-600 to-pink-600 text-white shadow-md shadow-purple-600/30 ring-2 ring-purple-400/60"
+                    ? "bg-gradient-to-r from-purple-600 via-indigo-600 to-pink-600 text-white shadow-sm shadow-purple-600/25"
                     : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
                 }`}
                 title="Autonomous AI Schedule Controller & Deconflictor"
               >
-                <Bot className={`w-4 h-4 shrink-0 ${activeTab === "ai-schedule" ? "text-yellow-300" : "text-yellow-400"}`} />
+                <Bot className={`w-4 h-4 shrink-0 ${activeTab === "ai-schedule" ? "text-yellow-300" : "text-amber-400"}`} />
                 <span>AI Schedule</span>
-                {activeTab === "ai-schedule" ? (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Active</span>
-                  </span>
-                ) : (
-                  <span className="text-[9px] px-2 py-0.5 rounded-full font-black uppercase tracking-wider leading-none transition-all bg-amber-400/20 text-amber-600 dark:text-yellow-300 border border-amber-400/30">
-                    Autopilot
-                  </span>
-                )}
               </button>
 
               <button
                 id="tab_trigger_dashboard"
                 onClick={() => onSelectTab("dashboard")}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+                className={`text-xs font-semibold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer ${
                   activeTab === "dashboard"
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25 ring-2 ring-indigo-400/50"
+                    ? "bg-indigo-600 text-white shadow-sm shadow-indigo-500/25"
                     : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
                 }`}
               >
                 <Sparkles className="w-4 h-4 shrink-0" />
                 <span>Progress Metrics</span>
-                {activeTab === "dashboard" && (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Active</span>
-                  </span>
-                )}
               </button>
 
               <button
                 id="tab_trigger_coach"
                 type="button"
                 onClick={onToggleChat}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+                className={`text-xs font-semibold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer ${
                   isChatOpen
-                    ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-600/30 ring-2 ring-purple-400/60"
+                    ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-sm shadow-purple-600/25"
                     : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
                 }`}
                 title="Chat with AI Routine Coach & Goal Builder (Press C)"
               >
                 <Bot className={`w-4 h-4 shrink-0 ${isChatOpen ? "text-yellow-300" : "text-purple-400"}`} />
                 <span>Chat with AI</span>
-                {isChatOpen ? (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Open</span>
-                  </span>
-                ) : (
-                  <span className="text-[9px] px-2 py-0.5 rounded-full font-black uppercase tracking-wider leading-none transition-all bg-purple-500/20 text-purple-600 dark:text-purple-300 border border-purple-500/30">
-                    Coach
-                  </span>
-                )}
               </button>
 
               <button
                 id="tab_trigger_settings"
                 onClick={() => onSelectTab("settings")}
-                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
+                className={`text-xs font-semibold px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer ${
                   activeTab === "settings"
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-2 ring-indigo-400/50"
+                    ? "bg-indigo-600 text-white shadow-sm shadow-indigo-600/25"
                     : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
                 }`}
                 title="System Settings, Circadian Rhythm, Autopilot & Sync"
               >
                 <SettingsIcon className={`w-4 h-4 shrink-0 ${activeTab === "settings" ? "text-white" : "text-slate-400"}`} />
                 <span>Settings</span>
-                {activeTab === "settings" && (
-                  <span
-                    className="tab-active-badge text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs leading-none flex items-center gap-1 select-none shrink-0"
-                    style={{ backgroundColor: "#ffffff", color: "#1e1b4b" }}
-                  >
-                    <span className="tab-active-dot w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" style={{ backgroundColor: "#10b981" }} />
-                    <span className="tab-active-text" style={{ color: "#1e1b4b" }}>Active</span>
-                  </span>
-                )}
               </button>
             </div>
           </nav>

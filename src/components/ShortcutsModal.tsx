@@ -39,6 +39,11 @@ export default function ShortcutsModal({ isOpen, onClose }: ShortcutsModalProps)
 
         <div className="space-y-2 text-xs">
           <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5">
+            <span className="font-medium text-slate-700 dark:text-slate-300">Quick Search Goals, Notes &amp; Code</span>
+            <kbd className="px-2.5 py-1 bg-white dark:bg-black/50 border border-slate-300 dark:border-white/20 rounded-md font-mono font-bold text-slate-800 dark:text-slate-200 shadow-2xs tabular-nums">⌘K / Ctrl+K</kbd>
+          </div>
+
+          <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5">
             <span className="font-medium text-slate-700 dark:text-slate-300">Start / Pause Study Timer</span>
             <kbd className="px-2.5 py-1 bg-white dark:bg-black/50 border border-slate-300 dark:border-white/20 rounded-md font-mono font-bold text-slate-800 dark:text-slate-200 shadow-2xs">Space</kbd>
           </div>

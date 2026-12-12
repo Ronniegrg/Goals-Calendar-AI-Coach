@@ -24,6 +24,9 @@ import ActiveExecutionHUD from "./components/ActiveExecutionHUD";
 import AIScheduleController from "./components/AIScheduleController";
 import { StreakShieldModal } from "./components/StreakShieldModal";
 import WeeklyHabitReportModal from "./components/WeeklyHabitReportModal";
+import { GlobalSearchModal } from "./components/GlobalSearchModal";
+import { GoalKnowledgeHubModal } from "./components/GoalKnowledgeHubModal";
+import { GlobalSearchItem } from "./lib/globalSearch";
 import { Goal, CalendarEvent, AvailabilityWindow, AppNotification, CoachMessage, CoachChatSession, SyncData, GoalType, TimePreference, AutopilotMode, AutopilotPacing, DailyBurnoutLimits, GoalKnowledgeHub, StudyArtifactNote, DynamicAdjustmentEntry } from "./types";
 import { 
   sanitizeAndOptimizeSchedule, 
@@ -453,6 +456,14 @@ export default function App() {
     onAction?: () => void;
   } | null>(null);
   const [showShortcutsModal, setShowShortcutsModal] = useState<boolean>(false);
+  const [showGlobalSearch, setShowGlobalSearch] = useState<boolean>(false);
+  const [quickHubLaunch, setQuickHubLaunch] = useState<{
+    goalId: string;
+    initialTab: "notes" | "tester" | "flashcards" | "overview";
+    initialNoteId?: string | null;
+    initialTestId?: string | null;
+    initialFlashcardId?: string | null;
+  } | null>(null);
   const [coachSeedQuery, setCoachSeedQuery] = useState<string | null>(null);
   const [isChatOpen, setIsChatOpen] = useState<boolean>(false);
 
@@ -468,7 +479,14 @@ export default function App() {
   // Global Pro Keyboard Shortcuts (Linear / Superhuman standard)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Do not capture keys when user is typing in forms/inputs
+      // Cmd+K / Ctrl+K -> Toggle Global Quick Search (works even inside inputs)
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowGlobalSearch(prev => !prev);
+        return;
+      }
+
+      // Do not capture single-key shortcuts when user is typing in forms/inputs
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -494,8 +512,12 @@ export default function App() {
         return;
       }
 
-      // 'Escape' -> Close modal or chat if open
+      // 'Escape' -> Close open modals/palettes cleanly
       if (e.key === "Escape") {
+        if (showGlobalSearch) {
+          setShowGlobalSearch(false);
+          return;
+        }
         if (showShortcutsModal) {
           setShowShortcutsModal(false);
           return;
@@ -571,7 +593,7 @@ export default function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [showShortcutsModal]);
+  }, [showShortcutsModal, showGlobalSearch, isChatOpen]);
 
   useEffect(() => {
     const applyTheme = () => {
@@ -4030,6 +4052,7 @@ export default function App() {
         syncStatus={syncStatus}
         lastSynced={lastSynced}
         onForceSync={() => syncToCloud(goals, events, availability, notifications, coachMessages, coachPersona, true)}
+        onOpenQuickSearch={() => setShowGlobalSearch(true)}
       />
 
       {/* CORE DISPLAY WINDOW SECTION */}
@@ -4442,6 +4465,60 @@ export default function App() {
         isOpen={showShortcutsModal}
         onClose={() => setShowShortcutsModal(false)}
       />
+
+      {/* Global Quick Search Palette (Cmd+K / Ctrl+K) */}
+      <GlobalSearchModal
+        isOpen={showGlobalSearch}
+        onClose={() => setShowGlobalSearch(false)}
+        goals={goals}
+        onSelectResult={(item: GlobalSearchItem) => {
+          if (item.kind === "goal") {
+            setActiveTab("goals");
+            return;
+          }
+          if (item.kind === "note" || item.kind === "code") {
+            setQuickHubLaunch({
+              goalId: item.goalId,
+              initialTab: "notes",
+              initialNoteId: item.noteId || null
+            });
+            return;
+          }
+          if (item.kind === "flashcard") {
+            setQuickHubLaunch({
+              goalId: item.goalId,
+              initialTab: "flashcards",
+              initialFlashcardId: item.flashcardId || null
+            });
+            return;
+          }
+          if (item.kind === "test") {
+            setQuickHubLaunch({
+              goalId: item.goalId,
+              initialTab: "tester",
+              initialTestId: item.testId || null
+            });
+          }
+        }}
+      />
+
+      {/* Quick-Search Deep-Linked Knowledge Hub Modal */}
+      {quickHubLaunch && (() => {
+        const launchGoal = goals.find(g => g.id === quickHubLaunch.goalId);
+        if (!launchGoal) return null;
+        return (
+          <GoalKnowledgeHubModal
+            goal={launchGoal}
+            isOpen={true}
+            onClose={() => setQuickHubLaunch(null)}
+            onUpdateKnowledgeHub={handleUpdateGoalKnowledgeHub}
+            initialTab={quickHubLaunch.initialTab}
+            initialNoteId={quickHubLaunch.initialNoteId}
+            initialTestId={quickHubLaunch.initialTestId}
+            initialFlashcardId={quickHubLaunch.initialFlashcardId}
+          />
+        );
+      })()}
 
       {/* Global Interactive Floating Toast Notification */}
       {activeToast && (

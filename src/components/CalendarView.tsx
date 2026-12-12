@@ -3518,7 +3518,7 @@ export default function CalendarView({
               </span>
             </div>
 
-            {/* View Mode Switcher & Density Controls */}
+            {/* View Mode Switcher */}
             <div className="flex items-center gap-1.5 flex-wrap">
               <div className="bg-slate-200/80 dark:bg-white/10 border border-slate-300 dark:border-white/10 p-1 rounded-xl flex items-center shadow-inner">
                 {(["week", "day", "list"] as const).map((mode) => (
@@ -3536,45 +3536,6 @@ export default function CalendarView({
                   </button>
                 ))}
               </div>
-
-              {/* Daytime vs 24 Hours Toggle */}
-              {viewMode !== "list" && (
-                <button
-                  type="button"
-                  id="toggle_daytime_hours_btn"
-                  onClick={() => {
-                    const nextVal = !showFull24Hours;
-                    setShowFull24Hours(nextVal);
-                    localStorage.setItem("calendar_show_24h", String(nextVal));
-                  }}
-                  className={`text-xs px-2.5 py-1.5 rounded-xl border font-bold transition flex items-center gap-1 cursor-pointer min-h-[34px] shadow-2xs ${
-                    showFull24Hours
-                      ? "bg-indigo-500/15 border-indigo-500/30 text-indigo-700 dark:text-indigo-300"
-                      : "bg-slate-200/80 dark:bg-white/10 border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-300"
-                  }`}
-                  title={showFull24Hours ? "Switch to Daytime view (hides sleep hours 11pm-7am)" : "Switch to full 24-hour day view"}
-                >
-                  <span>{showFull24Hours ? "🌌 24h" : "☀️ Daytime"}</span>
-                </button>
-              )}
-
-              {/* Grid Zoom Density Toggle */}
-              {viewMode !== "list" && (
-                <button
-                  type="button"
-                  id="toggle_grid_density_btn"
-                  onClick={() => {
-                    const nextDensity = gridDensity === "normal" ? "roomy" : gridDensity === "roomy" ? "compact" : "normal";
-                    setGridDensity(nextDensity);
-                    localStorage.setItem("calendar_grid_density", nextDensity);
-                  }}
-                  className="text-xs px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-white/10 bg-slate-200/80 dark:bg-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-300 font-bold transition flex items-center gap-1 cursor-pointer min-h-[34px] shadow-2xs"
-                  title="Cycle grid zoom height (Compact, Normal, Roomy)"
-                >
-                  <Sliders className="w-3.5 h-3.5" />
-                  <span className="capitalize">{gridDensity}</span>
-                </button>
-              )}
             </div>
           </div>
 
@@ -3608,10 +3569,7 @@ export default function CalendarView({
                 className="text-xs font-extrabold px-2.5 py-1.5 rounded-lg bg-red-100 dark:bg-red-500/20 text-red-900 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-500/30 border border-red-300 dark:border-red-500/30 transition flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 min-h-[34px]"
                 title="Focus current time line in calendar"
               >
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-red-600"></span>
-                </span>
+                <span className="inline-flex rounded-full h-2 w-2 bg-red-500 shrink-0" />
                 <span>Focus</span>
               </button>
               <button 
@@ -3688,14 +3646,11 @@ export default function CalendarView({
                 }`}
                 title="AI Schedule Autopilot Sentinel Status & Transparency Panel"
               >
-                <span className="relative flex h-2 w-2 shrink-0">
-                  <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                    autopilotMode !== "manual" ? "bg-emerald-400" : "bg-slate-400"
-                  }`}></span>
-                  <span className={`relative inline-flex rounded-full h-2 w-2 ${
+                <span
+                  className={`inline-flex rounded-full h-2 w-2 shrink-0 ${
                     autopilotMode !== "manual" ? "bg-emerald-500" : "bg-slate-500"
-                  }`}></span>
-                </span>
+                  }`}
+                />
                 <Sparkles className="w-3.5 h-3.5 text-yellow-500 dark:text-yellow-300" />
                 <span>
                   {autopilotMode === "full_autonomous" ? "Autopilot: Active" : autopilotMode === "copilot_sentinel" ? "Autopilot: Co-Pilot" : "Autopilot: Off"}
@@ -3799,7 +3754,7 @@ export default function CalendarView({
                   : "Focus today's target scheduled goal session"
               }
             >
-              <Target className={`w-3.5 h-3.5 ${todayFirstGoal ? "text-emerald-600 dark:text-emerald-400 animate-pulse" : "text-slate-500"}`} />
+              <Target className={`w-3.5 h-3.5 ${todayFirstGoal ? "text-emerald-600 dark:text-emerald-400" : "text-slate-500"}`} />
               {todayFirstGoal ? (
                 <span className="flex items-center gap-1">
                   <span>Target:</span>
@@ -3865,8 +3820,49 @@ export default function CalendarView({
                     </button>
                   </div>
 
+                  {/* SECTION 0: Calendar Display Preferences */}
+                  {viewMode !== "list" && (
+                    <div className="space-y-1.5">
+                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1">Grid Display</p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          id="toggle_daytime_hours_btn"
+                          onClick={() => {
+                            const nextVal = !showFull24Hours;
+                            setShowFull24Hours(nextVal);
+                            localStorage.setItem("calendar_show_24h", String(nextVal));
+                          }}
+                          className={`px-2.5 py-2 rounded-xl border text-xs font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                            showFull24Hours
+                              ? "bg-indigo-500/15 border-indigo-500/35 text-indigo-700 dark:text-indigo-300"
+                              : "bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10"
+                          }`}
+                          title={showFull24Hours ? "Switch to Daytime view (7am–11pm)" : "Switch to full 24-hour day view"}
+                        >
+                          <span>{showFull24Hours ? "24h View" : "Daytime (7am–11pm)"}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          id="toggle_grid_density_btn"
+                          onClick={() => {
+                            const nextDensity = gridDensity === "normal" ? "roomy" : gridDensity === "roomy" ? "compact" : "normal";
+                            setGridDensity(nextDensity);
+                            localStorage.setItem("calendar_grid_density", nextDensity);
+                          }}
+                          className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 text-xs font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                          title="Cycle grid zoom height (Compact, Normal, Roomy)"
+                        >
+                          <Sliders className="w-3.5 h-3.5 text-indigo-500" />
+                          <span className="capitalize">Zoom: {gridDensity}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* SECTION 1: Catch-Up & Optimization */}
-                  <div className="space-y-1.5">
+                  <div className={`space-y-1.5 ${viewMode !== "list" ? "pt-1 border-t border-slate-100 dark:border-white/10" : ""}`}>
                     <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1">Catch-Up & Optimization</p>
                     
                     {/* Auto Re-balance */}
@@ -4174,10 +4170,7 @@ export default function CalendarView({
           className="bg-gradient-to-r from-amber-500/15 via-rose-500/10 to-amber-500/15 border-b border-amber-500/30 px-4 py-2 flex items-center justify-between text-xs text-amber-950 dark:text-amber-200 animate-fade-in font-medium"
         >
           <div className="flex items-center gap-2 min-w-0">
-            <span className="flex h-2 w-2 relative shrink-0">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
-            </span>
+            <span className="inline-flex rounded-full h-2 w-2 bg-rose-500 shrink-0" />
             <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
             <span className="font-bold truncate">
               ⚡ Detected {detectedConflictsCount} schedule {detectedConflictsCount === 1 ? "conflict" : "conflicts"} (overlapping sessions)

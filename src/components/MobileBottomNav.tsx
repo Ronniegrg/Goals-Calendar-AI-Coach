@@ -49,12 +49,7 @@ export default function MobileBottomNav({
         }`}
         title="Goals & Constraints"
       >
-        <div className="relative">
-          <Layers className="w-5 h-5" />
-          {activeTab === "goals" && (
-            <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-indigo-500 animate-pulse" />
-          )}
-        </div>
+        <Layers className="w-5 h-5" />
         <span className="text-[10px] tracking-wide font-medium">Goals</span>
       </button>
 
@@ -68,12 +63,7 @@ export default function MobileBottomNav({
         }`}
         title="AI Schedule Autopilot Controller"
       >
-        <div className="relative">
-          <Bot className={`w-5 h-5 ${activeTab === "ai-schedule" ? "text-yellow-300 animate-bounce" : "text-yellow-400/80"}`} />
-          {activeTab === "ai-schedule" && (
-            <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-          )}
-        </div>
+        <Bot className={`w-5 h-5 ${activeTab === "ai-schedule" ? "text-yellow-300" : "text-yellow-400/80"}`} />
         <span className="text-[10px] tracking-wide font-medium">Autopilot</span>
       </button>
 
@@ -102,7 +92,7 @@ export default function MobileBottomNav({
         title="Toggle AI Routine Coach & Goal Chat"
       >
         <div className="relative">
-          <Bot className={`w-5 h-5 ${isChatOpen ? "text-purple-400 animate-pulse" : "text-slate-400"}`} />
+          <Bot className={`w-5 h-5 ${isChatOpen ? "text-purple-400" : "text-slate-400"}`} />
           <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400" />
         </div>
         <span className="text-[10px] tracking-wide font-medium">Chat AI</span>

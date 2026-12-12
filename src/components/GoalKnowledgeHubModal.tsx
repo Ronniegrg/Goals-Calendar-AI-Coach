@@ -116,6 +116,9 @@ import {
   sortFlashcardsForStudy,
   sortReadingLinksForStudy
 } from "../lib/spacedRepetition";
+import { HubTestRunnerView } from "./knowledge-hub/HubTestRunnerView";
+import { HubFlashcardsTab } from "./knowledge-hub/HubFlashcardsTab";
+import { HubOverviewTab } from "./knowledge-hub/HubOverviewTab";
 
 interface GoalKnowledgeHubModalProps {
   goal: Goal;
@@ -125,6 +128,7 @@ interface GoalKnowledgeHubModalProps {
   initialTab?: "notes" | "tester" | "flashcards" | "overview";
   initialNoteId?: string | null;
   initialTestId?: string | null;
+  initialFlashcardId?: string | null;
 }
 
 export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
@@ -134,7 +138,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   onUpdateKnowledgeHub,
   initialTab = "notes",
   initialNoteId = null,
-  initialTestId = null
+  initialTestId = null,
+  initialFlashcardId = null
 }) => {
   if (!isOpen) return null;
 
@@ -164,6 +169,22 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       }
       return;
     }
+    if (isOpen && initialFlashcardId) {
+      setActiveTab("flashcards");
+      setIsCardFlipped(false);
+      const dueList = sortFlashcardsForStudy(currentHub.flashcards.filter(f => isFlashcardDue(f)));
+      const dueIdx = dueList.findIndex(f => f.id === initialFlashcardId);
+      if (dueIdx !== -1) {
+        setFlashcardQueueMode("due");
+        setCurrentFlashcardIndex(dueIdx);
+      } else {
+        const allList = sortFlashcardsForStudy(currentHub.flashcards);
+        const allIdx = allList.findIndex(f => f.id === initialFlashcardId);
+        setFlashcardQueueMode("all");
+        setCurrentFlashcardIndex(allIdx !== -1 ? allIdx : 0);
+      }
+      return;
+    }
     if (isOpen && initialNoteId) {
       setActiveTab("notes");
       setSelectedNoteCategory("all");
@@ -175,7 +196,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     } else if (isOpen && initialTab) {
       setActiveTab(initialTab);
     }
-  }, [isOpen, initialTab, initialNoteId, initialTestId]);
+  }, [isOpen, initialTab, initialNoteId, initialTestId, initialFlashcardId]);
 
   React.useEffect(() => {
     if (!isOpen || activeTab !== "notes" || !highlightedNoteId) return;
@@ -5256,677 +5277,36 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
             <div>
               {/* Active Test Runner View */}
               {activeTest ? (
-                <div className="max-w-3xl mx-auto space-y-6 animate-fadeIn">
-                  
-                  {/* Test Top Nav */}
-                  <div className="flex items-center justify-between p-4 rounded-xl bg-slate-50 border border-indigo-200 dark:bg-[#161828] dark:border-indigo-900/40">
-                    <div>
-                      <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 uppercase tracking-wider">
-                        Active Diagnostic Assessment
-                      </span>
-                      <h3 className="text-lg font-bold text-slate-900 dark:text-white">{activeTest.title}</h3>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <div className="text-right">
-                        <span className="text-xs text-slate-500 dark:text-slate-400">Progress</span>
-                        <p className="text-sm font-bold text-indigo-700 dark:text-indigo-300">
-                          Question {currentQuestionIndex + 1} of {activeTest.questions.length}
-                        </p>
-                      </div>
-                      <button
-                        onClick={() => setActiveTest(null)}
-                        className="px-3 py-1.5 text-xs text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-300 dark:border-transparent dark:text-slate-400 dark:hover:text-white dark:bg-slate-800 rounded-lg"
-                      >
-                        Exit Test
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Test Finished Score Card */}
-                  {isTestCompleted ? (
-                    <div className="p-6 sm:p-8 rounded-2xl bg-gradient-to-b from-indigo-50 via-white to-slate-50 border border-indigo-200 dark:from-[#1b1c35] dark:via-[#15162c] dark:to-[#121324] dark:border-indigo-500/40 text-center space-y-6 shadow-xl dark:shadow-2xl">
-                      <div className="w-20 h-20 mx-auto rounded-full bg-indigo-100 border-2 border-indigo-400 flex items-center justify-center text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
-                        <Award className="w-10 h-10" />
-                      </div>
-
-                      <div>
-                        <h4 className="text-2xl font-bold text-slate-900 dark:text-white">Assessment Complete!</h4>
-                        <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-                          Diagnostic knowledge evaluation recorded for {goal.name}
-                        </p>
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-4 max-w-md mx-auto">
-                        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm dark:shadow-none dark:bg-slate-900/60 dark:border-slate-800">
-                          <span className="text-xs text-slate-500 dark:text-slate-400">Final Score</span>
-                          <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-400">{activeTest.lastScore}%</p>
-                        </div>
-                        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm dark:shadow-none dark:bg-slate-900/60 dark:border-slate-800">
-                          <span className="text-xs text-slate-500 dark:text-slate-400">Correct</span>
-                          <p className="text-2xl font-bold text-indigo-700 dark:text-indigo-300">{activeTest.lastScoreFraction}</p>
-                        </div>
-                        <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm dark:shadow-none dark:bg-slate-900/60 dark:border-slate-800">
-                          <span className="text-xs text-slate-500 dark:text-slate-400">Mastery</span>
-                          <p className="text-sm font-bold text-amber-700 dark:text-amber-400 mt-1">
-                            {(activeTest.lastScore || 0) >= 80 ? "Distinction" : (activeTest.lastScore || 0) >= 60 ? "Proficient" : "Needs Review"}
-                          </p>
-                        </div>
-                      </div>
-
-                      {(() => {
-                        const missedItems = activeTest.questions
-                          .map((q, idx) => ({
-                            q,
-                            idx,
-                            userChoice: testUserAnswers[idx],
-                            userMulti: testUserMultiAnswers[idx]
-                          }))
-                          .filter(item => !isQuestionAnswerCorrect(item.q, item.userChoice, item.userMulti));
-
-                        const missedPayload = missedItems.map(({ q, userChoice, userMulti }) => ({
-                          question: q.question,
-                          correctAnswer: formatQuestionCorrectAnswerText(q),
-                          userAnswer: formatQuestionUserAnswerText(q, userChoice, userMulti),
-                          explanation: q.explanation || ""
-                        }));
-
-                        return (
-                          <div className="space-y-4 text-left pt-2">
-                            {missedItems.length > 0 ? (
-                              <div className="p-4 rounded-xl bg-amber-50/90 border border-amber-200 dark:bg-amber-950/20 dark:border-amber-700/35 space-y-3">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2">
-                                    <BookOpen className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" />
-                                    <h5 className="text-xs sm:text-sm font-bold text-amber-950 dark:text-amber-200">
-                                      Missed Questions &amp; Material to Review ({missedItems.length})
-                                    </h5>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    disabled={isGeneratingReadings}
-                                    onClick={() =>
-                                      handleGenerateReadingRecommendations(
-                                        missedPayload,
-                                        `Missed Questions (${missedItems.length}) · ${activeTest.title}`
-                                      )
-                                    }
-                                    className="keep-white px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-[11px] font-semibold text-white !text-white inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
-                                  >
-                                    {isGeneratingReadings ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    ) : (
-                                      <Sparkles className="w-3.5 h-3.5 text-amber-200" />
-                                    )}
-                                    <span>
-                                      {isGeneratingReadings
-                                        ? "Generating Readings..."
-                                        : "AI Recommend Readings for Missed"}
-                                    </span>
-                                  </button>
-                                </div>
-
-                                <div className="space-y-2.5">
-                                  {missedItems.map(({ q, idx, userChoice, userMulti }) => {
-                                    const qKey = `score_${q.id || idx}`;
-                                    const correctAnswerText = formatQuestionCorrectAnswerText(q);
-                                    const userAnswerText = formatQuestionUserAnswerText(q, userChoice, userMulti);
-                                    const rawMatched = findMatchingNotesForQuestion(
-                                      q.question,
-                                      q.explanation || "",
-                                      correctAnswerText,
-                                      currentHub.notes,
-                                      2
-                                    );
-                                    const matchingNotes = mergeMatchedNotesWithGenerated(
-                                      rawMatched,
-                                      generatedLessonNoteByQKey[qKey],
-                                      currentHub.notes,
-                                      3
-                                    );
-                                    const isGeneratingThis = generatingLessonQKey === qKey;
-                                    const genError = topicLessonErrorByQKey[qKey];
-                                    return (
-                                      <div
-                                        key={q.id}
-                                        className="p-3 rounded-xl bg-white dark:bg-slate-900/75 border border-amber-200/80 dark:border-amber-800/30 space-y-2"
-                                      >
-                                        <p className="text-xs font-semibold text-slate-900 dark:text-white leading-snug">
-                                          Q{idx + 1}: {q.question}
-                                        </p>
-                                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
-                                          {userAnswerText && (
-                                            <span className="text-rose-700 dark:text-rose-300">
-                                              Your answer: <strong>{userAnswerText}</strong>
-                                            </span>
-                                          )}
-                                          <span className="text-emerald-700 dark:text-emerald-300">
-                                            Correct: <strong>{correctAnswerText}</strong>
-                                          </span>
-                                        </div>
-
-                                        {matchingNotes.length > 0 ? (
-                                          <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-                                            <span className="text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300 block">
-                                              Suggested From Your Notes (click to open saved note):
-                                            </span>
-                                            {matchingNotes.map((mn) => (
-                                              <div
-                                                key={mn.id}
-                                                className="p-2 rounded-lg bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/35 space-y-1 hover:border-teal-400 dark:hover:border-teal-500/60 transition-colors"
-                                              >
-                                                <div className="flex items-center justify-between gap-2">
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleOpenSavedNote(mn.id, true)}
-                                                    title="Open this saved note in Study Notes"
-                                                    className="flex items-center gap-1.5 min-w-0 flex-1 text-left group/note cursor-pointer"
-                                                  >
-                                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-900/60 dark:text-teal-200 uppercase font-semibold shrink-0">
-                                                      {formatCategoryLabel(mn.category)}
-                                                    </span>
-                                                    <span className="text-xs font-semibold text-teal-950 dark:text-teal-100 group-hover/note:text-teal-700 dark:group-hover/note:text-amber-300 group-hover/note:underline truncate">
-                                                      {mn.title}
-                                                    </span>
-                                                    <span className="text-[10px] font-semibold text-teal-700 dark:text-teal-300 shrink-0 inline-flex items-center gap-0.5 opacity-80 group-hover/note:opacity-100">
-                                                      <span>Open Note</span>
-                                                      <ArrowRight className="w-2.5 h-2.5" />
-                                                    </span>
-                                                  </button>
-                                                  <div className="flex items-center gap-2 shrink-0">
-                                                    {mn.url && isSafePublicHttpUrl(mn.url) && (
-                                                      <a
-                                                        href={mn.url}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        onClick={(e) => e.stopPropagation()}
-                                                        className="text-[10px] font-semibold text-cyan-700 hover:underline dark:text-cyan-300 inline-flex items-center gap-0.5"
-                                                      >
-                                                        <span>Link</span>
-                                                        <ExternalLink className="w-2.5 h-2.5" />
-                                                      </a>
-                                                    )}
-                                                    <button
-                                                      type="button"
-                                                      onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setPreviewReviewNoteId(prev => (prev === mn.id ? null : mn.id));
-                                                      }}
-                                                      className="text-[10px] font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white underline cursor-pointer"
-                                                    >
-                                                      {previewReviewNoteId === mn.id ? "Hide" : "Quick Preview"}
-                                                    </button>
-                                                  </div>
-                                                </div>
-                                                {previewReviewNoteId === mn.id && (
-                                                  mn.category === "table" && resolveNoteTableData(mn) ? (
-                                                    <div className="pt-1.5 border-t border-teal-200/70 dark:border-teal-800/40">
-                                                      <StudyNoteTableView
-                                                        headers={resolveNoteTableData(mn)!.headers}
-                                                        rows={resolveNoteTableData(mn)!.rows}
-                                                        compact
-                                                      />
-                                                    </div>
-                                                  ) : (
-                                                    <div className="pt-1 border-t border-teal-200/70 dark:border-teal-800/40 max-h-32 overflow-y-auto custom-scrollbar">
-                                                      <FormattedStudyText
-                                                        text={mn.definition || mn.answer || mn.urlNotes || mn.content}
-                                                        richContent={mn.richContentHtml}
-                                                        preserveCodeWhitespace={mn.category === "code_snippet"}
-                                                        className="text-[11px]"
-                                                      />
-                                                    </div>
-                                                  )
-                                                )}
-                                              </div>
-                                            ))}
-                                          </div>
-                                        ) : (
-                                          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                              <span className="text-[11px] text-amber-900 dark:text-amber-200/90 font-medium">
-                                                No saved note covers this topic yet. Generate study material &amp; save to Notes:
-                                              </span>
-                                              <div className="flex items-center gap-1.5 flex-wrap">
-                                                {(["lesson", "lecture", "note"] as TopicLessonStyle[]).map(style => (
-                                                  <button
-                                                    key={style}
-                                                    type="button"
-                                                    disabled={Boolean(generatingLessonQKey)}
-                                                    onClick={() =>
-                                                      handleGenerateTopicLessonForQuestion(
-                                                        qKey,
-                                                        {
-                                                          question: q.question,
-                                                          correctAnswer: correctAnswerText,
-                                                          userAnswer: userAnswerText,
-                                                          explanation: q.explanation || ""
-                                                        },
-                                                        style
-                                                      )
-                                                    }
-                                                    className="keep-white px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-[10.5px] font-semibold !text-white inline-flex items-center gap-1 cursor-pointer shadow-xs"
-                                                  >
-                                                    {isGeneratingThis && topicLessonStyle === style ? (
-                                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                                    ) : (
-                                                      <Sparkles className="w-3 h-3 text-amber-200" />
-                                                    )}
-                                                    <span className="capitalize">AI {style === "note" ? "Note" : style}</span>
-                                                  </button>
-                                                ))}
-                                              </div>
-                                            </div>
-                                            {isGeneratingThis && (
-                                              <p className="text-[10.5px] text-violet-700 dark:text-violet-300 flex items-center gap-1.5">
-                                                <Loader2 className="w-3 h-3 animate-spin" />
-                                                <span>Generating &amp; saving study material on this topic...</span>
-                                              </p>
-                                            )}
-                                            {genError && (
-                                              <p className="text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/40 rounded-lg px-2.5 py-1.5">
-                                                {genError}
-                                              </p>
-                                            )}
-                                          </div>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-950/25 dark:border-emerald-800/35 flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-xs font-medium text-emerald-900 dark:text-emerald-200">
-                                  Perfect score! Want deeper reading material to master the next level?
-                                </span>
-                                <button
-                                  type="button"
-                                  disabled={isGeneratingReadings}
-                                  onClick={() => handleGenerateReadingRecommendations([], `Next-Level Reading · ${goal.name}`)}
-                                  className="keep-white px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-[11px] font-semibold text-white !text-white inline-flex items-center gap-1.5 cursor-pointer"
-                                >
-                                  <Sparkles className="w-3.5 h-3.5" />
-                                  <span>Generate Reading Recommendations</span>
-                                </button>
-                              </div>
-                            )}
-
-                            {renderReadingRecommendationsPanel()}
-                          </div>
-                        );
-                      })()}
-
-                      <div className="flex items-center justify-center gap-3 pt-2">
-                        <button
-                          onClick={() => startTest(activeTest)}
-                          className="keep-white px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white !text-white shadow-lg shadow-indigo-500/20 dark:shadow-indigo-900/40 inline-flex items-center gap-2 cursor-pointer"
-                        >
-                          <RotateCw className="w-4 h-4" />
-                          <span>Retake Assessment</span>
-                        </button>
-                        <button
-                          onClick={() => setActiveTest(null)}
-                          className="px-5 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 cursor-pointer"
-                        >
-                          Back to Test Bank
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    /* Active Question Card */
-                    <div className="p-6 rounded-2xl bg-white border border-slate-200 dark:bg-[#141727] dark:border-indigo-900/30 space-y-6 shadow-md dark:shadow-xl">
-                      {(() => {
-                        const q = activeTest.questions[currentQuestionIndex];
-                        const isMultiSelect = isMultiSelectQuestion(q);
-                        const expectedCorrectIndices = getQuestionCorrectIndices(q);
-                        const isCurrentCorrect = isQuestionAnswerCorrect(
-                          q,
-                          selectedOptionIndex ?? undefined,
-                          selectedMultiIndices
-                        );
-                        const currentCorrectText = formatQuestionCorrectAnswerText(q);
-                        const currentUserAnswerText = formatQuestionUserAnswerText(
-                          q,
-                          selectedOptionIndex ?? undefined,
-                          selectedMultiIndices
-                        );
-                        return (
-                          <>
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <span className="text-xs font-mono font-semibold text-indigo-700 dark:text-indigo-400">
-                                  Question {currentQuestionIndex + 1}
-                                </span>
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  {isMultiSelect && (
-                                    <span className="text-[10px] px-2 py-0.5 rounded font-semibold border bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-700/40">
-                                      Select all that apply
-                                    </span>
-                                  )}
-                                  {q.sourceLabel && (
-                                    <span
-                                      className={`text-[10px] px-2 py-0.5 rounded font-semibold border ${
-                                        q.sourceType === "note"
-                                          ? "bg-teal-50 text-teal-800 border-teal-200 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-700/40"
-                                          : "bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-700/40"
-                                      }`}
-                                    >
-                                      {q.sourceLabel}
-                                    </span>
-                                  )}
-                                  <span className={`text-[10px] px-2 py-0.5 rounded uppercase font-semibold tracking-wider ${
-                                    q.difficulty === "hard" 
-                                      ? "bg-rose-100 text-rose-800 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/40"
-                                      : q.difficulty === "medium"
-                                      ? "bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/40"
-                                      : "bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/40"
-                                  }`}>
-                                    {q.difficulty || "medium"}
-                                  </span>
-                                </div>
-                              </div>
-                              <h4 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-white leading-relaxed">
-                                {q.question}
-                              </h4>
-                            </div>
-
-                            {/* Answer Options */}
-                            <div className="space-y-2.5">
-                              {q.options.map((option, optIdx) => {
-                                const isSelected = isMultiSelect
-                                  ? selectedMultiIndices.includes(optIdx)
-                                  : selectedOptionIndex === optIdx;
-                                const isCorrect = expectedCorrectIndices.includes(optIdx);
-                                
-                                let btnClasses = "w-full text-left p-4 rounded-xl border text-sm font-medium transition-all flex items-center justify-between ";
-
-                                if (!isAnswerSubmitted) {
-                                  btnClasses += isSelected
-                                    ? isMultiSelect
-                                      ? "bg-blue-50 border-blue-500 text-blue-950 shadow-md shadow-blue-500/10 dark:bg-blue-600/20 dark:border-blue-500 dark:text-white dark:shadow-blue-900/30"
-                                      : "bg-indigo-50 border-indigo-500 text-indigo-950 shadow-md shadow-indigo-500/10 dark:bg-indigo-600/20 dark:border-indigo-500 dark:text-white dark:shadow-indigo-900/30"
-                                    : "bg-slate-50 border-slate-200 text-slate-800 hover:border-slate-300 hover:bg-slate-100 dark:bg-slate-900/60 dark:border-slate-800/80 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-900";
-                                } else {
-                                  if (isCorrect) {
-                                    btnClasses += "bg-emerald-50 border-emerald-500 text-emerald-950 shadow-md shadow-emerald-500/10 dark:bg-emerald-950/70 dark:border-emerald-500 dark:text-emerald-200 dark:shadow-emerald-950/40";
-                                  } else if (isSelected && !isCorrect) {
-                                    btnClasses += "bg-rose-50 border-rose-500 text-rose-950 shadow-md shadow-rose-500/10 dark:bg-rose-950/70 dark:border-rose-500 dark:text-rose-200 dark:shadow-rose-950/40";
-                                  } else {
-                                    btnClasses += "bg-slate-50/70 border-slate-200 text-slate-400 opacity-70 dark:bg-slate-900/40 dark:border-slate-800/40 dark:text-slate-500 dark:opacity-60";
-                                  }
-                                }
-
-                                return (
-                                  <button
-                                    key={optIdx}
-                                    onClick={() => (isMultiSelect ? handleToggleMultiOption(optIdx) : handleSelectOption(optIdx))}
-                                    disabled={isAnswerSubmitted}
-                                    className={btnClasses}
-                                  >
-                                    <div className="flex items-center gap-3">
-                                      {isMultiSelect && (
-                                        <span
-                                          className={`w-5 h-5 rounded border flex items-center justify-center shrink-0 ${
-                                            isAnswerSubmitted && isCorrect
-                                              ? isSelected
-                                                ? "keep-white bg-emerald-600 border-emerald-600 text-white !text-white"
-                                                : "bg-emerald-100 dark:bg-emerald-900/50 border-emerald-500 text-emerald-700 dark:text-emerald-300"
-                                              : isAnswerSubmitted && isSelected && !isCorrect
-                                              ? "keep-white bg-rose-600 border-rose-600 text-white !text-white"
-                                              : isSelected
-                                              ? "keep-white bg-blue-600 border-blue-600 text-white !text-white"
-                                              : "bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600 text-transparent"
-                                          }`}
-                                        >
-                                          {(isSelected || (isAnswerSubmitted && isCorrect)) && (
-                                            <Check className="w-3.5 h-3.5" />
-                                          )}
-                                        </span>
-                                      )}
-                                      <span className="w-6 h-6 rounded-lg bg-white border border-slate-300 text-slate-700 dark:bg-black/40 dark:border-white/10 dark:text-slate-200 flex items-center justify-center text-xs font-mono font-bold shrink-0">
-                                        {String.fromCharCode(65 + optIdx)}
-                                      </span>
-                                      <span>{option}</span>
-                                    </div>
-
-                                    {isAnswerSubmitted && (
-                                      <div>
-                                        {isCorrect && <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
-                                        {isSelected && !isCorrect && <XCircle className="w-5 h-5 text-rose-600 dark:text-rose-400" />}
-                                      </div>
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            {/* Explanation Card after submission */}
-                            {isAnswerSubmitted && (
-                              <div className="space-y-3 animate-fadeIn">
-                                <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 dark:bg-indigo-950/40 dark:border-indigo-700/30 space-y-2">
-                                  <div className="flex items-center gap-2 text-xs font-semibold text-indigo-800 dark:text-indigo-300">
-                                    <Lightbulb className="w-4 h-4 text-amber-600 dark:text-amber-300" />
-                                    <span>Explanation &amp; Concept Application</span>
-                                  </div>
-                                  <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                                    {q.explanation}
-                                  </p>
-                                </div>
-
-                                {!isCurrentCorrect && (() => {
-                                  const qKey = `active_${q.id || currentQuestionIndex}`;
-                                  const rawMatched = findMatchingNotesForQuestion(
-                                    q.question,
-                                    q.explanation || "",
-                                    currentCorrectText,
-                                    currentHub.notes,
-                                    3
-                                  );
-                                  const matchingNotes = mergeMatchedNotesWithGenerated(
-                                    rawMatched,
-                                    generatedLessonNoteByQKey[qKey],
-                                    currentHub.notes,
-                                    3
-                                  );
-                                  const isGeneratingThis = generatingLessonQKey === qKey;
-                                  const genError = topicLessonErrorByQKey[qKey];
-                                  return (
-                                    <div className="p-4 rounded-xl bg-amber-50/90 border border-amber-200 dark:bg-amber-950/25 dark:border-amber-700/35 space-y-3">
-                                      <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2 text-xs font-bold text-amber-950 dark:text-amber-200">
-                                          <BookOpen className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" />
-                                          <span>Suggested Material to Read / Review</span>
-                                        </div>
-                                        <button
-                                          type="button"
-                                          disabled={isGeneratingReadings}
-                                          onClick={() =>
-                                            handleGenerateReadingRecommendations(
-                                              [
-                                                {
-                                                  question: q.question,
-                                                  correctAnswer: currentCorrectText,
-                                                  userAnswer: currentUserAnswerText,
-                                                  explanation: q.explanation || ""
-                                                }
-                                              ],
-                                              `For Question ${currentQuestionIndex + 1}`
-                                            )
-                                          }
-                                          className="keep-white px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-[11px] font-semibold text-white !text-white inline-flex items-center gap-1 cursor-pointer shadow-xs"
-                                        >
-                                          {isGeneratingReadings ? (
-                                            <Loader2 className="w-3 h-3 animate-spin" />
-                                          ) : (
-                                            <Sparkles className="w-3 h-3 text-amber-200" />
-                                          )}
-                                          <span>
-                                            {isGeneratingReadings ? "Finding Readings..." : "AI Recommend Reading"}
-                                          </span>
-                                        </button>
-                                      </div>
-
-                                      {matchingNotes.length > 0 ? (
-                                        <div className="space-y-2">
-                                          <p className="text-[11px] text-amber-900 dark:text-amber-200/80">
-                                            Related study notes &amp; links in your hub (click a note to open it):
-                                          </p>
-                                          {matchingNotes.map((mn) => (
-                                            <div
-                                              key={mn.id}
-                                              className="p-2.5 rounded-lg bg-white dark:bg-slate-900/75 border border-amber-200/80 dark:border-amber-800/30 hover:border-amber-400 dark:hover:border-amber-500/60 transition-colors space-y-1.5"
-                                            >
-                                              <div className="flex items-center justify-between gap-2">
-                                                <button
-                                                  type="button"
-                                                  onClick={() => handleOpenSavedNote(mn.id, true)}
-                                                  title="Open this saved note in Study Notes"
-                                                  className="flex items-center gap-1.5 min-w-0 flex-1 text-left group/note cursor-pointer"
-                                                >
-                                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-200 uppercase font-semibold shrink-0">
-                                                    {formatCategoryLabel(mn.category)}
-                                                  </span>
-                                                  <span className="text-xs font-semibold text-slate-900 dark:text-white group-hover/note:text-amber-700 dark:group-hover/note:text-amber-300 group-hover/note:underline truncate">
-                                                    {mn.title}
-                                                  </span>
-                                                  <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 shrink-0 inline-flex items-center gap-0.5">
-                                                    <span>Open Note</span>
-                                                    <ArrowRight className="w-2.5 h-2.5" />
-                                                  </span>
-                                                </button>
-                                                <div className="flex items-center gap-2 shrink-0">
-                                                  {mn.url && isSafePublicHttpUrl(mn.url) && (
-                                                    <a
-                                                      href={mn.url}
-                                                      target="_blank"
-                                                      rel="noopener noreferrer"
-                                                      onClick={(e) => e.stopPropagation()}
-                                                      className="text-[11px] font-semibold text-cyan-700 hover:underline dark:text-cyan-300 inline-flex items-center gap-0.5"
-                                                    >
-                                                      <span>Open Link</span>
-                                                      <ExternalLink className="w-3 h-3" />
-                                                    </a>
-                                                  )}
-                                                  <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                      e.stopPropagation();
-                                                      setPreviewReviewNoteId(prev => (prev === mn.id ? null : mn.id));
-                                                    }}
-                                                    className="text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 dark:text-indigo-300 underline cursor-pointer"
-                                                  >
-                                                    {previewReviewNoteId === mn.id ? "Hide Note" : "Preview Note"}
-                                                  </button>
-                                                </div>
-                                              </div>
-                                              {previewReviewNoteId === mn.id && (
-                                                mn.category === "table" && resolveNoteTableData(mn) ? (
-                                                  <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800">
-                                                    <StudyNoteTableView
-                                                      headers={resolveNoteTableData(mn)!.headers}
-                                                      rows={resolveNoteTableData(mn)!.rows}
-                                                      compact
-                                                    />
-                                                  </div>
-                                                ) : (
-                                                  <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800 max-h-36 overflow-y-auto custom-scrollbar">
-                                                    <FormattedStudyText
-                                                      text={mn.definition || mn.answer || mn.urlNotes || mn.content}
-                                                      richContent={mn.richContentHtml}
-                                                      preserveCodeWhitespace={mn.category === "code_snippet"}
-                                                    />
-                                                  </div>
-                                                )
-                                              )}
-                                            </div>
-                                          ))}
-                                        </div>
-                                      ) : (
-                                        <div className="p-3 rounded-lg bg-white/80 dark:bg-slate-900/60 border border-amber-200 dark:border-amber-800/35 space-y-2">
-                                          <p className="text-[11px] text-amber-950 dark:text-amber-200 font-medium">
-                                            No saved note matches this topic yet. Let AI generate study material &amp; save it to your Notes:
-                                          </p>
-                                          <div className="flex flex-wrap items-center gap-1.5">
-                                            {(["lesson", "lecture", "note"] as TopicLessonStyle[]).map(style => (
-                                              <button
-                                                key={style}
-                                                type="button"
-                                                disabled={Boolean(generatingLessonQKey)}
-                                                onClick={() =>
-                                                  handleGenerateTopicLessonForQuestion(
-                                                    qKey,
-                                                    {
-                                                      question: q.question,
-                                                      correctAnswer: currentCorrectText,
-                                                      userAnswer: currentUserAnswerText,
-                                                      explanation: q.explanation || ""
-                                                    },
-                                                    style
-                                                  )
-                                                }
-                                                className="keep-white px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-[11px] font-semibold !text-white inline-flex items-center gap-1 cursor-pointer shadow-xs"
-                                              >
-                                                {isGeneratingThis && topicLessonStyle === style ? (
-                                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                                ) : (
-                                                  <Sparkles className="w-3 h-3 text-amber-200" />
-                                                )}
-                                                <span>
-                                                  Generate {style === "lesson" ? "Lesson" : style === "lecture" ? "Lecture" : "Study Note"}
-                                                </span>
-                                              </button>
-                                            ))}
-                                          </div>
-                                          {isGeneratingThis && (
-                                            <p className="text-[11px] text-violet-700 dark:text-violet-300 flex items-center gap-1.5">
-                                              <Loader2 className="w-3 h-3 animate-spin" />
-                                              <span>Writing &amp; saving study material for this concept...</span>
-                                            </p>
-                                          )}
-                                          {genError && (
-                                            <p className="text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/40 rounded-lg px-2.5 py-1.5">
-                                              {genError}
-                                            </p>
-                                          )}
-                                        </div>
-                                      )}
-
-                                      {renderReadingRecommendationsPanel()}
-                                    </div>
-                                  );
-                                })()}
-                              </div>
-                            )}
-
-                            {/* Actions */}
-                            <div className="flex items-center justify-between pt-2">
-                              {!isAnswerSubmitted ? (
-                                <button
-                                  onClick={handleSubmitQuestionAnswer}
-                                  disabled={isMultiSelect ? selectedMultiIndices.length === 0 : selectedOptionIndex === null}
-                                  className="keep-white px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white !text-white shadow-lg shadow-indigo-500/20 dark:shadow-indigo-900/40 disabled:opacity-50 transition-all ml-auto"
-                                >
-                                  Submit Answer
-                                </button>
-                              ) : (
-                                <button
-                                  onClick={handleNextQuestion}
-                                  className="keep-white px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white !text-white shadow-lg shadow-emerald-500/20 dark:shadow-emerald-900/40 inline-flex items-center gap-2 ml-auto"
-                                >
-                                  <span>
-                                    {currentQuestionIndex + 1 < activeTest.questions.length ? "Next Question" : "View Scorecard"}
-                                  </span>
-                                  <ArrowRight className="w-4 h-4" />
-                                </button>
-                              )}
-                            </div>
-                          </>
-                        );
-                      })()}
-                    </div>
-                  )}
-                </div>
+                <HubTestRunnerView
+                  goal={goal}
+                  currentHub={currentHub}
+                  activeTest={activeTest}
+                  currentQuestionIndex={currentQuestionIndex}
+                  selectedOptionIndex={selectedOptionIndex}
+                  selectedMultiIndices={selectedMultiIndices}
+                  isAnswerSubmitted={isAnswerSubmitted}
+                  testUserAnswers={testUserAnswers}
+                  testUserMultiAnswers={testUserMultiAnswers}
+                  isTestCompleted={isTestCompleted}
+                  previewReviewNoteId={previewReviewNoteId}
+                  setPreviewReviewNoteId={setPreviewReviewNoteId}
+                  isGeneratingReadings={isGeneratingReadings}
+                  generatingLessonQKey={generatingLessonQKey}
+                  topicLessonStyle={topicLessonStyle}
+                  generatedLessonNoteByQKey={generatedLessonNoteByQKey}
+                  topicLessonErrorByQKey={topicLessonErrorByQKey}
+                  formatCategoryLabel={formatCategoryLabel}
+                  onExitTest={() => setActiveTest(null)}
+                  onRetakeTest={startTest}
+                  onSelectOption={handleSelectOption}
+                  onToggleMultiOption={handleToggleMultiOption}
+                  onSubmitQuestionAnswer={handleSubmitQuestionAnswer}
+                  onNextQuestion={handleNextQuestion}
+                  onOpenSavedNote={handleOpenSavedNote}
+                  onGenerateReadingRecommendations={handleGenerateReadingRecommendations}
+                  onGenerateTopicLessonForQuestion={handleGenerateTopicLessonForQuestion}
+                  renderReadingRecommendationsPanel={renderReadingRecommendationsPanel}
+                />
               ) : (
                 /* Test Bank / Selection View */
                 <div className="space-y-6">
@@ -6515,601 +5895,52 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
           {/* TAB 3: ACTIVE RECALL FLASHCARDS */}
           {activeTab === "flashcards" && (
-            <div className="max-w-2xl mx-auto space-y-6">
-              {loginStudyLinks.length > 0 && (() => {
-                const pendingReviewCount = dueReadingLinksCount;
-                return (
-                  <div className="p-4 rounded-xl bg-cyan-50 border border-cyan-200 dark:bg-cyan-950/30 dark:border-cyan-600/35 space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2">
-                        <Link2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h4 className="text-xs font-semibold text-cyan-950 dark:text-cyan-200">
-                              Reading &amp; Study Links (Anki Queue)
-                            </h4>
-                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
-                              pendingReviewCount > 0
-                                ? "bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/30"
-                                : "bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30"
-                            }`}>
-                              {pendingReviewCount > 0 ? `${pendingReviewCount} due to review` : "All caught up ✓"}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                            Open a website/lesson link, then pick Again / Hard / Good / Easy to set when it returns:
-                          </p>
-                        </div>
-                      </div>
-                      {pendingReviewCount === 0 && (
-                        <button
-                          type="button"
-                          onClick={handleResetAllLinkAssignments}
-                          className="text-[11px] font-medium text-cyan-700 hover:text-cyan-900 dark:text-cyan-300 dark:hover:text-cyan-200 underline cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          Queue all due
-                        </button>
-                      )}
-                    </div>
-                    <div className="space-y-2">
-                      {loginStudyLinks.map(linkNote => {
-                        const dueBadge = formatReadingDueBadge(linkNote);
-                        const previews = previewSrsIntervals(linkNote, "reading");
-                        return (
-                          <div
-                            key={linkNote.id}
-                            className={`px-3 py-2 rounded-lg border transition-colors space-y-2 ${
-                              !dueBadge.isDue
-                                ? "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/20 dark:border-emerald-700/35"
-                                : "bg-white border-cyan-200 dark:bg-slate-900/75 dark:border-cyan-700/35"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-3">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleLinkAssignment(linkNote.id)}
-                                className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
-                              >
-                                <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors ${
-                                  !dueBadge.isDue
-                                    ? "keep-white bg-emerald-600 border-emerald-600 text-white !text-white dark:bg-emerald-500 dark:border-emerald-500"
-                                    : "border-cyan-500 group-hover:border-cyan-600 dark:border-cyan-400/60 dark:group-hover:border-cyan-300"
-                                }`}>
-                                  {!dueBadge.isDue && <Check className="w-3 h-3" />}
-                                </span>
-                                <span className={`text-xs font-medium truncate ${
-                                  !dueBadge.isDue ? "line-through text-slate-500 dark:text-slate-400" : "text-slate-900 dark:text-slate-100"
-                                }`}>
-                                  {linkNote.title}
-                                </span>
-                                <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
-                                  !dueBadge.isDue
-                                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
-                                    : "bg-cyan-100 text-cyan-800 dark:bg-cyan-500/20 dark:text-cyan-300"
-                                }`}>
-                                  {dueBadge.label}
-                                </span>
-                              </button>
-
-                              {linkNote.category === "reading_passage" ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveReaderNoteId(linkNote.id)}
-                                  className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                                >
-                                  <BookOpen className="w-3 h-3 shrink-0" />
-                                  <span>{!dueBadge.isDue ? "Re-read" : "Read Passage"}</span>
-                                </button>
-                              ) : (
-                                <a
-                                  href={linkNote.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                                >
-                                  <span>{!dueBadge.isDue ? "Review" : linkNote.linkSubtype === "website_reading" ? "Go Read" : "Go Study"}</span>
-                                  <ExternalLink className="w-3 h-3 shrink-0" />
-                                </a>
-                              )}
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1.5 pl-6">
-                              {(
-                                [
-                                  { key: "again", label: "Again", cls: "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-700/40 dark:text-rose-200" },
-                                  { key: "hard", label: "Hard", cls: "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-700/40 dark:text-amber-200" },
-                                  { key: "good", label: "Good", cls: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-700/40 dark:text-emerald-200" },
-                                  { key: "easy", label: "Easy", cls: "bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-800 dark:bg-cyan-950/40 dark:border-cyan-700/40 dark:text-cyan-200" }
-                                ] as const
-                              ).map(btn => (
-                                <button
-                                  key={btn.key}
-                                  type="button"
-                                  onClick={() => handleRateReadingLink(linkNote.id, btn.key)}
-                                  className={`px-2 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${btn.cls}`}
-                                >
-                                  <span>{btn.label}</span>
-                                  <span className="opacity-75 font-mono">{previews[btn.key]}</span>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Add Card Form */}
-              {isAddingFlashcard && (
-                <form
-                  onSubmit={handleAddFlashcard}
-                  className="p-5 rounded-xl bg-white border border-emerald-200 dark:bg-[#16192a] dark:border-emerald-800/40 space-y-4 shadow-md dark:shadow-xl animate-fadeIn"
-                >
-                  <div className="flex items-center justify-between border-b border-emerald-200 dark:border-emerald-900/30 pb-3">
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                      <Layers className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                      Add Active Recall Flashcard
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setIsAddingFlashcard(false)}
-                      className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300">Front (Prompt / Term)</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. What is the difference between TCP and UDP?"
-                      value={newCardFront}
-                      onChange={e => setNewCardFront(e.target.value)}
-                      required
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 dark:bg-slate-900/80 dark:border-slate-700/60 dark:text-white dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300">Back (Answer / Definition)</label>
-                    <textarea
-                      rows={3}
-                      placeholder="e.g. TCP provides guaranteed ordered packet delivery; UDP provides low-latency connectionless transport."
-                      value={newCardBack}
-                      onChange={e => setNewCardBack(e.target.value)}
-                      required
-                      className="w-full px-3 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 dark:bg-slate-900/80 dark:border-slate-700/60 dark:text-white dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setIsAddingFlashcard(false)}
-                      className="px-4 py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="keep-white px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white !text-white shadow-md shadow-emerald-500/20 dark:shadow-emerald-900/40"
-                    >
-                      Save Flashcard
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* Flashcard Viewer */}
-              {totalFlashcards === 0 ? (
-                <div className="text-center py-16 px-4 border border-dashed border-emerald-300 rounded-2xl bg-emerald-50/70 dark:border-emerald-900/30 dark:bg-emerald-950/10">
-                  <Layers className="w-12 h-12 text-emerald-500/60 dark:text-emerald-400/40 mx-auto mb-3" />
-                  <h4 className="text-base font-semibold text-slate-800 dark:text-slate-200">No flashcards in this deck yet</h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto mt-1 mb-5">
-                    Click "AI Guide" in the notes tab to auto-populate cards, or click "New Card" to create your own Anki recall cards.
-                  </p>
-                  <button
-                    onClick={() => setIsAddingFlashcard(true)}
-                    className="keep-white px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white !text-white shadow-lg shadow-emerald-500/20 dark:shadow-emerald-900/40 inline-flex items-center gap-2"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Create First Card</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-5">
-                  {/* Anki Queue Mode Toggle & Deck Stats */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#141727] border border-slate-200 dark:border-slate-800">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFlashcardQueueMode("due");
-                          setCurrentFlashcardIndex(0);
-                          setIsCardFlipped(false);
-                        }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          flashcardQueueMode === "due"
-                            ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs"
-                            : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                        }`}
-                      >
-                        Due Today ({dueFlashcardsCount})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFlashcardQueueMode("all");
-                          setCurrentFlashcardIndex(0);
-                          setIsCardFlipped(false);
-                        }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          flashcardQueueMode === "all"
-                            ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs"
-                            : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                        }`}
-                      >
-                        All Cards ({totalFlashcards})
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
-                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                        {masteredFlashcards}/{totalFlashcards} Mastered ({Math.round((masteredFlashcards / totalFlashcards) * 100)}%)
-                      </span>
-                      {dueFlashcardsCount === 0 && (
-                        <button
-                          type="button"
-                          onClick={handleResetAllFlashcardsDue}
-                          className="text-[11px] font-medium text-violet-700 hover:text-violet-900 dark:text-violet-300 dark:hover:text-violet-200 underline cursor-pointer"
-                        >
-                          Practice All Now
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {displayedFlashcards.length === 0 ? (
-                    <div className="text-center py-14 px-5 border border-emerald-200 dark:border-emerald-800/40 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/15 space-y-3">
-                      <CheckCircle2 className="w-11 h-11 text-emerald-600 dark:text-emerald-400 mx-auto" />
-                      <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                        All Caught Up for Today!
-                      </h4>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 max-w-md mx-auto">
-                        You've completed every flashcard due right now. Cards will automatically return here when their Anki interval arrives.
-                      </p>
-                      <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFlashcardQueueMode("all");
-                            setCurrentFlashcardIndex(0);
-                            setIsCardFlipped(false);
-                          }}
-                          className="keep-white px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white !text-white cursor-pointer"
-                        >
-                          Review All Cards ({totalFlashcards})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleResetAllFlashcardsDue}
-                          className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-xs font-semibold text-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
-                        >
-                          Queue All Due Today
-                        </button>
-                      </div>
-                    </div>
-                  ) : activeFlashcard && (() => {
-                    const card = activeFlashcard;
-                    const badge = formatFlashcardDueBadge(card);
-                    const intervalPreviews = previewSrsIntervals(card, "flashcard");
-
-                    return (
-                      <>
-                        {/* Card Counter */}
-                        <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
-                          <span>
-                            {flashcardQueueMode === "due" ? "Due Card" : "Card"} {safeFlashcardIndex + 1} of {displayedFlashcards.length}
-                          </span>
-                          <div className="flex items-center gap-2">
-                            {typeof card.srsReps === "number" && card.srsReps > 0 && (
-                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                                Streak: {card.srsReps}
-                                {typeof card.srsEaseFactor === "number" ? ` · Ease ${card.srsEaseFactor.toFixed(2)}` : ""}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* 3D Flip Card */}
-                        <div
-                          onClick={() => setIsCardFlipped(!isCardFlipped)}
-                          className={`min-h-[260px] p-8 rounded-2xl border cursor-pointer transition-all duration-300 flex flex-col justify-between shadow-lg dark:shadow-2xl relative select-none ${
-                            isCardFlipped
-                              ? "bg-emerald-50/60 border-emerald-400 shadow-emerald-500/10 dark:bg-[#181d33] dark:border-emerald-500/50 dark:shadow-emerald-950/20"
-                              : "bg-white border-violet-200 hover:border-violet-400 dark:bg-[#141727] dark:border-violet-900/40 dark:hover:border-violet-700/60"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-mono uppercase font-bold tracking-wider ${
-                              isCardFlipped
-                                ? "bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800"
-                                : "bg-violet-100 text-violet-800 border border-violet-300 dark:bg-violet-950 dark:text-violet-300 dark:border-violet-800"
-                            }`}>
-                              {isCardFlipped ? "ANSWER / BACK" : "QUESTION / FRONT"}
-                            </span>
-
-                            <div className="flex items-center gap-1.5">
-                              <span className={`text-[10px] px-2 py-0.5 rounded font-semibold border ${
-                                badge.tone === "relearn"
-                                  ? "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-700/50"
-                                  : badge.isDue
-                                  ? "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-700/50"
-                                  : "bg-cyan-100 text-cyan-800 border-cyan-300 dark:bg-cyan-950/70 dark:text-cyan-300 dark:border-cyan-700/50"
-                              }`}>
-                                {badge.label}
-                              </span>
-                              {card.mastered && (
-                                <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700 flex items-center gap-1">
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  <span>Mastered</span>
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="my-auto py-6 text-center">
-                            <p className="text-lg sm:text-xl font-medium text-slate-900 dark:text-white leading-relaxed whitespace-pre-wrap">
-                              {isCardFlipped ? card.back : card.front}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center justify-between text-xs text-slate-500 pt-3 border-t border-slate-200 dark:border-slate-800/60">
-                            <span>
-                              {isCardFlipped
-                                ? "Rate recall below (keys 1–4) or click to flip back"
-                                : "Click card or press Space to reveal answer"}
-                            </span>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteFlashcard(card.id);
-                              }}
-                              className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Anki 4-Button Rating Bar (when flipped) or Flip Prompt */}
-                        {isCardFlipped ? (
-                          <div className="space-y-2">
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                              <button
-                                type="button"
-                                onClick={() => handleRateFlashcard(card.id, "again")}
-                                className="px-3 py-2.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-900 dark:border-rose-700/50 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-200 flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
-                              >
-                                <span className="text-xs font-bold">1 · Again</span>
-                                <span className="text-[11px] font-mono opacity-80">{intervalPreviews.again}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleRateFlashcard(card.id, "hard")}
-                                className="px-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 dark:text-amber-200 flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
-                              >
-                                <span className="text-xs font-bold">2 · Hard</span>
-                                <span className="text-[11px] font-mono opacity-80">{intervalPreviews.hard}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleRateFlashcard(card.id, "good")}
-                                className="px-3 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 dark:border-emerald-700/50 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 dark:text-emerald-200 flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
-                              >
-                                <span className="text-xs font-bold">3 · Good</span>
-                                <span className="text-[11px] font-mono opacity-80">{intervalPreviews.good}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleRateFlashcard(card.id, "easy")}
-                                className="px-3 py-2.5 rounded-xl border border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-900 dark:border-cyan-700/50 dark:bg-cyan-950/50 dark:hover:bg-cyan-900/60 dark:text-cyan-200 flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
-                              >
-                                <span className="text-xs font-bold">4 · Easy</span>
-                                <span className="text-[11px] font-mono opacity-80">{intervalPreviews.easy}</span>
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex justify-center">
-                            <button
-                              type="button"
-                              onClick={() => setIsCardFlipped(true)}
-                              className="keep-white px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white !text-white shadow-md shadow-violet-500/20 dark:shadow-violet-950/40 inline-flex items-center gap-2 cursor-pointer"
-                            >
-                              <RotateCw className="w-3.5 h-3.5" />
-                              <span>Show Answer (Space)</span>
-                            </button>
-                          </div>
-                        )}
-
-                        {/* Navigation & Manual Mastery Fallback Controls */}
-                        <div className="flex items-center justify-between gap-3 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsCardFlipped(false);
-                              setCurrentFlashcardIndex(prev => Math.max(0, prev - 1));
-                            }}
-                            disabled={safeFlashcardIndex === 0}
-                            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 dark:border-transparent dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
-                          >
-                            Previous
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleToggleCardMastery(card.id)}
-                            className={`px-4 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
-                              card.mastered
-                                ? "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700/50"
-                                : "bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800 dark:border-slate-700 dark:text-slate-300"
-                            }`}
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>{card.mastered ? "Reset Mastered" : "Instant Master"}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsCardFlipped(false);
-                              setCurrentFlashcardIndex(prev => Math.min(displayedFlashcards.length - 1, prev + 1));
-                            }}
-                            disabled={safeFlashcardIndex >= displayedFlashcards.length - 1}
-                            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 dark:border-transparent dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
-                          >
-                            Next
-                          </button>
-                        </div>
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
-            </div>
+            <HubFlashcardsTab
+              loginStudyLinks={loginStudyLinks}
+              dueReadingLinksCount={dueReadingLinksCount}
+              onResetAllLinkAssignments={handleResetAllLinkAssignments}
+              onToggleLinkAssignment={handleToggleLinkAssignment}
+              onOpenReaderNote={(noteId) => setActiveReaderNoteId(noteId)}
+              onRateReadingLink={handleRateReadingLink}
+              isAddingFlashcard={isAddingFlashcard}
+              setIsAddingFlashcard={setIsAddingFlashcard}
+              newCardFront={newCardFront}
+              setNewCardFront={setNewCardFront}
+              newCardBack={newCardBack}
+              setNewCardBack={setNewCardBack}
+              onAddFlashcard={handleAddFlashcard}
+              totalFlashcards={totalFlashcards}
+              masteredFlashcards={masteredFlashcards}
+              dueFlashcardsCount={dueFlashcardsCount}
+              flashcardQueueMode={flashcardQueueMode}
+              setFlashcardQueueMode={setFlashcardQueueMode}
+              setCurrentFlashcardIndex={setCurrentFlashcardIndex}
+              isCardFlipped={isCardFlipped}
+              setIsCardFlipped={setIsCardFlipped}
+              onResetAllFlashcardsDue={handleResetAllFlashcardsDue}
+              displayedFlashcards={displayedFlashcards}
+              safeFlashcardIndex={safeFlashcardIndex}
+              activeFlashcard={activeFlashcard}
+              onRateFlashcard={handleRateFlashcard}
+              onDeleteFlashcard={handleDeleteFlashcard}
+              onToggleCardMastery={handleToggleCardMastery}
+            />
           )}
 
           {/* TAB 4: MASTERY STATS OVERVIEW */}
           {activeTab === "overview" && (
-            <div className="max-w-3xl mx-auto space-y-6">
-              
-              {/* Mastery Banner */}
-              <div className="p-6 rounded-2xl bg-gradient-to-r from-violet-50 via-white to-indigo-50 border border-violet-200 shadow-sm dark:from-violet-950/60 dark:via-[#181b33] dark:to-indigo-950/60 dark:border-violet-800/40 dark:shadow-xl flex items-center justify-between gap-4">
-                <div>
-                  <span className="text-xs uppercase tracking-wider font-semibold text-violet-700 dark:text-violet-400">
-                    Comprehensive Mastery Index
-                  </span>
-                  <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">
-                    {goal.name} Knowledge Hub
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 max-w-md">
-                    Calculated from diagnostic test scores, active recall cards mastered, and study note artifacts.
-                  </p>
-                </div>
-
-                <div className="text-center p-4 rounded-xl bg-white border border-violet-200 shadow-sm dark:shadow-none dark:bg-black/40 dark:border-white/10 min-w-[120px]">
-                  <span className="text-3xl font-black text-amber-600 dark:text-amber-400">{masteryScore}%</span>
-                  <span className="block text-[10px] text-slate-500 dark:text-slate-400 uppercase tracking-wider mt-0.5">
-                    Mastery Rating
-                  </span>
-                </div>
-              </div>
-
-              {/* Metric Breakdown Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-sm dark:shadow-none dark:bg-[#141727] dark:border-violet-900/30">
-                  <div className="flex items-center gap-2 text-violet-700 dark:text-violet-400 mb-2">
-                    <FileText className="w-5 h-5" />
-                    <span className="text-xs font-semibold uppercase">Study Notes</span>
-                  </div>
-                  <p className="text-2xl font-bold text-slate-900 dark:text-white">{currentHub.notes.length}</p>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block">Artifacts compiled</span>
-                </div>
-
-                <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-sm dark:shadow-none dark:bg-[#141727] dark:border-indigo-900/30">
-                  <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-400 mb-2">
-                    <Brain className="w-5 h-5" />
-                    <span className="text-xs font-semibold uppercase">Assessments</span>
-                  </div>
-                  <p className="text-2xl font-bold text-slate-900 dark:text-white">{currentHub.tests.length}</p>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block">Tests created</span>
-                </div>
-
-                <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-sm dark:shadow-none dark:bg-[#141727] dark:border-emerald-900/30">
-                  <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 mb-2">
-                    <Layers className="w-5 h-5" />
-                    <span className="text-xs font-semibold uppercase">Flashcards</span>
-                  </div>
-                  <p className="text-2xl font-bold text-slate-900 dark:text-white">{masteredFlashcards}/{totalFlashcards}</p>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block">
-                    Cards mastered{dueFlashcardsCount > 0 ? ` · ${dueFlashcardsCount} due` : " · All due done"}
-                  </span>
-                </div>
-              </div>
-
-              {/* Target Exam or Milestone Details */}
-              {(goal.targetExamTitle || goal.targetExamDate) && (
-                <div className="p-5 rounded-xl bg-amber-50/70 border border-amber-200 dark:bg-[#161a2f] dark:border-amber-900/40 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2.5 rounded-lg bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
-                      <Target className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <span className="text-xs font-bold text-amber-800 dark:text-amber-300">
-                        Target Certification Exam / Milestone
-                      </span>
-                      <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                        {goal.targetExamTitle || "Exam Assessment"}
-                      </h4>
-                      {goal.targetExamDate && (
-                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                          Scheduled Target Date: <span className="text-slate-900 dark:text-white font-medium">{goal.targetExamDate}</span>
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="text-right">
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase">Readiness</span>
-                    <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
-                      {masteryScore >= 75 ? "Exam Ready" : "In Training"}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* Chapters Progress Checklist */}
-              {goal.chapters && goal.chapters.length > 0 && (
-                <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-sm dark:shadow-none dark:bg-[#141727] dark:border-slate-800 space-y-3">
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    <BookOpen className="w-4 h-4 text-violet-700 dark:text-violet-400" />
-                    Syllabus Chapters ({goal.chapters.filter(c => c.completed).length}/{goal.chapters.length} Completed)
-                  </h4>
-                  <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {goal.chapters.map(ch => (
-                      <div key={ch.id} className="py-2.5 flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
-                          {ch.completed ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                          ) : (
-                            <div className="w-4 h-4 rounded-full border border-slate-400 dark:border-slate-600" />
-                          )}
-                          <span className={ch.completed ? "text-slate-400 line-through" : "text-slate-900 dark:text-white font-medium"}>
-                            {ch.title}
-                          </span>
-                        </div>
-                        <button
-                          onClick={() => {
-                            setActiveTab("notes");
-                            handleAIGenerateStudyNotes(ch.title);
-                          }}
-                          className="text-violet-700 hover:text-violet-900 dark:text-violet-400 dark:hover:text-violet-300 font-medium"
-                        >
-                          Generate Notes
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+            <HubOverviewTab
+              goal={goal}
+              currentHub={currentHub}
+              masteryScore={masteryScore}
+              masteredFlashcards={masteredFlashcards}
+              totalFlashcards={totalFlashcards}
+              dueFlashcardsCount={dueFlashcardsCount}
+              onGenerateNotesForChapter={(chapterTitle) => {
+                setActiveTab("notes");
+                handleAIGenerateStudyNotes(chapterTitle);
+              }}
+            />
           )}
 
         </div>
