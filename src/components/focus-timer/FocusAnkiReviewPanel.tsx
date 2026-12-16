@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import {
   BookOpen,
   Check,
@@ -12,25 +12,18 @@ import {
   formatReadingDueBadge,
   previewSrsIntervals
 } from "../../lib/spacedRepetition";
-import {
-  ReadingProgressNoteBar,
-  ReadingProgressTriggerButton
-} from "../ReadingProgressNoteBar";
 
 interface FocusAnkiReviewPanelProps {
   loginStudyLinks: StudyArtifactNote[];
   dueFlashcardsCount: number;
-  editingProgressNoteId: string | null;
-  setEditingProgressNoteId: (id: string | null) => void;
   onToggleLinkAssignment: (noteId: string) => void;
   onOpenReaderNote: (noteId: string) => void;
   onRateReadingLink: (noteId: string, rating: SrsRating) => void;
-  onSaveReadingProgress: (noteId: string, progressText: string) => void;
   onOpenHubFlashcards?: () => void;
   onOpenHubNotes?: () => void;
-  /** Render inside a dark-only container (like the Active Phase card) vs auto light/dark theme */
+  /** Render inside a dark-only container vs auto light/dark theme */
   tone?: "auto" | "dark";
-  /** Optional callback to mark the Review phase done and advance when inside Active Phase */
+  /** Optional callback to mark the Review phase done and advance */
   onCompleteReviewPhase?: () => void;
   isLastStep?: boolean;
 }
@@ -43,15 +36,16 @@ function formatDisplayLinkTitle(title: string): string {
   return title;
 }
 
+function isReadingDueCheck(note: StudyArtifactNote): boolean {
+  return formatReadingDueBadge(note).isDue;
+}
+
 export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
   loginStudyLinks,
   dueFlashcardsCount,
-  editingProgressNoteId,
-  setEditingProgressNoteId,
   onToggleLinkAssignment,
   onOpenReaderNote,
   onRateReadingLink,
-  onSaveReadingProgress,
   onOpenHubFlashcards,
   onOpenHubNotes,
   tone = "auto",
@@ -59,16 +53,50 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
   isLastStep = false
 }) => {
   const isDark = tone === "dark";
-  const pendingLinksCount = loginStudyLinks.filter(l => isReadingDueCheck(l)).length;
+  const [queueFilter, setQueueFilter] = useState<"all" | "due">("all");
+  const [expandedRatedIds, setExpandedRatedIds] = useState<Record<string, boolean>>({});
+
+  const { pendingLinksCount, reviewedLinksCount, firstDueId } = useMemo(() => {
+    let pending = 0;
+    let firstDue: string | null = null;
+    for (const item of loginStudyLinks) {
+      if (isReadingDueCheck(item)) {
+        pending += 1;
+        if (!firstDue) firstDue = item.id;
+      }
+    }
+    return {
+      pendingLinksCount: pending,
+      reviewedLinksCount: loginStudyLinks.length - pending,
+      firstDueId: firstDue
+    };
+  }, [loginStudyLinks]);
+
+  const effectiveFilter =
+    queueFilter === "due" && (pendingLinksCount === 0 || reviewedLinksCount === 0)
+      ? "all"
+      : queueFilter;
+
+  const visibleLinks = useMemo(() => {
+    if (effectiveFilter === "due") {
+      return loginStudyLinks.filter(item => isReadingDueCheck(item));
+    }
+    return loginStudyLinks;
+  }, [loginStudyLinks, effectiveFilter]);
+
+  const reviewedPct =
+    loginStudyLinks.length > 0
+      ? Math.round((reviewedLinksCount / loginStudyLinks.length) * 100)
+      : 0;
 
   return (
     <div className="space-y-2.5">
       {dueFlashcardsCount > 0 && onOpenHubFlashcards && (
         <div
-          className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 ${
+          className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-3 ${
             isDark
               ? "bg-emerald-950/35 border-emerald-500/35 text-emerald-100"
-              : "bg-emerald-50 border-emerald-200 text-emerald-950 dark:bg-emerald-950/30 dark:border-emerald-500/30 dark:text-emerald-100"
+              : "bg-emerald-50/85 border-emerald-200/90 text-emerald-950 dark:bg-emerald-950/30 dark:border-emerald-500/30 dark:text-emerald-100"
           }`}
         >
           <div className="flex items-center gap-2 min-w-0 text-xs">
@@ -84,230 +112,323 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
           <button
             type="button"
             onClick={onOpenHubFlashcards}
-            className="keep-white px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 !text-white text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="keep-white px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 !text-white text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
           >
-            Review Flashcards ↗
+            Review Cards ↗
           </button>
         </div>
       )}
 
       {loginStudyLinks.length > 0 ? (
-        <div
-          className={`rounded-xl border divide-y overflow-hidden ${
-            isDark
-              ? "bg-slate-950/55 border-white/12 divide-white/10"
-              : "bg-white border-slate-200/90 divide-slate-100 dark:bg-slate-900/50 dark:border-white/10 dark:divide-white/10"
-          }`}
-        >
-          {loginStudyLinks.map((linkNote, index) => {
-            const dueBadge = formatReadingDueBadge(linkNote);
-            const previews = previewSrsIntervals(linkNote, "reading");
-            const displayTitle = formatDisplayLinkTitle(linkNote.title);
-            const isUpNext = index === 0 && dueBadge.isDue;
-            return (
+        <div className="space-y-2">
+          {/* Progress & Queue Filter Bar */}
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <div className="flex items-center gap-2 min-w-0">
               <div
-                key={linkNote.id}
-                className={`px-3 py-2.5 space-y-2 transition-colors ${
-                  !dueBadge.isDue
+                className={`w-16 h-1.5 rounded-full overflow-hidden shrink-0 ${
+                  isDark ? "bg-white/10" : "bg-slate-200 dark:bg-white/10"
+                }`}
+                aria-hidden="true"
+              >
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                  style={{ width: `${reviewedPct}%` }}
+                />
+              </div>
+              <span
+                className={`text-[11px] font-medium tabular-nums truncate ${
+                  pendingLinksCount === 0
                     ? isDark
-                      ? "bg-emerald-950/20"
-                      : "bg-emerald-50/40 dark:bg-emerald-950/15"
-                    : isUpNext
-                    ? isDark
-                      ? "bg-cyan-500/[0.08] hover:bg-cyan-500/[0.12]"
-                      : "bg-cyan-50/55 hover:bg-cyan-50/85 dark:bg-cyan-500/[0.08] dark:hover:bg-cyan-500/[0.12]"
+                      ? "text-emerald-300"
+                      : "text-emerald-700 dark:text-emerald-400"
                     : isDark
-                    ? "hover:bg-white/[0.03]"
-                    : "hover:bg-slate-50/80 dark:hover:bg-white/[0.03]"
+                    ? "text-slate-300"
+                    : "text-slate-600 dark:text-slate-300"
                 }`}
               >
-                {/* Row 1: Checkbox + Title + Unboxed Status + Action */}
-                <div className="flex items-center justify-between gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onToggleLinkAssignment(linkNote.id)}
-                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
-                    title={`${linkNote.title} — ${!dueBadge.isDue ? "Click to queue for reading now" : "Mark read (Good)"}`}
-                  >
-                    <span
-                      className={`w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 border transition-colors ${
-                        !dueBadge.isDue
-                          ? "keep-white bg-emerald-600 border-emerald-600 text-white !text-white dark:bg-emerald-500 dark:border-emerald-500"
-                          : isDark
-                          ? "border-slate-500 group-hover:border-cyan-400"
-                          : "border-slate-300 group-hover:border-cyan-600 dark:border-slate-500 dark:group-hover:border-cyan-400"
-                      }`}
-                    >
-                      {!dueBadge.isDue && <Check className="w-3 h-3" />}
-                    </span>
+                {pendingLinksCount === 0
+                  ? `All ${loginStudyLinks.length} readings caught up`
+                  : `${reviewedLinksCount}/${loginStudyLinks.length} reviewed`}
+              </span>
+            </div>
 
-                    <div className="flex items-baseline gap-1.5 min-w-0 flex-1">
-                      <span
-                        className={`text-[12.5px] font-medium truncate ${
-                          !dueBadge.isDue
-                            ? "line-through text-slate-400 dark:text-slate-500"
-                            : isDark
-                            ? "text-slate-100"
-                            : "text-slate-900 dark:text-slate-100"
-                        }`}
-                      >
-                        {displayTitle}
-                      </span>
-                      {isUpNext && (
-                        <>
-                          <span
-                            className={isDark ? "text-slate-600 shrink-0" : "text-slate-300 dark:text-slate-600 shrink-0"}
-                            aria-hidden="true"
-                          >
-                            ·
-                          </span>
-                          <span
-                            className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                              isDark ? "text-cyan-300" : "text-cyan-700 dark:text-cyan-300"
-                            }`}
-                          >
-                            Up next
-                          </span>
-                        </>
-                      )}
-                      <span
-                        className={isDark ? "text-slate-600 shrink-0" : "text-slate-300 dark:text-slate-600 shrink-0"}
-                        aria-hidden="true"
-                      >
-                        ·
-                      </span>
-                      <span
-                        className={`text-[11px] font-medium whitespace-nowrap shrink-0 tabular-nums ${
-                          !dueBadge.isDue
-                            ? isDark
-                              ? "text-emerald-300"
-                              : "text-emerald-700 dark:text-emerald-400"
-                            : isDark
-                            ? "text-amber-300"
-                            : "text-amber-700 dark:text-amber-300"
-                        }`}
-                      >
-                        {dueBadge.label}
-                      </span>
-                    </div>
-                  </button>
+            {reviewedLinksCount > 0 && pendingLinksCount > 0 && (
+              <div
+                className={`inline-flex items-center rounded-lg border p-0.5 shrink-0 ${
+                  isDark
+                    ? "bg-white/[0.04] border-white/12"
+                    : "bg-slate-100/80 border-slate-200 dark:bg-white/[0.04] dark:border-white/10"
+                }`}
+                role="tablist"
+                aria-label="Filter reading queue"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveFilter === "all"}
+                  onClick={() => setQueueFilter("all")}
+                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
+                    effectiveFilter === "all"
+                      ? isDark
+                        ? "bg-white/15 text-white"
+                        : "bg-white text-slate-900 shadow-2xs dark:bg-white/15 dark:text-white"
+                      : isDark
+                      ? "text-slate-400 hover:text-slate-200"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  }`}
+                >
+                  All ({loginStudyLinks.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveFilter === "due"}
+                  onClick={() => setQueueFilter("due")}
+                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
+                    effectiveFilter === "due"
+                      ? isDark
+                        ? "bg-white/15 text-white"
+                        : "bg-white text-slate-900 shadow-2xs dark:bg-white/15 dark:text-white"
+                      : isDark
+                      ? "text-slate-400 hover:text-slate-200"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  }`}
+                >
+                  Due ({pendingLinksCount})
+                </button>
+              </div>
+            )}
+          </div>
 
-                  {linkNote.category === "reading_passage" ? (
+          <div
+            className={`rounded-xl border divide-y overflow-hidden max-h-[340px] overflow-y-auto custom-scrollbar ${
+              isDark
+                ? "bg-slate-950/55 border-white/12 divide-white/10"
+                : "bg-white border-slate-200/90 divide-slate-100 dark:bg-slate-900/50 dark:border-white/10 dark:divide-white/10"
+            }`}
+          >
+            {visibleLinks.map(linkNote => {
+              const dueBadge = formatReadingDueBadge(linkNote);
+              const previews = previewSrsIntervals(linkNote, "reading");
+              const displayTitle = formatDisplayLinkTitle(linkNote.title);
+              const isUpNext = dueBadge.isDue && linkNote.id === firstDueId;
+              const isRatedExpanded = dueBadge.isDue || Boolean(expandedRatedIds[linkNote.id]);
+
+              return (
+                <div
+                  key={linkNote.id}
+                  className={`px-3 py-2.5 space-y-2 transition-colors ${
+                    !dueBadge.isDue
+                      ? isDark
+                        ? "bg-emerald-950/20 hover:bg-emerald-950/30"
+                        : "bg-emerald-50/35 hover:bg-emerald-50/60 dark:bg-emerald-950/15 dark:hover:bg-emerald-950/25"
+                      : isUpNext
+                      ? isDark
+                        ? "bg-cyan-500/[0.08] hover:bg-cyan-500/[0.12]"
+                        : "bg-cyan-50/65 hover:bg-cyan-50/90 dark:bg-cyan-500/[0.08] dark:hover:bg-cyan-500/[0.12]"
+                      : isDark
+                      ? "hover:bg-white/[0.03]"
+                      : "hover:bg-slate-50/80 dark:hover:bg-white/[0.03]"
+                  }`}
+                >
+                  {/* Row 1: Checkbox + Title + Unboxed Status + Action */}
+                  <div className="flex items-center justify-between gap-2.5">
                     <button
                       type="button"
-                      onClick={() => onOpenReaderNote(linkNote.id)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        !dueBadge.isDue
-                          ? isDark
-                            ? "bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 font-medium"
-                            : "bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:border-white/12 dark:text-slate-200 font-medium"
-                          : "keep-white bg-cyan-600 hover:bg-cyan-700 dark:hover:bg-cyan-500 text-white !text-white font-semibold"
-                      }`}
+                      onClick={() => onToggleLinkAssignment(linkNote.id)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 rounded"
+                      title={`${linkNote.title} — ${!dueBadge.isDue ? "Click to queue for reading now" : "Mark read (Good)"}`}
                     >
-                      <BookOpen className="w-3 h-3 shrink-0" />
-                      <span>{!dueBadge.isDue ? "Re-read" : "Read Passage"}</span>
-                    </button>
-                  ) : (
-                    <a
-                      href={linkNote.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap shrink-0 transition-colors ${
-                        !dueBadge.isDue
-                          ? isDark
-                            ? "bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 font-medium"
-                            : "bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:border-white/12 dark:text-slate-200 font-medium"
-                          : "keep-white bg-cyan-600 hover:bg-cyan-700 dark:hover:bg-cyan-500 text-white !text-white font-semibold"
-                      }`}
-                    >
-                      <span>{!dueBadge.isDue ? "Review" : linkNote.linkSubtype === "website_reading" ? "Go read" : "Go study"}</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </a>
-                  )}
-                </div>
-
-                {/* Row 2: Optional Bookmark Where Left Off */}
-                {(linkNote.readingProgressNote || editingProgressNoteId === linkNote.id) && (
-                  <ReadingProgressNoteBar
-                    noteId={linkNote.id}
-                    progressNote={linkNote.readingProgressNote}
-                    updatedAt={linkNote.readingProgressUpdatedAt}
-                    itemTitle={linkNote.title}
-                    onSaveProgress={onSaveReadingProgress}
-                    isEditing={editingProgressNoteId === linkNote.id}
-                    onStartEdit={() => setEditingProgressNoteId(linkNote.id)}
-                    onCloseEdit={() => setEditingProgressNoteId(null)}
-                    tone={tone}
-                    className="ml-6"
-                  />
-                )}
-
-                {/* Row 3: Unified Segmented SRS Recall Bar + Quiet Bookmark Trigger */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
-                  <div
-                    className={`inline-flex items-center rounded-lg border overflow-hidden divide-x ${
-                      isDark
-                        ? "border-white/12 bg-white/[0.03] divide-white/12"
-                        : "border-slate-200 bg-slate-50/70 divide-slate-200 dark:border-white/10 dark:bg-white/[0.03] dark:divide-white/10"
-                    }`}
-                    role="group"
-                    aria-label={`Rate recall for ${displayTitle}`}
-                  >
-                    {(
-                      [
-                        {
-                          key: "again",
-                          label: "Again",
-                          cls: isDark
-                            ? "text-rose-300 hover:bg-rose-500/20 hover:text-rose-200"
-                            : "text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-500/20"
-                        },
-                        {
-                          key: "hard",
-                          label: "Hard",
-                          cls: isDark
-                            ? "text-amber-300 hover:bg-amber-500/20 hover:text-amber-200"
-                            : "text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-500/20"
-                        },
-                        {
-                          key: "good",
-                          label: "Good",
-                          cls: isDark
-                            ? "text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200"
-                            : "text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
-                        },
-                        {
-                          key: "easy",
-                          label: "Easy",
-                          cls: isDark
-                            ? "text-cyan-300 hover:bg-cyan-500/20 hover:text-cyan-200"
-                            : "text-cyan-700 hover:bg-cyan-50 dark:text-cyan-300 dark:hover:bg-cyan-500/20"
-                        }
-                      ] as const
-                    ).map(btn => (
-                      <button
-                        key={btn.key}
-                        type="button"
-                        onClick={() => onRateReadingLink(linkNote.id, btn.key)}
-                        className={`px-2 py-1 text-[10px] font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${btn.cls}`}
+                      <span
+                        className={`w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 border transition-colors ${
+                          !dueBadge.isDue
+                            ? "keep-white bg-emerald-600 border-emerald-600 text-white !text-white dark:bg-emerald-500 dark:border-emerald-500"
+                            : isUpNext
+                            ? "border-cyan-600 dark:border-cyan-400 group-hover:bg-cyan-500/15"
+                            : isDark
+                            ? "border-slate-500 group-hover:border-cyan-400"
+                            : "border-slate-300 group-hover:border-cyan-600 dark:border-slate-500 dark:group-hover:border-cyan-400"
+                        }`}
                       >
-                        <span>{btn.label}</span>
-                        <span className="opacity-70 font-mono text-[9.5px] tabular-nums">{previews[btn.key]}</span>
-                      </button>
-                    ))}
+                        {!dueBadge.isDue && <Check className="w-3 h-3" />}
+                      </span>
+
+                      <div className="flex items-baseline gap-1.5 min-w-0 flex-1">
+                        <span
+                          className={`text-[12.5px] font-medium truncate ${
+                            !dueBadge.isDue
+                              ? "line-through text-slate-400 dark:text-slate-500"
+                              : isDark
+                              ? "text-slate-100"
+                              : "text-slate-900 dark:text-slate-100"
+                          }`}
+                        >
+                          {displayTitle}
+                        </span>
+                        {isUpNext && (
+                          <>
+                            <span
+                              className={isDark ? "text-slate-600 shrink-0" : "text-slate-300 dark:text-slate-600 shrink-0"}
+                              aria-hidden="true"
+                            >
+                              ·
+                            </span>
+                            <span
+                              className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                                isDark ? "text-cyan-300" : "text-cyan-700 dark:text-cyan-300"
+                              }`}
+                            >
+                              Up next
+                            </span>
+                          </>
+                        )}
+                        <span
+                          className={isDark ? "text-slate-600 shrink-0" : "text-slate-300 dark:text-slate-600 shrink-0"}
+                          aria-hidden="true"
+                        >
+                          ·
+                        </span>
+                        <span
+                          className={`text-[11px] font-medium whitespace-nowrap shrink-0 tabular-nums ${
+                            !dueBadge.isDue
+                              ? isDark
+                                ? "text-emerald-300"
+                                : "text-emerald-700 dark:text-emerald-400"
+                              : isDark
+                              ? "text-amber-300"
+                              : "text-amber-700 dark:text-amber-300"
+                          }`}
+                        >
+                          {dueBadge.label}
+                        </span>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!dueBadge.isDue && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedRatedIds(prev => ({
+                              ...prev,
+                              [linkNote.id]: !prev[linkNote.id]
+                            }))
+                          }
+                          className={`px-2 py-1 rounded-md text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            isDark
+                              ? "text-slate-400 hover:text-slate-200 hover:bg-white/10"
+                              : "text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-white/10"
+                          }`}
+                          title={isRatedExpanded ? "Hide SRS rating controls" : "Change SRS interval or bookmark spot"}
+                        >
+                          {isRatedExpanded ? "Less" : "Rate"}
+                        </button>
+                      )}
+
+                      {linkNote.category === "reading_passage" ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenReaderNote(linkNote.id)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 ${
+                            isUpNext
+                              ? "keep-white bg-cyan-600 hover:bg-cyan-700 dark:hover:bg-cyan-500 text-white !text-white font-semibold"
+                              : dueBadge.isDue
+                              ? isDark
+                                ? "bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-400/35 text-cyan-200 font-semibold"
+                                : "bg-cyan-50/70 hover:bg-cyan-100 border border-cyan-600/30 text-cyan-800 dark:bg-cyan-500/10 dark:hover:bg-cyan-500/20 dark:border-cyan-400/35 dark:text-cyan-200 font-semibold"
+                              : isDark
+                              ? "bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 font-medium"
+                              : "bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:border-white/12 dark:text-slate-200 font-medium"
+                          }`}
+                        >
+                          <BookOpen className="w-3 h-3 shrink-0" />
+                          <span>{!dueBadge.isDue ? "Re-read" : "Read Passage"}</span>
+                        </button>
+                      ) : (
+                        <a
+                          href={linkNote.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 ${
+                            isUpNext
+                              ? "keep-white bg-cyan-600 hover:bg-cyan-700 dark:hover:bg-cyan-500 text-white !text-white font-semibold"
+                              : dueBadge.isDue
+                              ? isDark
+                                ? "bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-400/35 text-cyan-200 font-semibold"
+                                : "bg-cyan-50/70 hover:bg-cyan-100 border border-cyan-600/30 text-cyan-800 dark:bg-cyan-500/10 dark:hover:bg-cyan-500/20 dark:border-cyan-400/35 dark:text-cyan-200 font-semibold"
+                              : isDark
+                              ? "bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 font-medium"
+                              : "bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:border-white/12 dark:text-slate-200 font-medium"
+                          }`}
+                        >
+                          <span>{!dueBadge.isDue ? "Review" : linkNote.linkSubtype === "website_reading" ? "Go read" : "Go study"}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </a>
+                      )}
+                    </div>
                   </div>
 
-                  {!linkNote.readingProgressNote && editingProgressNoteId !== linkNote.id && (
-                    <ReadingProgressTriggerButton
-                      hasNote={false}
-                      onClick={() => setEditingProgressNoteId(linkNote.id)}
-                      tone={tone}
-                    />
+                  {/* Row 2: Unified Segmented SRS Recall Bar */}
+                  {isRatedExpanded && (
+                    <div className="flex flex-wrap items-center gap-2 pl-6">
+                      <div
+                        className={`inline-flex items-center rounded-lg border overflow-hidden divide-x ${
+                          isDark
+                            ? "border-white/12 bg-white/[0.03] divide-white/12"
+                            : "border-slate-200 bg-slate-50/70 divide-slate-200 dark:border-white/10 dark:bg-white/[0.03] dark:divide-white/10"
+                        }`}
+                        role="group"
+                        aria-label={`Rate recall for ${displayTitle}`}
+                      >
+                        {(
+                          [
+                            {
+                              key: "again",
+                              label: "Again",
+                              cls: isDark
+                                ? "text-rose-300 hover:bg-rose-500/20 hover:text-rose-200"
+                                : "text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-500/20"
+                            },
+                            {
+                              key: "hard",
+                              label: "Hard",
+                              cls: isDark
+                                ? "text-amber-300 hover:bg-amber-500/20 hover:text-amber-200"
+                                : "text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-500/20"
+                            },
+                            {
+                              key: "good",
+                              label: "Good",
+                              cls: isDark
+                                ? "text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200"
+                                : "text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+                            },
+                            {
+                              key: "easy",
+                              label: "Easy",
+                              cls: isDark
+                                ? "text-cyan-300 hover:bg-cyan-500/20 hover:text-cyan-200"
+                                : "text-cyan-700 hover:bg-cyan-50 dark:text-cyan-300 dark:hover:bg-cyan-500/20"
+                            }
+                          ] as const
+                        ).map(btn => (
+                          <button
+                            key={btn.key}
+                            type="button"
+                            onClick={() => onRateReadingLink(linkNote.id, btn.key)}
+                            className={`px-2 py-1 text-[10px] font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${btn.cls}`}
+                          >
+                            <span>{btn.label}</span>
+                            <span className="opacity-70 font-mono text-[9.5px] tabular-nums">{previews[btn.key]}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       ) : (
         dueFlashcardsCount === 0 && (
@@ -350,7 +471,7 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
           <button
             type="button"
             onClick={onCompleteReviewPhase}
-            className="keep-white px-3 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 !text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
+            className="keep-white px-3 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 !text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
           >
             {isLastStep ? "Finish Session ✓" : "Done Reviewing & Next Phase →"}
           </button>
@@ -359,7 +480,3 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
     </div>
   );
 };
-
-function isReadingDueCheck(note: StudyArtifactNote): boolean {
-  return formatReadingDueBadge(note).isDue;
-}

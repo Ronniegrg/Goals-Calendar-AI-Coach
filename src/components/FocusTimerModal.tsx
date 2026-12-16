@@ -776,14 +776,13 @@ export default function FocusTimerModal({
   const [knowledgeHubInitialNoteId, setKnowledgeHubInitialNoteId] = useState<string | null>(null);
   const [knowledgeHubInitialTestId, setKnowledgeHubInitialTestId] = useState<string | null>(null);
   const [showAnkiQueue, setShowAnkiQueue] = useState(false);
+  const ankiQueueCardRef = useRef<HTMLDivElement>(null);
   const [activeReaderNoteId, setActiveReaderNoteId] = useState<string | null>(null);
-  const [editingReadingProgressNoteId, setEditingReadingProgressNoteId] = useState<string | null>(null);
   const [isGeneratingPassageTest, setIsGeneratingPassageTest] = useState(false);
   const [liveReaderQuizError, setLiveReaderQuizError] = useState<string | null>(null);
 
-  // Embedded Self Test & Review Queue Panel State
+  // Embedded Self Test Panel State
   const [showSelfTestPanel, setShowSelfTestPanel] = useState(false);
-  const [showReviewQueuePanel, setShowReviewQueuePanel] = useState(false);
   const [activeSelfTest, setActiveSelfTest] = useState<KnowledgeTestArtifact | null>(null);
   const [selfTestAnswers, setSelfTestAnswers] = useState<Record<string, number>>({});
   const [selfTestMultiAnswers, setSelfTestMultiAnswers] = useState<Record<string, number[]>>({});
@@ -2972,17 +2971,14 @@ export default function FocusTimerModal({
 
     if (isSelfTestStep) {
       setShowSelfTestPanel(true);
-      setShowReviewQueuePanel(false);
       handleLoadOrGenerateSelfTest(false);
     } else if (isReviewStepNow) {
       setShowSelfTestPanel(false);
-      setShowReviewQueuePanel(true);
       if (loginStudyLinks.length > 0 || dueFlashcardsCount > 0) {
         setShowAnkiQueue(true);
       }
     } else {
       setShowSelfTestPanel(false);
-      setShowReviewQueuePanel(false);
     }
   }, [currentSessionId, activeStepInfo?.id, activeStepInfo?.index, activeStepInfo?.stepType, activeStepInfo?.title]);
 
@@ -4846,36 +4842,48 @@ export default function FocusTimerModal({
           </div>
         )}
 
-        {/* Study & Review Assignment Links + Anki Flashcards Banner (Collapsible) */}
-        {(loginStudyLinks.length > 0 || dueFlashcardsCount > 0) && (() => {
+        {/* Study & Review Assignment Links + Anki Flashcards Queue (Unified Single Panel) */}
+        {(loginStudyLinks.length > 0 ||
+          dueFlashcardsCount > 0 ||
+          Boolean(activeStepInfo && !isKnowledgeTesterStep(activeStepInfo) && isReviewStep(activeStepInfo))) && (() => {
           const pendingLinksCount = loginStudyLinks.filter(l => isReadingLinkDue(l)).length;
+          const totalDueCount = pendingLinksCount + dueFlashcardsCount;
           const reviewPhaseStep = subStepsWithOffsets.find(s => isReviewStep(s));
-          const isCurrentlyOnReviewPhase = Boolean(activeStepInfo && isReviewStep(activeStepInfo));
+          const isCurrentlyOnReviewPhase = Boolean(
+            activeStepInfo && !isKnowledgeTesterStep(activeStepInfo) && isReviewStep(activeStepInfo)
+          );
           return (
-            <div className="mb-3 rounded-2xl bg-white dark:bg-[#131726] border border-slate-200 dark:border-white/10 shadow-xs dark:shadow-none overflow-hidden transition-colors">
+            <div
+              ref={ankiQueueCardRef}
+              className={`mb-3 rounded-2xl bg-white dark:bg-[#131726] border shadow-xs dark:shadow-none overflow-hidden transition-colors ${
+                isCurrentlyOnReviewPhase
+                  ? "border-cyan-300 dark:border-cyan-500/45"
+                  : "border-slate-200 dark:border-white/10"
+              }`}
+            >
               <div className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
                 <button
                   type="button"
                   onClick={() => setShowAnkiQueue(prev => !prev)}
                   aria-expanded={showAnkiQueue}
-                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer group"
+                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 rounded"
                 >
                   <Link2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
                   <div className="flex items-baseline gap-1.5 min-w-0">
                     <span className="text-[13px] font-semibold text-slate-900 dark:text-white truncate">
                       Anki Study &amp; Reading Queue
                     </span>
-                    {loginStudyLinks.length > 0 && (
+                    {(loginStudyLinks.length > 0 || dueFlashcardsCount > 0) && (
                       <>
                         <span className="text-slate-300 dark:text-slate-600 shrink-0" aria-hidden="true">·</span>
                         <span
                           className={`text-xs font-medium whitespace-nowrap shrink-0 tabular-nums ${
-                            pendingLinksCount > 0
+                            totalDueCount > 0
                               ? "text-amber-700 dark:text-amber-300"
                               : "text-emerald-700 dark:text-emerald-400"
                           }`}
                         >
-                          {pendingLinksCount > 0 ? `${pendingLinksCount} due` : "All caught up"}
+                          {totalDueCount > 0 ? `${totalDueCount} due` : "All caught up"}
                         </span>
                       </>
                     )}
@@ -4891,7 +4899,7 @@ export default function FocusTimerModal({
                 </button>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {dueFlashcardsCount > 0 && activeGoal && (
+                  {!showAnkiQueue && dueFlashcardsCount > 0 && activeGoal && (
                     <button
                       type="button"
                       onClick={() => {
@@ -4909,7 +4917,7 @@ export default function FocusTimerModal({
                       type="button"
                       onClick={() => {
                         handleJumpToSubStep(reviewPhaseStep.index);
-                        setShowReviewQueuePanel(true);
+                        setShowAnkiQueue(true);
                       }}
                       className="text-xs font-medium text-cyan-700 hover:text-cyan-900 dark:text-cyan-300 dark:hover:text-cyan-100 whitespace-nowrap cursor-pointer"
                       title={`Jump to "${reviewPhaseStep.title}"`}
@@ -4944,18 +4952,40 @@ export default function FocusTimerModal({
                 </div>
               </div>
 
-              {showAnkiQueue && loginStudyLinks.length > 0 && (
+              {showAnkiQueue && (
                 <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-100 dark:border-white/10 animate-fade-in">
                   <FocusAnkiReviewPanel
                     loginStudyLinks={loginStudyLinks}
-                    dueFlashcardsCount={0}
-                    editingProgressNoteId={editingReadingProgressNoteId}
-                    setEditingProgressNoteId={setEditingReadingProgressNoteId}
+                    dueFlashcardsCount={dueFlashcardsCount}
                     onToggleLinkAssignment={handleToggleLiveLinkAssignment}
                     onOpenReaderNote={(noteId) => setActiveReaderNoteId(noteId)}
                     onRateReadingLink={handleRateLiveReadingLink}
-                    onSaveReadingProgress={handleSaveLiveReadingProgress}
+                    onOpenHubFlashcards={
+                      activeGoal
+                        ? () => {
+                            setKnowledgeHubInitialTab("flashcards");
+                            setShowKnowledgeHubModal(true);
+                          }
+                        : undefined
+                    }
+                    onOpenHubNotes={
+                      activeGoal
+                        ? () => {
+                            setKnowledgeHubInitialTab("notes");
+                            setShowKnowledgeHubModal(true);
+                          }
+                        : undefined
+                    }
                     tone="auto"
+                    onCompleteReviewPhase={
+                      isCurrentlyOnReviewPhase
+                        ? () => {
+                            setShowAnkiQueue(false);
+                            handleCompleteCurrentSubStep();
+                          }
+                        : undefined
+                    }
+                    isLastStep={activeStepInfo?.isLastStep}
                   />
                 </div>
               )}
@@ -6352,20 +6382,25 @@ export default function FocusTimerModal({
                         <>
                           <button
                             type="button"
-                            onClick={() => setShowReviewQueuePanel(prev => !prev)}
-                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                              showReviewQueuePanel
-                                ? "keep-white bg-cyan-600 text-white !text-white border-cyan-600"
-                                : "bg-cyan-100 dark:bg-cyan-600/30 hover:bg-cyan-600 border-cyan-300 dark:border-cyan-400/50 text-cyan-900 dark:text-cyan-100 hover:text-white"
-                            }`}
+                            onClick={() => {
+                              setShowAnkiQueue(true);
+                              window.setTimeout(() => {
+                                ankiQueueCardRef.current?.scrollIntoView({
+                                  behavior: "smooth",
+                                  block: "nearest"
+                                });
+                              }, 20);
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap bg-cyan-100 dark:bg-cyan-600/30 hover:bg-cyan-600 border-cyan-300 dark:border-cyan-400/50 text-cyan-900 dark:text-cyan-100 hover:text-white"
+                            title="Open and jump to the Anki Study & Reading Queue above"
                           >
                             <Link2 className="w-3.5 h-3.5 shrink-0" />
                             <span>
-                              {showReviewQueuePanel
-                                ? "Hide Queue"
+                              {showAnkiQueue
+                                ? "View Queue ↑"
                                 : pendingAnkiTotalCount > 0
-                                ? `Anki Queue (${pendingAnkiTotalCount})`
-                                : "Anki Queue"}
+                                ? `Open Queue (${pendingAnkiTotalCount}) ↑`
+                                : "Open Queue ↑"}
                             </span>
                           </button>
                           {activeGoal && dueFlashcardsCount > 0 && (
@@ -6470,44 +6505,6 @@ export default function FocusTimerModal({
                       <span className="text-[9px] text-amber-700 dark:text-amber-300 underline font-bold shrink-0">Edit</span>
                     </div>
                   ) : null}
-
-                  {/* Embedded Anki Study & Reading Queue inside Review Phase */}
-                  {isReviewPhase && showReviewQueuePanel && (
-                    <div className="pt-2 border-t border-cyan-500/25 animate-fade-in">
-                      <FocusAnkiReviewPanel
-                        loginStudyLinks={loginStudyLinks}
-                        dueFlashcardsCount={dueFlashcardsCount}
-                        editingProgressNoteId={editingReadingProgressNoteId}
-                        setEditingProgressNoteId={setEditingReadingProgressNoteId}
-                        onToggleLinkAssignment={handleToggleLiveLinkAssignment}
-                        onOpenReaderNote={(noteId) => setActiveReaderNoteId(noteId)}
-                        onRateReadingLink={handleRateLiveReadingLink}
-                        onSaveReadingProgress={handleSaveLiveReadingProgress}
-                        onOpenHubFlashcards={
-                          activeGoal
-                            ? () => {
-                                setKnowledgeHubInitialTab("flashcards");
-                                setShowKnowledgeHubModal(true);
-                              }
-                            : undefined
-                        }
-                        onOpenHubNotes={
-                          activeGoal
-                            ? () => {
-                                setKnowledgeHubInitialTab("notes");
-                                setShowKnowledgeHubModal(true);
-                              }
-                            : undefined
-                        }
-                        tone="dark"
-                        onCompleteReviewPhase={() => {
-                          setShowReviewQueuePanel(false);
-                          handleCompleteCurrentSubStep();
-                        }}
-                        isLastStep={activeStepInfo.isLastStep}
-                      />
-                    </div>
-                  )}
 
                   {/* Embedded Self Test Step Runner (Login Link Review + Material MCQs) */}
                   {isSelfTestPhase && showSelfTestPanel && (
