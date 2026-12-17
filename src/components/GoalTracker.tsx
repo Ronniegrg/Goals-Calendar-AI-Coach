@@ -5160,6 +5160,7 @@ export default function GoalTracker({
       {knowledgeHubGoal && (
         <GoalKnowledgeHubModal
           goal={knowledgeHubGoal}
+          allGoals={goals}
           isOpen={Boolean(knowledgeHubGoal)}
           initialTab={knowledgeHubInitialTab}
           onClose={() => {
@@ -5169,8 +5170,9 @@ export default function GoalTracker({
           onUpdateKnowledgeHub={(goalId, updatedHub) => {
             if (onUpdateGoalKnowledgeHub) {
               onUpdateGoalKnowledgeHub(goalId, updatedHub);
+            } else {
+              onEditGoal(goalId, { knowledgeHub: updatedHub });
             }
-            onEditGoal(goalId, { knowledgeHub: updatedHub });
             setKnowledgeHubGoal(prev => prev && prev.id === goalId ? { ...prev, knowledgeHub: updatedHub } : prev);
           }}
         />

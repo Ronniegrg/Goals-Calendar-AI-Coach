@@ -451,11 +451,18 @@ export function getSavedProgress(goalId?: string, eventId?: string, title?: stri
     const raw = localStorage.getItem(PROGRESS_MAP_KEY);
     if (!raw) return null;
     const map: Record<string, SavedSessionProgress> = JSON.parse(raw);
+    const matchesGoal = (entry?: SavedSessionProgress | null): entry is SavedSessionProgress => {
+      if (!entry) return false;
+      if (goalId && entry.goalId && entry.goalId !== goalId) return false;
+      return true;
+    };
     const key = getProgressKey(goalId, eventId, title);
-    if (map[key]) return map[key];
-    if (goalId && map[`goal_${goalId}`]) return map[`goal_${goalId}`];
-    if (eventId && map[`evt_${eventId}`]) return map[`evt_${eventId}`];
-    if (title && map[`title_${title.trim().toLowerCase()}`]) return map[`title_${title.trim().toLowerCase()}`];
+    if (matchesGoal(map[key])) return map[key];
+    if (goalId && matchesGoal(map[`goal_${goalId}`])) return map[`goal_${goalId}`];
+    if (eventId && matchesGoal(map[`evt_${eventId}`])) return map[`evt_${eventId}`];
+    if (title && matchesGoal(map[`title_${title.trim().toLowerCase()}`])) {
+      return map[`title_${title.trim().toLowerCase()}`];
+    }
     return null;
   } catch {
     return null;
@@ -980,7 +987,12 @@ export default function FocusTimerModal({
 
   const activeGoal = useMemo(() => {
     if (!goals || goals.length === 0 || !timerState) return null;
-    return goals.find(g => g.id === timerState.goalId || g.name.toLowerCase() === timerState.title.toLowerCase());
+    if (timerState.goalId) {
+      const byId = goals.find(g => g.id === timerState.goalId);
+      if (byId) return byId;
+    }
+    const normTitle = timerState.title.trim().toLowerCase();
+    return goals.find(g => g.name.trim().toLowerCase() === normTitle) || null;
   }, [goals, timerState?.goalId, timerState?.title]);
 
   // Keep open/paused timer subSteps synchronized with latest activeGoal step carryover notes
@@ -1236,12 +1248,28 @@ export default function FocusTimerModal({
 
     const isUnattemptedTest = (t: KnowledgeTestArtifact) =>
       !t.attemptsCount && typeof t.lastScore !== "number" && !t.completedAt;
+    const isReadingPassageQuiz = (t: KnowledgeTestArtifact) =>
+      /\bReading Quiz\b/i.test(t.title || "") ||
+      (Array.isArray(t.questions) &&
+        t.questions.length > 0 &&
+        t.questions.every(q => q.sourceLabel === "From Reading Passage"));
 
     if (!forceNew && existingTests.length > 0) {
       const assignedUrl = activeStepInfo?.assignedLinkUrl;
+      const assignedTitleNorm = (activeStepInfo?.assignedLinkTitle || "").trim().toLowerCase();
       const matching = assignedUrl
         ? existingTests.find(t => t.sourceUrl === assignedUrl && isUnattemptedTest(t))
-        : existingTests.find(t => !t.sourceUrl && isUnattemptedTest(t)) || existingTests.find(t => isUnattemptedTest(t));
+        : (assignedTitleNorm
+            ? existingTests.find(
+                t =>
+                  isUnattemptedTest(t) &&
+                  (t.title || "").toLowerCase().includes(assignedTitleNorm)
+              )
+            : undefined) ||
+          existingTests.find(
+            t => !t.sourceUrl && !isReadingPassageQuiz(t) && isUnattemptedTest(t)
+          ) ||
+          existingTests.find(t => !isReadingPassageQuiz(t) && isUnattemptedTest(t));
       if (matching && matching.questions && matching.questions.length > 0) {
         setActiveSelfTest({
           ...matching,
@@ -1321,6 +1349,50 @@ export default function FocusTimerModal({
     } finally {
       setIsGeneratingSelfTest(false);
     }
+  };
+
+  const handleDeleteOrMoveActiveSelfTest = (targetGoalId?: string) => {
+    if (!activeSelfTest || !activeGoal) return;
+    const removedTest = activeSelfTest;
+    const currentHub: GoalKnowledgeHub = activeGoal.knowledgeHub || {
+      notes: [],
+      tests: [],
+      flashcards: [],
+      overallMasteryScore: 0
+    };
+    const updatedSourceHub: GoalKnowledgeHub = {
+      ...currentHub,
+      tests: currentHub.tests.filter(t => t.id !== removedTest.id)
+    };
+    persistGoalKnowledgeHub(activeGoal.id, updatedSourceHub);
+
+    if (targetGoalId && goals) {
+      const destGoal = goals.find(g => g.id === targetGoalId);
+      if (destGoal) {
+        const destHub: GoalKnowledgeHub = destGoal.knowledgeHub || {
+          notes: [],
+          tests: [],
+          flashcards: [],
+          overallMasteryScore: 0
+        };
+        const alreadyInDest = destHub.tests.some(t => t.id === removedTest.id);
+        persistGoalKnowledgeHub(destGoal.id, {
+          ...destHub,
+          tests: alreadyInDest ? destHub.tests : [removedTest, ...destHub.tests]
+        });
+        setNoteSavedFeedback(`Moved "${removedTest.title}" to ${destGoal.name}.`);
+        setTimeout(() => setNoteSavedFeedback(null), 4000);
+      }
+    } else {
+      setNoteSavedFeedback(`Removed "${removedTest.title}" from ${activeGoal.name}.`);
+      setTimeout(() => setNoteSavedFeedback(null), 3500);
+    }
+
+    setActiveSelfTest(null);
+    setSelfTestAnswers({});
+    setSelfTestMultiAnswers({});
+    setSelfTestSubmitted(false);
+    void handleLoadOrGenerateSelfTest(true);
   };
 
   const handleGenerateSelfTestReadings = async () => {
@@ -2406,9 +2478,9 @@ export default function FocusTimerModal({
           targetEndTime: null,
           isRunning: false,
           isCompleted: false,
-          eventId: saved.eventId || propEventId,
-          goalId: saved.goalId || propGoalId,
-          category: saved.category || propCategory,
+          eventId: propEventId || saved.eventId,
+          goalId: propGoalId || saved.goalId,
+          category: propCategory || saved.category,
           color: saved.color || propColor,
           previousSessionNote: propPreviousSessionNote !== undefined ? propPreviousSessionNote : saved.previousSessionNote,
           sessionTakeawayNote: saved.sessionTakeawayNote || "",
@@ -2481,11 +2553,13 @@ export default function FocusTimerModal({
       setBottomStepSavedToast(null);
 
       setTimerState((prev) => {
-        const matchesCurrent = prev && (
-          (detail.goalId && prev.goalId === detail.goalId) ||
-          (detail.eventId && prev.eventId === detail.eventId) ||
-          (detail.title && prev.title?.toLowerCase() === detail.title?.toLowerCase())
-        );
+        const hasGoalConflict = Boolean(detail.goalId && prev?.goalId && detail.goalId !== prev.goalId);
+        const matchesCurrent =
+          !hasGoalConflict &&
+          prev &&
+          ((detail.goalId && prev.goalId === detail.goalId) ||
+            (detail.eventId && prev.eventId === detail.eventId) ||
+            (detail.title && prev.title?.toLowerCase() === detail.title?.toLowerCase()));
 
         const wantsExplicitFreshStart = Boolean(detail.forceNew);
 
@@ -2541,9 +2615,9 @@ export default function FocusTimerModal({
             lastPausedAt: null,
             isRunning,
             isCompleted: false,
-            eventId: saved.eventId || detail.eventId,
-            goalId: saved.goalId || detail.goalId,
-            category: saved.category || detail.category,
+            eventId: detail.eventId || saved.eventId,
+            goalId: detail.goalId || saved.goalId,
+            category: detail.category || saved.category,
             color: saved.color || detail.color || "#6366f1",
             previousSessionNote: detail.previousSessionNote !== undefined ? detail.previousSessionNote : saved.previousSessionNote,
             sessionTakeawayNote: saved.sessionTakeawayNote || "",
@@ -2932,7 +3006,9 @@ export default function FocusTimerModal({
 
   // Phase transition detection ref
   const previousStepIndexRef = useRef<number>(activeStepInfo ? activeStepInfo.index : 0);
-  const currentSessionId = timerState ? `${timerState.goalId}_${timerState.eventId}_${timerState.title}` : null;
+  const currentSessionId = timerState
+    ? `${activeGoal?.id || timerState.goalId || ""}_${timerState.eventId || ""}_${timerState.title}`
+    : null;
   const previousSessionIdRef = useRef<string | null>(null);
 
   const previousActiveStepKeyRef = useRef<string | null>(null);
@@ -2943,8 +3019,10 @@ export default function FocusTimerModal({
       previousStepIndexRef.current = activeStepInfo?.index ?? 0;
       setActiveSelfTest(null);
       setSelfTestAnswers({});
+      setSelfTestMultiAnswers({});
       setSelfTestSubmitted(false);
       setSelfTestError(null);
+      setSelfTestReadingRecs([]);
       setReviewedCustomStepLinkIds({});
       setStepDonePrompt(null);
       setStepDoneNoteDraft("");
@@ -6281,16 +6359,16 @@ export default function FocusTimerModal({
                   }));
 
               return (
-                <div className={`border p-2.5 rounded-xl space-y-2 ${
+                <div className={`border p-3 rounded-xl space-y-2.5 ${
                   isSelfTestPhase
                     ? "bg-violet-50/90 dark:bg-violet-950/45 border-violet-200 dark:border-violet-500/40"
                     : isReviewPhase
                     ? "bg-cyan-50/90 dark:bg-cyan-950/35 border-cyan-200 dark:border-cyan-500/40"
                     : "bg-indigo-50/85 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-500/25"
                 }`}>
-                  <div className="flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className={`p-1.5 border rounded-lg shrink-0 ${
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className={`p-1.5 border rounded-lg shrink-0 mt-0.5 ${
                         isSelfTestPhase
                           ? "bg-violet-100 dark:bg-violet-600/35 border-violet-300 dark:border-violet-400/50 text-violet-700 dark:text-violet-200"
                           : isReviewPhase
@@ -6305,9 +6383,9 @@ export default function FocusTimerModal({
                           <Flame className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                         )}
                       </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded font-mono ${
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded font-mono whitespace-nowrap ${
                             isSelfTestPhase
                               ? "text-violet-800 dark:text-violet-200 bg-violet-100 dark:bg-violet-500/30"
                               : isReviewPhase
@@ -6320,20 +6398,22 @@ export default function FocusTimerModal({
                               ? `Anki Review · Phase ${activeStepInfo.index + 1}`
                               : `Phase ${activeStepInfo.index + 1}`}
                           </span>
-                          <span className="text-[10px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+                          <span className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums whitespace-nowrap">
                             {formatTime(activeStepInfo.stepRemainingSec)} left in phase
                           </span>
                           {typeof activeStepInfo.lastTestScore === "number" && (
-                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300">
+                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
                               Score: {activeStepInfo.lastTestScore}%
                             </span>
                           )}
                         </div>
-                        <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                          {activeStepInfo.title}
-                        </h4>
+                        {activeStepInfo.title && (
+                          <h4 className="text-xs font-bold text-slate-900 dark:text-white leading-snug break-words">
+                            {activeStepInfo.title}
+                          </h4>
+                        )}
                         {activeStepInfo.description && (
-                          <p className="text-[10px] text-slate-600 dark:text-slate-400 truncate max-w-[200px] sm:max-w-[240px]">
+                          <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-snug break-words">
                             {activeStepInfo.description}
                           </p>
                         )}
@@ -6341,114 +6421,118 @@ export default function FocusTimerModal({
                     </div>
 
                     {/* Step Knowledge Tester + Anki Review + Note + Next Phase Controls */}
-                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-                      {isSelfTestPhase && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const nextOpen = !showSelfTestPanel;
-                              setShowSelfTestPanel(nextOpen);
-                              if (nextOpen && !activeSelfTest && !isGeneratingSelfTest) {
-                                handleLoadOrGenerateSelfTest(false);
-                              }
-                            }}
-                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                              showSelfTestPanel
-                                ? "keep-white bg-violet-600 text-white !text-white border-violet-600"
-                                : "bg-violet-100 dark:bg-violet-600/35 hover:bg-violet-600 border-violet-300 dark:border-violet-400/50 text-violet-900 dark:text-violet-100 hover:text-white"
-                            }`}
-                          >
-                            <ClipboardCheck className="w-3.5 h-3.5" />
-                            <span>{showSelfTestPanel ? "Hide Tester" : "Take Test"}</span>
-                          </button>
-                          {activeGoal && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-200/70 dark:border-white/10">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {isSelfTestPhase && (
+                          <>
                             <button
                               type="button"
                               onClick={() => {
-                                setKnowledgeHubInitialTab("tester");
-                                setShowKnowledgeHubModal(true);
+                                const nextOpen = !showSelfTestPanel;
+                                setShowSelfTestPanel(nextOpen);
+                                if (nextOpen && !activeSelfTest && !isGeneratingSelfTest) {
+                                  handleLoadOrGenerateSelfTest(false);
+                                }
                               }}
-                              className="px-2 py-1.5 rounded-xl text-[10px] font-bold bg-white dark:bg-white/5 hover:bg-violet-100 dark:hover:bg-violet-500/25 border border-violet-300 dark:border-violet-400/30 text-violet-800 dark:text-violet-200 transition cursor-pointer whitespace-nowrap"
-                              title="Open full Knowledge Tester modal"
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                                showSelfTestPanel
+                                  ? "keep-white bg-violet-600 text-white !text-white border-violet-600"
+                                  : "bg-violet-100 dark:bg-violet-600/35 hover:bg-violet-600 border-violet-300 dark:border-violet-400/50 text-violet-900 dark:text-violet-100 hover:text-white"
+                              }`}
                             >
-                              Hub Tester
+                              <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                              <span>{showSelfTestPanel ? "Hide Tester" : "Take Test"}</span>
                             </button>
-                          )}
-                        </>
-                      )}
+                            {activeGoal && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setKnowledgeHubInitialTab("tester");
+                                  setShowKnowledgeHubModal(true);
+                                }}
+                                className="px-2 py-1.5 rounded-xl text-[10px] font-bold bg-white dark:bg-white/5 hover:bg-violet-100 dark:hover:bg-violet-500/25 border border-violet-300 dark:border-violet-400/30 text-violet-800 dark:text-violet-200 transition cursor-pointer whitespace-nowrap"
+                                title="Open full Knowledge Tester modal"
+                              >
+                                Hub Tester
+                              </button>
+                            )}
+                          </>
+                        )}
 
-                      {isReviewPhase && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowAnkiQueue(true);
-                              window.setTimeout(() => {
-                                ankiQueueCardRef.current?.scrollIntoView({
-                                  behavior: "smooth",
-                                  block: "nearest"
-                                });
-                              }, 20);
-                            }}
-                            className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap bg-cyan-100 dark:bg-cyan-600/30 hover:bg-cyan-600 border-cyan-300 dark:border-cyan-400/50 text-cyan-900 dark:text-cyan-100 hover:text-white"
-                            title="Open and jump to the Anki Study & Reading Queue above"
-                          >
-                            <Link2 className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              {showAnkiQueue
-                                ? "View Queue ↑"
-                                : pendingAnkiTotalCount > 0
-                                ? `Open Queue (${pendingAnkiTotalCount}) ↑`
-                                : "Open Queue ↑"}
-                            </span>
-                          </button>
-                          {activeGoal && dueFlashcardsCount > 0 && (
+                        {isReviewPhase && (
+                          <>
                             <button
                               type="button"
                               onClick={() => {
-                                setKnowledgeHubInitialTab("flashcards");
-                                setShowKnowledgeHubModal(true);
+                                setShowAnkiQueue(true);
+                                window.setTimeout(() => {
+                                  ankiQueueCardRef.current?.scrollIntoView({
+                                    behavior: "smooth",
+                                    block: "nearest"
+                                  });
+                                }, 20);
                               }}
-                              className="px-2 py-1.5 rounded-xl text-[10px] font-bold bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 dark:hover:bg-emerald-500/30 border border-emerald-300 dark:border-emerald-400/40 text-emerald-800 dark:text-emerald-200 transition cursor-pointer whitespace-nowrap tabular-nums"
-                              title="Open due Anki flashcards in Knowledge Hub"
+                              className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap bg-cyan-100 dark:bg-cyan-600/30 hover:bg-cyan-600 border-cyan-300 dark:border-cyan-400/50 text-cyan-900 dark:text-cyan-100 hover:text-white"
+                              title="Open and jump to the Anki Study & Reading Queue above"
                             >
-                              Flashcards ({dueFlashcardsCount})
+                              <Link2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {showAnkiQueue
+                                  ? "View Queue ↑"
+                                  : pendingAnkiTotalCount > 0
+                                  ? `Open Queue (${pendingAnkiTotalCount}) ↑`
+                                  : "Open Queue ↑"}
+                              </span>
                             </button>
-                          )}
-                        </>
-                      )}
+                            {activeGoal && dueFlashcardsCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setKnowledgeHubInitialTab("flashcards");
+                                  setShowKnowledgeHubModal(true);
+                                }}
+                                className="px-2 py-1.5 rounded-xl text-[10px] font-bold bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 dark:hover:bg-emerald-500/30 border border-emerald-300 dark:border-emerald-400/40 text-emerald-800 dark:text-emerald-200 transition cursor-pointer whitespace-nowrap tabular-nums"
+                                title="Open due Anki flashcards in Knowledge Hub"
+                              >
+                                Flashcards ({dueFlashcardsCount})
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (editingStepNoteId === activeStepInfo.id) {
-                            setEditingStepNoteId(null);
-                          } else {
-                            setEditingStepNoteId(activeStepInfo.id);
-                            setEditingStepNoteText(activeStepInfo.carryoverNote || "");
-                          }
-                        }}
-                        className={`px-2 py-1.5 rounded-xl text-[10px] font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                          activeStepInfo.carryoverNote || editingStepNoteId === activeStepInfo.id
-                            ? "bg-amber-100 dark:bg-amber-500/20 border-amber-300 dark:border-amber-400/45 text-amber-900 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-500/30"
-                            : "bg-white dark:bg-white/5 hover:bg-amber-50 dark:hover:bg-amber-500/15 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-amber-800 dark:hover:text-amber-200"
-                        }`}
-                        title={activeStepInfo.carryoverNote ? "Edit carryover note for this step" : "Add carryover note for this step"}
-                      >
-                        <StickyNote className="w-3 h-3 text-amber-600 dark:text-amber-400" />
-                        <span>{activeStepInfo.carryoverNote ? "Step Note" : "+ Note"}</span>
-                      </button>
+                      <div className="flex items-center gap-1.5 flex-wrap ml-auto">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingStepNoteId === activeStepInfo.id) {
+                              setEditingStepNoteId(null);
+                            } else {
+                              setEditingStepNoteId(activeStepInfo.id);
+                              setEditingStepNoteText(activeStepInfo.carryoverNote || "");
+                            }
+                          }}
+                          className={`px-2 py-1.5 rounded-xl text-[10px] font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                            activeStepInfo.carryoverNote || editingStepNoteId === activeStepInfo.id
+                              ? "bg-amber-100 dark:bg-amber-500/20 border-amber-300 dark:border-amber-400/45 text-amber-900 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-500/30"
+                              : "bg-white dark:bg-white/5 hover:bg-amber-50 dark:hover:bg-amber-500/15 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-amber-800 dark:hover:text-amber-200"
+                          }`}
+                          title={activeStepInfo.carryoverNote ? "Edit carryover note for this step" : "Add carryover note for this step"}
+                        >
+                          <StickyNote className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                          <span>{activeStepInfo.carryoverNote ? "Step Note" : "+ Note"}</span>
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={handleCompleteCurrentSubStep}
-                        className="px-2.5 py-1.5 bg-indigo-100 dark:bg-indigo-600/30 hover:bg-indigo-600 border border-indigo-300 dark:border-indigo-400/40 text-indigo-800 dark:text-indigo-200 hover:text-white rounded-xl text-[11px] font-bold transition flex items-center gap-1 cursor-pointer shadow-xs whitespace-nowrap"
-                        title={activeStepInfo.isLastStep ? "Finish Session" : "Mark phase complete & advance to next phase"}
-                      >
-                        <span>{activeStepInfo.isLastStep ? "Finish" : "Next Phase"}</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={handleCompleteCurrentSubStep}
+                          className="px-2.5 py-1.5 bg-indigo-100 dark:bg-indigo-600/30 hover:bg-indigo-600 border border-indigo-300 dark:border-indigo-400/40 text-indigo-800 dark:text-indigo-200 hover:text-white rounded-xl text-[11px] font-bold transition flex items-center gap-1 cursor-pointer shadow-xs whitespace-nowrap"
+                          title={activeStepInfo.isLastStep ? "Finish Session" : "Mark phase complete & advance to next phase"}
+                        >
+                          <span>{activeStepInfo.isLastStep ? "Finish" : "Next Phase"}</span>
+                          <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -6509,7 +6593,8 @@ export default function FocusTimerModal({
                   {/* Embedded Self Test Step Runner (Login Link Review + Material MCQs) */}
                   {isSelfTestPhase && showSelfTestPanel && (
                     <FocusSelfTestPanel
-                      activeGoal={activeGoal}
+                      activeGoal={activeGoal || undefined}
+                      otherGoals={(goals || []).filter(g => activeGoal && g.id !== activeGoal.id)}
                       activeStepId={activeStepInfo.id}
                       isLastStep={activeStepInfo.isLastStep}
                       linksToPrompt={linksToPrompt}
@@ -6543,6 +6628,7 @@ export default function FocusTimerModal({
                         setShowKnowledgeHubModal(true);
                       }}
                       onLoadOrGenerateSelfTest={handleLoadOrGenerateSelfTest}
+                      onRemoveOrMoveActiveTest={handleDeleteOrMoveActiveSelfTest}
                       onOpenSavedNoteFromSelfTest={handleOpenSavedNoteFromSelfTest}
                       onGenerateLessonForSelfTestQuestion={handleGenerateLessonForSelfTestQuestion}
                       onGenerateSelfTestReadings={handleGenerateSelfTestReadings}
@@ -7818,6 +7904,7 @@ export default function FocusTimerModal({
       {showKnowledgeHubModal && activeGoal && (
         <GoalKnowledgeHubModal
           goal={activeGoal}
+          allGoals={goals}
           isOpen={showKnowledgeHubModal}
           initialTab={knowledgeHubInitialTab}
           initialNoteId={knowledgeHubInitialNoteId}

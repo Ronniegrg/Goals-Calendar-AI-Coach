@@ -129,6 +129,7 @@ import { HubOverviewTab } from "./knowledge-hub/HubOverviewTab";
 
 interface GoalKnowledgeHubModalProps {
   goal: Goal;
+  allGoals?: Goal[];
   isOpen: boolean;
   onClose: () => void;
   onUpdateKnowledgeHub: (goalId: string, updatedHub: GoalKnowledgeHub) => void;
@@ -140,6 +141,7 @@ interface GoalKnowledgeHubModalProps {
 
 export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   goal,
+  allGoals = [],
   isOpen,
   onClose,
   onUpdateKnowledgeHub,
@@ -149,6 +151,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   initialFlashcardId = null
 }) => {
   if (!isOpen) return null;
+
+  const otherGoals = allGoals.filter(g => g.id !== goal.id);
 
   // Initialize hub with default if empty
   const currentHub: GoalKnowledgeHub = goal.knowledgeHub || {
@@ -1498,6 +1502,50 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       ...currentHub,
       notes: currentHub.notes.filter(n => n.id !== noteId)
     });
+  };
+
+  const handleMoveNoteToGoal = (note: StudyArtifactNote, targetGoalId: string) => {
+    const destGoal = otherGoals.find(g => g.id === targetGoalId);
+    if (!destGoal) return;
+    saveHub({
+      ...currentHub,
+      notes: currentHub.notes.filter(n => n.id !== note.id)
+    });
+    const destHub: GoalKnowledgeHub = destGoal.knowledgeHub || {
+      notes: [],
+      tests: [],
+      flashcards: [],
+      overallMasteryScore: 0
+    };
+    const alreadyExists = destHub.notes.some(n => n.id === note.id);
+    onUpdateKnowledgeHub(destGoal.id, {
+      ...destHub,
+      notes: alreadyExists ? destHub.notes : [note, ...destHub.notes]
+    });
+    setAiNotice(`Moved "${note.title}" to ${destGoal.name}.`);
+    setTimeout(() => setAiNotice(null), 4000);
+  };
+
+  const handleMoveTestToGoal = (test: KnowledgeTestArtifact, targetGoalId: string) => {
+    const destGoal = otherGoals.find(g => g.id === targetGoalId);
+    if (!destGoal) return;
+    saveHub({
+      ...currentHub,
+      tests: currentHub.tests.filter(t => t.id !== test.id)
+    });
+    const destHub: GoalKnowledgeHub = destGoal.knowledgeHub || {
+      notes: [],
+      tests: [],
+      flashcards: [],
+      overallMasteryScore: 0
+    };
+    const alreadyExists = destHub.tests.some(t => t.id === test.id);
+    onUpdateKnowledgeHub(destGoal.id, {
+      ...destHub,
+      tests: alreadyExists ? destHub.tests : [test, ...destHub.tests]
+    });
+    setAiNotice(`Moved quiz "${test.title}" to ${destGoal.name}.`);
+    setTimeout(() => setAiNotice(null), 4000);
   };
 
   const handleRateReadingLink = (noteId: string, rating: SrsRating) => {
@@ -4222,6 +4270,24 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                 <Copy className="w-4 h-4" />
                               )}
                             </button>
+                            {otherGoals.length > 0 && (
+                              <select
+                                aria-label={`Move "${note.title}" to another goal`}
+                                value=""
+                                onChange={(e) => {
+                                  if (e.target.value) handleMoveNoteToGoal(note, e.target.value);
+                                }}
+                                className="px-1.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 text-[10px] font-medium cursor-pointer max-w-[115px]"
+                                title="Move this note to another goal"
+                              >
+                                <option value="">Move...</option>
+                                {otherGoals.map(g => (
+                                  <option key={g.id} value={g.id}>
+                                    {g.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleDeleteNote(note.id)}
@@ -6055,18 +6121,38 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                             </div>
                           </div>
 
-                          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between mt-3">
-                            <button
-                              onClick={() => {
-                                saveHub({
-                                  ...currentHub,
-                                  tests: currentHub.tests.filter(t => t.id !== test.id)
-                                });
-                              }}
-                              className="text-xs text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
-                            >
-                              Delete
-                            </button>
+                          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 mt-3">
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => {
+                                  saveHub({
+                                    ...currentHub,
+                                    tests: currentHub.tests.filter(t => t.id !== test.id)
+                                  });
+                                }}
+                                className="text-xs text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                              {otherGoals.length > 0 && (
+                                <select
+                                  aria-label={`Move quiz "${test.title}" to another goal`}
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) handleMoveTestToGoal(test, e.target.value);
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 text-[11px] font-medium cursor-pointer max-w-[140px]"
+                                  title="Wrong goal? Move this quiz to another goal"
+                                >
+                                  <option value="">Move to...</option>
+                                  {otherGoals.map(g => (
+                                    <option key={g.id} value={g.id}>
+                                      {g.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
 
                             <button
                               onClick={() => startTest(test)}

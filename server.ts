@@ -2242,9 +2242,10 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
       : `Vary scenarios across practical troubleshooting, edge cases, architecture trade-offs, and applied analysis (variation seed ${Math.floor(Math.random() * 100000)})`;
 
     const systemPrompt = `You are a professional test author and technical certification exam creator.
-Create a rigorous, highly educational ${aiCountNeeded}-question multiple choice diagnostic assessment for the user's study goal.
+Create a rigorous, highly educational ${aiCountNeeded}-question multiple choice diagnostic assessment strictly aligned with the student's target goal ("${goalTitle}", category "${goalCategory}").
 ${noteGuidance}
 IMPORTANT: Generate completely fresh, non-repetitive questions. Explore distinct subtopics/angles: ${pickedLenses}.
+TOPIC GUARD: Every question MUST belong to "${goalTitle}". If any snippet in the student's saved notes clearly belongs to a different course or unrelated subject, ignore that off-topic snippet rather than generating off-topic questions.
 Each question must have:
 - Exactly 4 plausible options (1 correct, 3 realistic distractors).
 - A 0-indexed 'correctIndex' (0, 1, 2, or 3). Vary which index (0, 1, 2, or 3) holds the correct answer across questions.

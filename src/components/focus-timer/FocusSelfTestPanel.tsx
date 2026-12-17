@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Sparkles,
+  Trash2,
   Upload
 } from "lucide-react";
 import {
@@ -58,6 +59,7 @@ export interface PromptedStudyLinkItem {
 
 interface FocusSelfTestPanelProps {
   activeGoal: Goal | undefined;
+  otherGoals?: Goal[];
   activeStepId: string;
   isLastStep: boolean;
   linksToPrompt: PromptedStudyLinkItem[];
@@ -83,6 +85,7 @@ interface FocusSelfTestPanelProps {
   onSaveLiveReadingProgress?: (noteId: string, progressText: string) => void;
   onOpenHubTesterModal: () => void;
   onLoadOrGenerateSelfTest: (forceNew: boolean, modeOverride?: TestSourceMode) => void;
+  onRemoveOrMoveActiveTest?: (targetGoalId?: string) => void;
   onOpenSavedNoteFromSelfTest: (noteId: string) => void;
   onGenerateLessonForSelfTestQuestion: (
     q: KnowledgeQuestion,
@@ -97,6 +100,7 @@ interface FocusSelfTestPanelProps {
 
 export const FocusSelfTestPanel: React.FC<FocusSelfTestPanelProps> = ({
   activeGoal,
+  otherGoals = [],
   activeStepId,
   isLastStep,
   linksToPrompt,
@@ -122,6 +126,7 @@ export const FocusSelfTestPanel: React.FC<FocusSelfTestPanelProps> = ({
   onSaveLiveReadingProgress,
   onOpenHubTesterModal,
   onLoadOrGenerateSelfTest,
+  onRemoveOrMoveActiveTest,
   onOpenSavedNoteFromSelfTest,
   onGenerateLessonForSelfTestQuestion,
   onGenerateSelfTestReadings,
@@ -276,7 +281,7 @@ export const FocusSelfTestPanel: React.FC<FocusSelfTestPanelProps> = ({
               type="button"
               onClick={() => onLoadOrGenerateSelfTest(true)}
               disabled={isGeneratingSelfTest}
-              className="px-2 py-1 rounded-lg bg-violet-500/20 hover:bg-violet-500/35 text-violet-200 border border-violet-400/35 text-[10px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              className="px-2 py-1 rounded-lg bg-violet-500/20 hover:bg-violet-500/35 text-violet-200 border border-violet-400/35 text-[10px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               {isGeneratingSelfTest ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -285,6 +290,38 @@ export const FocusSelfTestPanel: React.FC<FocusSelfTestPanelProps> = ({
               )}
               <span>New Questions</span>
             </button>
+            {activeSelfTest && onRemoveOrMoveActiveTest && !isGeneratingSelfTest && (
+              <>
+                {otherGoals.length > 0 && (
+                  <select
+                    aria-label="Move this quiz to another goal"
+                    value=""
+                    onChange={(e) => {
+                      const targetId = e.target.value;
+                      if (targetId) onRemoveOrMoveActiveTest(targetId);
+                    }}
+                    className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 border border-white/15 text-[10px] font-medium cursor-pointer max-w-[130px]"
+                    title="Wrong goal? Move this quiz to another goal"
+                  >
+                    <option value="">Move quiz...</option>
+                    {otherGoals.map(g => (
+                      <option key={g.id} value={g.id}>
+                        Move to {g.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onRemoveOrMoveActiveTest()}
+                  className="p-1 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/15 border border-transparent hover:border-rose-500/30 transition-colors cursor-pointer"
+                  title="Delete this quiz from this goal and generate a new one"
+                  aria-label="Delete this quiz"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
           </div>
         </div>
 

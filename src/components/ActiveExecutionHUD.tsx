@@ -1421,12 +1421,44 @@ export default function ActiveExecutionHUD({
     };
   }, [hasActiveSession, subtasksTimeline, realElapsedSec]);
 
-  // Find the most recently completed session
+  // Find the most recently completed session by real completion timestamp (falling back to non-future scheduled time)
   const latestCompletedSession = useMemo(() => {
     const completedList = events.filter(e => e.completed);
     if (completedList.length === 0) return null;
-    return [...completedList].sort((a, b) => new Date(b.end).getTime() - new Date(a.end).getTime())[0];
-  }, [events]);
+
+    let lastStored: { id?: string; eventId?: string; timestamp?: number } | null = null;
+    try {
+      const raw = localStorage.getItem("last_completed_session");
+      if (raw) lastStored = JSON.parse(raw);
+    } catch {}
+
+    const nowMs = Date.now();
+    const getSortRank = (evt: CalendarEvent) => {
+      if (evt.completedAt) {
+        const ts = new Date(evt.completedAt).getTime();
+        if (!Number.isNaN(ts)) return { tier: 2, ts };
+      }
+      if (
+        lastStored &&
+        typeof lastStored.timestamp === "number" &&
+        (lastStored.eventId === evt.id || lastStored.id === evt.id)
+      ) {
+        return { tier: 2, ts: lastStored.timestamp };
+      }
+      const endMs = new Date(evt.end).getTime();
+      if (!Number.isNaN(endMs) && endMs <= nowMs) {
+        return { tier: 1, ts: endMs };
+      }
+      return { tier: 0, ts: Number.isNaN(endMs) ? 0 : endMs };
+    };
+
+    return [...completedList].sort((a, b) => {
+      const ra = getSortRank(a);
+      const rb = getSortRank(b);
+      if (rb.tier !== ra.tier) return rb.tier - ra.tier;
+      return rb.ts - ra.ts;
+    })[0];
+  }, [events, tickerNow]);
 
   // If no timer active and no scheduled event today and no tomorrow event, and no goals, show nothing
   if (!hasActiveSession && !effectiveEvent && goals.length === 0) {
@@ -1812,7 +1844,7 @@ export default function ActiveExecutionHUD({
                 <span className="text-emerald-700 dark:text-emerald-400 font-extrabold uppercase text-[10px] tracking-wide mr-1.5">Recently Finished:</span>
                 <strong className="font-bold text-slate-900 dark:text-white">{latestCompletedSession.title}</strong>
                 <span className="text-slate-500 dark:text-slate-400 text-[11px] ml-1.5">
-                  ({new Date(latestCompletedSession.start).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} at {new Date(latestCompletedSession.start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})
+                  ({new Date(latestCompletedSession.completedAt || latestCompletedSession.start).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} at {new Date(latestCompletedSession.completedAt || latestCompletedSession.start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})
                 </span>
               </span>
             </div>

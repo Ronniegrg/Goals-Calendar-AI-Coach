@@ -2288,6 +2288,7 @@ export default function App() {
         return { 
           ...evt, 
           completed: toggleVal,
+          completedAt: toggleVal ? new Date().toISOString() : undefined,
           goalId: targetGoal ? targetGoal.id : evt.goalId 
         };
       }
@@ -2425,7 +2426,11 @@ export default function App() {
 
     const nextEvents = prevEvents.map(evt => {
       if (evt.id === id) {
-        return { ...evt, ...updatedFields } as CalendarEvent;
+        const completionPatch =
+          updatedFields.completed !== undefined && updatedFields.completed !== evt.completed
+            ? { completedAt: updatedFields.completed ? new Date().toISOString() : undefined }
+            : {};
+        return { ...evt, ...updatedFields, ...completionPatch } as CalendarEvent;
       }
       return evt;
     });
@@ -2594,6 +2599,8 @@ export default function App() {
       let shouldIncrementGoalCount = false;
       const trimmedNote = note && note.trim() ? note.trim() : "";
 
+      const completedNowIso = new Date().toISOString();
+
       if (targetEvt) {
         const wasCompleted = targetEvt.completed;
         nextEvents = currentEvents.map(evt => {
@@ -2601,6 +2608,7 @@ export default function App() {
             return {
               ...evt,
               completed: true,
+              completedAt: completedNowIso,
               goalId: targetGoal ? targetGoal.id : evt.goalId,
               completionNote: trimmedNote || undefined,
               ...(shouldClearCarryoverNotes && evt.subtasks ? { subtasks: stripUnupdatedStepNotes(evt.subtasks) } : {}),
@@ -2633,6 +2641,7 @@ export default function App() {
           end: end.toISOString(),
           type: targetGoal.type || "study",
           completed: true,
+          completedAt: completedNowIso,
           goalId: targetGoal.id,
           completionNote: trimmedNote || undefined,
           ...(strippedGoalSubtasks ? { subtasks: strippedGoalSubtasks } : {}),
@@ -2888,12 +2897,14 @@ export default function App() {
 
   // EE. Edit custom Goal in cloud database
   const handleEditGoal = (goalId: string, updatedFields: Partial<Omit<Goal, "id" | "createdAt">>) => {
-    const targetGoal = goals.find(g => g.id === goalId);
+    const currentGoals = goalsRef.current;
+    const currentEvents = eventsRef.current;
+    const targetGoal = currentGoals.find(g => g.id === goalId);
     if (!targetGoal) return;
 
     const updatedGoal: Goal = { ...targetGoal, ...updatedFields };
 
-    const nextGoals = goals.map(g => 
+    const nextGoals = currentGoals.map(g => 
       g.id === goalId ? updatedGoal : g
     );
 
@@ -2912,9 +2923,9 @@ export default function App() {
     const hasPhaseChanges = updatedFields.subSteps !== undefined || updatedFields.subtasks !== undefined;
 
     if (!hasStructuralChanges) {
-      let nextEvents = events;
+      let nextEvents = currentEvents;
       if (hasPhaseChanges) {
-        nextEvents = events.map(evt => {
+        nextEvents = currentEvents.map(evt => {
           if (evt.goalId === goalId && !evt.completed) {
             return {
               ...evt,
@@ -2924,8 +2935,10 @@ export default function App() {
           }
           return evt;
         });
+        eventsRef.current = nextEvents;
         setEvents(nextEvents);
       }
+      goalsRef.current = nextGoals;
       setGoals(nextGoals);
       if (updatedFields.lastSessionNote && updatedFields.lastSessionNote !== targetGoal.lastSessionNote) {
         triggerSystemNotification(
@@ -3127,6 +3140,8 @@ export default function App() {
       );
     }
 
+    goalsRef.current = nextGoals;
+    eventsRef.current = nextEvents;
     setGoals(nextGoals);
     setEvents(nextEvents);
     syncToCloud(nextGoals, nextEvents, availability, notifications, coachMessages);
@@ -4591,6 +4606,7 @@ export default function App() {
         return (
           <GoalKnowledgeHubModal
             goal={launchGoal}
+            allGoals={goals}
             isOpen={true}
             onClose={() => setQuickHubLaunch(null)}
             onUpdateKnowledgeHub={handleUpdateGoalKnowledgeHub}

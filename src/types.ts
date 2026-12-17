@@ -257,6 +257,7 @@ export interface CalendarEvent {
   end: string; // ISO string
   goalId?: string; // if tied to a goal
   completed: boolean;
+  completedAt?: string; // ISO timestamp when session was actually completed
   notes?: string;
   completionNote?: string;
   keyTakeaway?: string; // 30-sec post-session reflection note

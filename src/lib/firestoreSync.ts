@@ -778,8 +778,17 @@ function assembleWorkspaceFromDocs(
     return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
   });
 
-  const events: CalendarEvent[] = eventDocs.map(({ data }) =>
-    stripUndefinedDeep({
+  const events: CalendarEvent[] = eventDocs.map(({ data }) => {
+    const rawUpdatedAt = data.updatedAt;
+    const completedAtIso =
+      Boolean(data.completed)
+        ? typeof rawUpdatedAt?.toDate === "function"
+          ? rawUpdatedAt.toDate().toISOString()
+          : typeof rawUpdatedAt === "string"
+          ? rawUpdatedAt
+          : undefined
+        : undefined;
+    return stripUndefinedDeep({
       id: data.id,
       goalId: data.goalId,
       title: data.title,
@@ -787,6 +796,7 @@ function assembleWorkspaceFromDocs(
       start: data.start,
       end: data.end,
       completed: Boolean(data.completed),
+      completedAt: completedAtIso,
       notes: data.notes,
       completionNote: data.completionNote,
       keyTakeaway: data.keyTakeaway,
@@ -799,8 +809,8 @@ function assembleWorkspaceFromDocs(
       activeChapterTitle: data.activeChapterTitle,
       isBufferCatchUp: data.isBufferCatchUp,
       isShielded: data.isShielded
-    }) as CalendarEvent
-  );
+    }) as CalendarEvent;
+  });
 
   const notifications: AppNotification[] = notifDocs
     .map(({ data }) =>
