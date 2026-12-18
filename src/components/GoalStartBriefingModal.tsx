@@ -100,11 +100,15 @@ export default function GoalStartBriefingModal({
   });
 
   const activeMergedSteps = mergedSteps.filter(s => isStepActive(s));
+  const firstActiveStep = activeMergedSteps[0] || null;
   const stepsWithNotes = mergedSteps.filter(s => s.carryoverNote && s.carryoverNote.trim().length > 0);
   const firstNotedActiveStep = activeMergedSteps.find(s => s.carryoverNote && s.carryoverNote.trim().length > 0 && !s.completed)
     || activeMergedSteps.find(s => s.carryoverNote && s.carryoverNote.trim().length > 0);
-  const nextPendingStep = activeMergedSteps.find(s => !s.completed) || activeMergedSteps[0] || null;
+  const nextPendingStep = activeMergedSteps.find(s => !s.completed) || firstActiveStep;
   const resumeStep = firstNotedActiveStep || nextPendingStep;
+  const hasLaterResumeStep = Boolean(
+    resumeStep && firstActiveStep && resumeStep.id !== firstActiveStep.id && resumeStep.index > 1
+  );
 
   // Ensure the event genuinely belongs to this goal
   const isMatchingEvent = Boolean(
@@ -482,11 +486,12 @@ export default function GoalStartBriefingModal({
           </button>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {resumeStep && resumeStep.index > 1 && (
+            {hasLaterResumeStep && resumeStep && (
               <button
                 type="button"
                 onClick={() => handleStart(resumeStep.id)}
                 className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold text-indigo-700 dark:text-indigo-200 bg-indigo-100 dark:bg-indigo-500/20 hover:bg-indigo-200 dark:hover:bg-indigo-500/30 border border-indigo-300 dark:border-indigo-400/40 transition cursor-pointer"
+                title={`Skip ahead directly to Step ${resumeStep.index}: ${resumeStep.title}`}
               >
                 <ArrowRight className="w-3.5 h-3.5" />
                 <span>Jump to Step {resumeStep.index}</span>
@@ -495,18 +500,19 @@ export default function GoalStartBriefingModal({
             <button
               type="button"
               id="briefing_confirm_start_btn"
-              onClick={() => handleStart(resumeStep?.id)}
+              onClick={() => handleStart(firstActiveStep?.id)}
+              title={firstActiveStep ? `Start session from Step ${firstActiveStep.index}: ${firstActiveStep.title}` : undefined}
               className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white shadow-md transition active:scale-95 cursor-pointer bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-emerald-900/30"
             >
               {isStudyAhead ? (
                 <>
                   <Zap className="w-4 h-4 fill-amber-300 text-amber-300" />
-                  <span>Got it, Study Ahead Now</span>
+                  <span>{hasLaterResumeStep ? "Study Ahead from Step 1" : "Got it, Study Ahead Now"}</span>
                 </>
               ) : (
                 <>
                   <Play className="w-4 h-4 fill-white" />
-                  <span>{resumeStep && resumeStep.index > 1 ? `Start at Step ${resumeStep.index}` : "Got it, Start Studying Now"}</span>
+                  <span>{hasLaterResumeStep ? "Start from Step 1" : "Got it, Start Studying Now"}</span>
                 </>
               )}
             </button>

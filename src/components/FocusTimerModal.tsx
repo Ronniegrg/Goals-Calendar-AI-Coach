@@ -2083,7 +2083,7 @@ export default function FocusTimerModal({
     }
 
     const markLoginRequired = isUrl && !isReadingUrl && (liveNoteRequiresLogin || (isLikelyLoginProtectedUrl(trimmedUrl) && !trimmedUrlContext));
-    const markReadingAssignment = (isReadingUrl || isReadingPassage) ? liveNoteAssignReading : false;
+    const markReadingAssignment = (!isUrl || isReadingUrl) ? liveNoteAssignReading : false;
 
     const savedNoteId = `note_${Date.now()}`;
     const choiceSource = isMultipleSelect ? resolvedMulti?.cleanedOptions : resolvedMcq?.cleanedOptions;
@@ -5939,16 +5939,7 @@ export default function FocusTimerModal({
                   darkSurface
                 />
                 {liveNoteCategory === "reading_passage" && (
-                  <div className="space-y-1.5 pt-0.5">
-                    <label className="flex items-center gap-2 text-xs text-cyan-700 dark:text-cyan-300 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={liveNoteAssignReading}
-                        onChange={(e) => setLiveNoteAssignReading(e.target.checked)}
-                        className="rounded border-cyan-400 text-cyan-600 focus:ring-cyan-500"
-                      />
-                      <span>Add to Anki Reading Queue (remind me to re-read via spaced repetition)</span>
-                    </label>
+                  <div className="pt-0.5">
                     <label className="flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300 cursor-pointer select-none">
                       <input
                         type="checkbox"
@@ -5961,6 +5952,18 @@ export default function FocusTimerModal({
                   </div>
                 )}
               </div>
+            )}
+
+            {liveNoteCategory !== "url" && liveNoteCategory !== "reading_url" && liveNoteCategory !== "video_upload" && (
+              <label className="flex items-center gap-2 text-xs text-cyan-700 dark:text-cyan-300 cursor-pointer select-none pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={liveNoteAssignReading}
+                  onChange={(e) => setLiveNoteAssignReading(e.target.checked)}
+                  className="rounded border-cyan-400 text-cyan-600 focus:ring-cyan-500"
+                />
+                <span>Add to Anki Study &amp; Reading Queue (review with spaced repetition)</span>
+              </label>
             )}
 
             {/* Compact On-Demand Screenshot & Image Strip (Paste works anywhere in panel automatically) */}

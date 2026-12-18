@@ -302,15 +302,22 @@ interface StudyNoteTableViewProps {
   headers: string[];
   rows: string[][];
   compact?: boolean;
+  defaultRecallMode?: boolean;
 }
 
 export const StudyNoteTableView: React.FC<StudyNoteTableViewProps> = ({
   headers,
   rows,
-  compact = false
+  compact = false,
+  defaultRecallMode = false
 }) => {
-  const [recallMode, setRecallMode] = useState(false);
+  const [recallMode, setRecallMode] = useState(defaultRecallMode);
   const [revealedCells, setRevealedCells] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setRecallMode(defaultRecallMode);
+    setRevealedCells({});
+  }, [defaultRecallMode, headers, rows]);
 
   const canRecall = headers.length >= 2 && rows.length >= 1;
 

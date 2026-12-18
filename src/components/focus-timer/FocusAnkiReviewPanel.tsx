@@ -3,6 +3,7 @@ import {
   BookOpen,
   Check,
   ExternalLink,
+  HelpCircle,
   Layers,
   Link2,
   Plus
@@ -34,6 +35,53 @@ function formatDisplayLinkTitle(title: string): string {
     return trimmed.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
   }
   return title;
+}
+
+function getQueueDisplayTitle(note: StudyArtifactNote, isDue: boolean): string {
+  if (note.category === "definition" && isDue) {
+    const defText = (note.definition || note.content || "").trim();
+    const normalizedTitle = note.title.trim().toLowerCase();
+    const normalizedTerm = (note.term || "").trim().toLowerCase();
+    const titleRevealsTerm =
+      !normalizedTitle ||
+      (normalizedTerm.length > 0 &&
+        (normalizedTitle === normalizedTerm || normalizedTitle.includes(normalizedTerm)));
+
+    if (defText && titleRevealsTerm) {
+      const compact = defText.replace(/\s+/g, " ");
+      const preview = compact.length > 68 ? `${compact.slice(0, 68).trim()}...` : compact;
+      return `Definition: ${preview}`;
+    }
+    if (titleRevealsTerm) {
+      return "Definition Recall Card";
+    }
+  }
+  return formatDisplayLinkTitle(note.title);
+}
+
+function getQueueActionMeta(
+  note: StudyArtifactNote,
+  isDue: boolean
+): {
+  label: string;
+  isQuestionIcon: boolean;
+} {
+  switch (note.category) {
+    case "reading_passage":
+      return { label: isDue ? "Read Passage" : "Re-read", isQuestionIcon: false };
+    case "qa":
+    case "fill_in_blank":
+    case "multiple_choice":
+    case "multiple_select":
+    case "true_false":
+      return { label: isDue ? "Answer Question" : "Practice Again", isQuestionIcon: true };
+    case "definition":
+      return { label: isDue ? "Recall Term" : "Practice Again", isQuestionIcon: true };
+    case "table":
+      return { label: isDue ? "Quiz Table" : "Review Table", isQuestionIcon: false };
+    default:
+      return { label: isDue ? "Review Note" : "Review Again", isQuestionIcon: false };
+  }
 }
 
 function isReadingDueCheck(note: StudyArtifactNote): boolean {
@@ -147,7 +195,7 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
                 }`}
               >
                 {pendingLinksCount === 0
-                  ? `All ${loginStudyLinks.length} readings caught up`
+                  ? `All ${loginStudyLinks.length} items caught up`
                   : `${reviewedLinksCount}/${loginStudyLinks.length} reviewed`}
               </span>
             </div>
@@ -210,7 +258,8 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
             {visibleLinks.map(linkNote => {
               const dueBadge = formatReadingDueBadge(linkNote);
               const previews = previewSrsIntervals(linkNote, "reading");
-              const displayTitle = formatDisplayLinkTitle(linkNote.title);
+              const displayTitle = getQueueDisplayTitle(linkNote, dueBadge.isDue);
+              const actionMeta = getQueueActionMeta(linkNote, dueBadge.isDue);
               const isUpNext = dueBadge.isDue && linkNote.id === firstDueId;
               const isRatedExpanded = dueBadge.isDue || Boolean(expandedRatedIds[linkNote.id]);
 
@@ -237,7 +286,7 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
                       type="button"
                       onClick={() => onToggleLinkAssignment(linkNote.id)}
                       className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 rounded"
-                      title={`${linkNote.title} — ${!dueBadge.isDue ? "Click to queue for reading now" : "Mark read (Good)"}`}
+                      title={`${displayTitle} — ${!dueBadge.isDue ? "Click to queue for review now" : "Mark reviewed (Good)"}`}
                     >
                       <span
                         className={`w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 border transition-colors ${
@@ -325,7 +374,7 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
                         </button>
                       )}
 
-                      {linkNote.category === "reading_passage" ? (
+                      {linkNote.category !== "url" || !linkNote.url ? (
                         <button
                           type="button"
                           onClick={() => onOpenReaderNote(linkNote.id)}
@@ -341,8 +390,12 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
                               : "bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:border-white/12 dark:text-slate-200 font-medium"
                           }`}
                         >
-                          <BookOpen className="w-3 h-3 shrink-0" />
-                          <span>{!dueBadge.isDue ? "Re-read" : "Read Passage"}</span>
+                          {actionMeta.isQuestionIcon ? (
+                            <HelpCircle className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <BookOpen className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>{actionMeta.label}</span>
                         </button>
                       ) : (
                         <a
@@ -441,7 +494,7 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
           >
             <div className="flex items-center justify-center gap-1.5 text-xs font-medium">
               <Link2 className="w-3.5 h-3.5 text-cyan-500 dark:text-cyan-400" />
-              <span>No Anki reading links or flashcards queued yet for this goal.</span>
+              <span>No Anki study notes, links, or flashcards queued yet for this goal.</span>
             </div>
             {onOpenHubNotes && (
               <button
@@ -450,7 +503,7 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
                 className="keep-white px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <Plus className="w-3 h-3" />
-                <span>Add Reading Link or Flashcard in Hub</span>
+                <span>Add Note, Link, or Flashcard in Hub</span>
               </button>
             )}
           </div>
@@ -465,7 +518,7 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
         >
           <span className={`text-[11px] tabular-nums ${isDark ? "text-slate-300" : "text-slate-500 dark:text-slate-400"}`}>
             {pendingLinksCount > 0 || dueFlashcardsCount > 0
-              ? `${pendingLinksCount} ${pendingLinksCount === 1 ? "reading" : "readings"} · ${dueFlashcardsCount} ${dueFlashcardsCount === 1 ? "flashcard" : "flashcards"} due`
+              ? `${pendingLinksCount} ${pendingLinksCount === 1 ? "item" : "items"} · ${dueFlashcardsCount} ${dueFlashcardsCount === 1 ? "flashcard" : "flashcards"} due`
               : "All queued items reviewed"}
           </span>
           <button

@@ -192,13 +192,10 @@ export function isFlashcardDue(card: FlashcardItem, nowMs: number = Date.now()):
 }
 
 export function isTrackedReadingNote(note: StudyArtifactNote): boolean {
-  if (note.category === "reading_passage") {
-    return Boolean(note.isReadingAssignment);
+  if (note.category === "url") {
+    return Boolean(note.url && (note.requiresLogin || note.isReadingAssignment || note.linkSubtype === "website_reading"));
   }
-  if (note.category === "url" && note.url) {
-    return Boolean(note.requiresLogin || note.isReadingAssignment || note.linkSubtype === "website_reading");
-  }
-  return false;
+  return Boolean(note.isReadingAssignment);
 }
 
 export function isReadingLinkDue(note: StudyArtifactNote, nowMs: number = Date.now()): boolean {
@@ -260,18 +257,21 @@ export function formatReadingDueBadge(
   note: StudyArtifactNote,
   nowMs: number = Date.now()
 ): SrsDueBadgeInfo {
+  const isStudyNote = note.category !== "reading_passage" && note.category !== "url";
   if (note.srsLastRating === "again" && (note.srsIntervalDays ?? 0) === 0) {
-    return { label: "Re-read Soon", isDue: true, tone: "relearn" };
+    return { label: isStudyNote ? "Review Again" : "Re-read Soon", isDue: true, tone: "relearn" };
   }
   if (!note.reviewCompleted && !note.nextReviewAt) {
-    return { label: "Due to Read", isDue: true, tone: "new" };
+    return { label: isStudyNote ? "Due to Review" : "Due to Read", isDue: true, tone: "new" };
   }
   if (note.nextReviewAt) {
     const dueMs = new Date(note.nextReviewAt).getTime();
     if (Number.isFinite(dueMs)) {
       if (dueMs <= nowMs || !note.reviewCompleted) {
         return {
-          label: (note.studyCount || 0) > 0 ? "Due for Re-read" : "Due to Read",
+          label: (note.studyCount || 0) > 0
+            ? (isStudyNote ? "Due for Review" : "Due for Re-read")
+            : (isStudyNote ? "Due to Review" : "Due to Read"),
           isDue: true,
           tone: "due"
         };
@@ -286,8 +286,8 @@ export function formatReadingDueBadge(
     }
   }
   return note.reviewCompleted
-    ? { label: "Studied ✓", isDue: false, tone: "scheduled" }
-    : { label: "Due to Read", isDue: true, tone: "new" };
+    ? { label: isStudyNote ? "Reviewed ✓" : "Studied ✓", isDue: false, tone: "scheduled" }
+    : { label: isStudyNote ? "Due to Review" : "Due to Read", isDue: true, tone: "new" };
 }
 
 export function sortFlashcardsForStudy(

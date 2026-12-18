@@ -1345,7 +1345,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     }
 
     const markLoginRequired = isUrl && !isReadingUrl && (newNoteRequiresLogin || (isLikelyLoginProtectedUrl(trimmedUrl) && !trimmedUrlContext));
-    const markReadingAssignment = (isReadingUrl || isReadingPassage) ? newNoteAssignReading : false;
+    const markReadingAssignment = (!isUrl || isReadingUrl) ? newNoteAssignReading : false;
 
     const choiceSource = isMultipleSelect ? resolvedMulti?.cleanedOptions : resolvedMcq?.cleanedOptions;
     const mcqChoicesFormatted = choiceSource && choiceSource.length > 0
@@ -1567,6 +1567,34 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       }
       return {
         ...n,
+        reviewCompleted: false,
+        nextReviewAt: nowIso,
+        updatedAt: nowIso
+      };
+    });
+    saveHub({
+      ...currentHub,
+      notes: updatedNotes
+    });
+  };
+
+  const handleToggleNoteInReviewQueue = (noteId: string) => {
+    const nowIso = new Date().toISOString();
+    const updatedNotes = currentHub.notes.map(n => {
+      if (n.id !== noteId) return n;
+      const currentlyQueued = isTrackedReadingNote(n);
+      if (currentlyQueued) {
+        return {
+          ...n,
+          isReadingAssignment: false,
+          reviewCompleted: undefined,
+          nextReviewAt: undefined,
+          updatedAt: nowIso
+        };
+      }
+      return {
+        ...n,
+        isReadingAssignment: true,
         reviewCompleted: false,
         nextReviewAt: nowIso,
         updatedAt: nowIso
@@ -3810,16 +3838,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         required={newNoteScreenshots.length === 0}
                       />
                       {newNoteCategory === "reading_passage" && (
-                        <div className="space-y-1.5 pt-0.5">
-                          <label className="flex items-center gap-2 text-xs text-cyan-700 dark:text-cyan-300 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={newNoteAssignReading}
-                              onChange={e => setNewNoteAssignReading(e.target.checked)}
-                              className="rounded border-cyan-400 text-cyan-600 focus:ring-cyan-500"
-                            />
-                            <span>Add to Anki Reading Queue (remind me to re-read via spaced repetition)</span>
-                          </label>
+                        <div className="pt-0.5">
                           <label className="flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300 cursor-pointer select-none">
                             <input
                               type="checkbox"
@@ -3832,6 +3851,18 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         </div>
                       )}
                     </div>
+                  )}
+
+                  {newNoteCategory !== "url" && newNoteCategory !== "reading_url" && (
+                    <label className="flex items-center gap-2 text-xs text-cyan-700 dark:text-cyan-300 cursor-pointer select-none pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={newNoteAssignReading}
+                        onChange={e => setNewNoteAssignReading(e.target.checked)}
+                        className="rounded border-cyan-400 text-cyan-600 focus:ring-cyan-500"
+                      />
+                      <span>Add to Anki Study &amp; Reading Queue (review with spaced repetition)</span>
+                    </label>
                   )}
 
                   {/* Screenshot Capture & Paste Strip (All Note Types) */}
@@ -4132,6 +4163,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         : note.content;
 
                     const imageCount = note.screenshots?.length || 0;
+                    const isQueuedForAnki = isTrackedReadingNote(note);
 
                     return (
                     <div
@@ -4231,6 +4263,12 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                   <span className="tabular-nums">{imageCount} {imageCount === 1 ? "image" : "images"}</span>
                                 </>
                               )}
+                              {isQueuedForAnki && note.category !== "url" && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-cyan-700 dark:text-cyan-300 font-medium">Anki Queue</span>
+                                </>
+                              )}
                             </div>
 
                             <h4
@@ -4247,7 +4285,25 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                             </h4>
                           </div>
 
-                          <div className="flex items-center gap-0.5 shrink-0">
+                          <div className="flex items-center gap-1 shrink-0">
+                            {note.category !== "url" && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleNoteInReviewQueue(note.id)}
+                                className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors border ${
+                                  isQueuedForAnki
+                                    ? "bg-cyan-50 border-cyan-300 text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:border-cyan-500/40 dark:text-cyan-200 dark:hover:bg-cyan-900/50"
+                                    : "bg-slate-50 border-slate-200 text-slate-600 hover:border-cyan-400 hover:text-cyan-700 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:border-cyan-500/50 dark:hover:text-cyan-300"
+                                }`}
+                                title={
+                                  isQueuedForAnki
+                                    ? "In Anki Study & Reading Queue — click to remove"
+                                    : "Add to Anki Study & Reading Queue"
+                                }
+                              >
+                                {isQueuedForAnki ? "In Queue ✓" : "+ Queue"}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() =>
@@ -4347,15 +4403,26 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               </div>
                             )}
 
-                            <div className="flex items-center justify-between pt-1">
-                              <button
-                                type="button"
-                                onClick={() => setExpandedNoteIds(prev => ({ ...prev, [note.id]: true }))}
-                                className="text-xs font-medium text-violet-700 hover:text-violet-900 dark:text-violet-300 dark:hover:text-violet-200 inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <span>{isQuestionCard ? "Practice & Reveal Answer" : "Open Full Note"}</span>
-                                <ChevronRight className="w-3.5 h-3.5" />
-                              </button>
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedNoteIds(prev => ({ ...prev, [note.id]: true }))}
+                                  className="text-xs font-medium text-violet-700 hover:text-violet-900 dark:text-violet-300 dark:hover:text-violet-200 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <span>{isQuestionCard ? "Practice & Reveal Answer" : "Open Full Note"}</span>
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                </button>
+                                {isQueuedForAnki && note.category !== "url" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveReaderNoteId(note.id)}
+                                    className="text-xs font-semibold text-cyan-700 hover:text-cyan-900 dark:text-cyan-300 dark:hover:text-cyan-200 inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <span>Review</span>
+                                  </button>
+                                )}
+                              </div>
                               <span className="text-[11px] text-slate-400 tabular-nums">
                                 {new Date(note.updatedAt).toLocaleDateString()}
                               </span>
@@ -5436,15 +5503,26 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                       </div>
 
                       {isCardExpanded && (
-                        <div className="text-[11px] text-slate-400 pt-3 border-t border-slate-100 dark:border-slate-800/60 flex items-center justify-between mt-3 tabular-nums">
+                        <div className="text-[11px] text-slate-400 pt-3 border-t border-slate-100 dark:border-slate-800/60 flex items-center justify-between gap-2 mt-3 tabular-nums">
                           <span>Updated {new Date(note.updatedAt).toLocaleDateString()}</span>
-                          <button
-                            type="button"
-                            onClick={() => setExpandedNoteIds(prev => ({ ...prev, [note.id]: false }))}
-                            className="text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
-                          >
-                            Collapse
-                          </button>
+                          <div className="flex items-center gap-3">
+                            {isQueuedForAnki && note.category !== "url" && note.category !== "reading_passage" && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveReaderNoteId(note.id)}
+                                className="text-xs font-semibold text-cyan-700 hover:text-cyan-900 dark:text-cyan-300 dark:hover:text-cyan-200 cursor-pointer"
+                              >
+                                Practice &amp; Rate (Anki)
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setExpandedNoteIds(prev => ({ ...prev, [note.id]: false }))}
+                              className="text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+                            >
+                              Collapse
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -5648,7 +5726,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                 <h4 className="text-sm font-semibold text-amber-950 dark:text-amber-200">
                                   {loginPromptLink
                                     ? `Study Assignment: "${loginPromptLink.title}"`
-                                    : "Reading & Study Links (Anki Spaced Review)"}
+                                    : "Anki Study & Reading Queue"}
                                 </h4>
                                 {loginStudyLinks.length > 0 && (
                                   <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
@@ -5662,7 +5740,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               </div>
                               <p className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">
                                 {loginPromptLink?.note ||
-                                  "Open a link to read/study, then rate recall (Again / Hard / Good / Easy) to schedule its next due date:"}
+                                  "Open an item to review or practice active recall, then rate recall (Again / Hard / Good / Easy) to schedule its next due date:"}
                               </p>
                             </div>
                           </div>
@@ -5708,6 +5786,32 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                             {loginStudyLinks.map(linkNote => {
                               const dueBadge = formatReadingDueBadge(linkNote);
                               const previews = previewSrsIntervals(linkNote, "reading");
+                              const defText = (linkNote.definition || linkNote.content || "").trim();
+                              const normalizedTitle = linkNote.title.trim().toLowerCase();
+                              const normalizedTerm = (linkNote.term || "").trim().toLowerCase();
+                              const hideDefTitle =
+                                linkNote.category === "definition" &&
+                                dueBadge.isDue &&
+                                (!normalizedTitle ||
+                                  (normalizedTerm.length > 0 &&
+                                    (normalizedTitle === normalizedTerm || normalizedTitle.includes(normalizedTerm))));
+                              const displayQueueTitle = hideDefTitle
+                                ? defText
+                                  ? `Definition: ${defText.replace(/\s+/g, " ").slice(0, 68)}${defText.length > 68 ? "..." : ""}`
+                                  : "Definition Recall Card"
+                                : linkNote.title;
+                              const actionLabel =
+                                linkNote.category === "reading_passage"
+                                  ? !dueBadge.isDue ? "Re-read" : "Read Passage"
+                                  : linkNote.category === "definition"
+                                  ? !dueBadge.isDue ? "Practice Again" : "Recall Term"
+                                  : linkNote.category === "table"
+                                  ? !dueBadge.isDue ? "Review Table" : "Quiz Table"
+                                  : ["qa", "fill_in_blank", "multiple_choice", "multiple_select", "true_false"].includes(linkNote.category)
+                                  ? !dueBadge.isDue ? "Practice Again" : "Answer Question"
+                                  : !dueBadge.isDue ? "Review Again" : "Review Note";
+                              const isQuestionCategory = ["qa", "fill_in_blank", "multiple_choice", "multiple_select", "true_false", "definition"].includes(linkNote.category);
+
                               return (
                                 <div
                                   key={linkNote.id}
@@ -5733,7 +5837,10 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                       <span className={`text-xs font-medium truncate ${
                                         !dueBadge.isDue ? "line-through text-slate-500 dark:text-slate-400" : "text-slate-900 dark:text-slate-100"
                                       }`}>
-                                        {linkNote.title}
+                                        {displayQueueTitle}
+                                      </span>
+                                      <span className="text-[10px] text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0 hidden sm:inline">
+                                        · {formatCategoryLabel(linkNote.category)}
                                       </span>
                                       <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
                                         !dueBadge.isDue
@@ -5744,14 +5851,18 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                       </span>
                                     </button>
 
-                                    {linkNote.category === "reading_passage" ? (
+                                    {linkNote.category !== "url" || !linkNote.url ? (
                                       <button
                                         type="button"
                                         onClick={() => setActiveReaderNoteId(linkNote.id)}
                                         className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                                       >
-                                        <BookOpen className="w-3 h-3 shrink-0" />
-                                        <span>{!dueBadge.isDue ? "Re-read" : "Read Passage"}</span>
+                                        {isQuestionCategory ? (
+                                          <HelpCircle className="w-3 h-3 shrink-0" />
+                                        ) : (
+                                          <BookOpen className="w-3 h-3 shrink-0" />
+                                        )}
+                                        <span>{actionLabel}</span>
                                       </button>
                                     ) : (
                                       <a
