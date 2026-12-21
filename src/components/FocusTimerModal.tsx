@@ -2267,7 +2267,7 @@ export default function FocusTimerModal({
         setScreenshotFallbackNotice(null);
         setTimeout(() => setNoteSavedFeedback(null), feedbackTimeoutMs);
         requestAnimationFrame(() => {
-          liveNoteUrlRef.current?.focus();
+          liveNoteTitleRef.current?.focus();
         });
       }
       return;
@@ -2329,8 +2329,6 @@ export default function FocusTimerModal({
         liveNoteQuestionRef.current?.focus();
       } else if (isDefinition) {
         liveNoteTermRef.current?.focus();
-      } else if (isUrl) {
-        liveNoteUrlRef.current?.focus();
       } else {
         liveNoteTitleRef.current?.focus();
       }
@@ -6107,8 +6105,8 @@ export default function FocusTimerModal({
             />
 
             {/* Footer */}
-            <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-white/10">
-              <div className="flex items-center gap-1.5 min-w-0 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-3 border-t border-slate-200 dark:border-white/10">
+              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 shrink-0 max-w-full">
                 <span className="tabular-nums whitespace-nowrap">
                   {activeGoal?.knowledgeHub?.notes?.length || 0} saved in hub
                 </span>
@@ -6117,7 +6115,7 @@ export default function FocusTimerModal({
                 </span>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 shrink-0 ml-auto">
                 <button
                   type="button"
                   onClick={() => setShowLiveNotes(false)}
