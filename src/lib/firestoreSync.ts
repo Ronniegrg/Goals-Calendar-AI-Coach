@@ -1352,3 +1352,96 @@ export async function syncWorkspaceToFirestore(
     deleteRemovedDocs(uid, "coachChats", activeChatIds)
   ]);
 }
+
+function parseTimestampMs(value?: string | number | null): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const ms = new Date(value).getTime();
+    if (Number.isFinite(ms)) return ms;
+  }
+  return 0;
+}
+
+/**
+ * Keeps the local goals/study hubs as the source of truth when Firestore writes
+ * failed (e.g. daily quota exceeded), while still bringing in any remote-only
+ * goals/notes/tests/flashcards created on another device after `dirtySinceMs`.
+ */
+export function mergeGoalsPreservingUnsyncedLocal(
+  localGoals: Goal[],
+  remoteGoals: Goal[],
+  dirtySinceMs: number
+): Goal[] {
+  const localGoalMap = new Map<string, Goal>();
+  const mergedGoals: Goal[] = localGoals.map((g) => {
+    localGoalMap.set(g.id, g);
+    return g;
+  });
+
+  for (const remoteGoal of remoteGoals) {
+    const localGoal = localGoalMap.get(remoteGoal.id);
+    if (!localGoal) {
+      // Only adopt a remote-only goal if it appears newer than when local went unsynced
+      const remoteGoalTs = Math.max(
+        ...(remoteGoal.knowledgeHub?.notes || []).map((n) => Math.max(parseTimestampMs(n.updatedAt), parseTimestampMs(n.createdAt))),
+        ...(remoteGoal.knowledgeHub?.tests || []).map((t) => Math.max(parseTimestampMs(t.completedAt), parseTimestampMs(t.createdAt))),
+        ...(remoteGoal.knowledgeHub?.flashcards || []).map((c) => parseTimestampMs(c.lastReviewedAt)),
+        0
+      );
+      if (dirtySinceMs > 0 && remoteGoalTs > dirtySinceMs) {
+        mergedGoals.push(remoteGoal);
+      }
+      continue;
+    }
+
+    const remoteHub = remoteGoal.knowledgeHub;
+    if (!remoteHub) continue;
+
+    const localHub = localGoal.knowledgeHub || {
+      notes: [],
+      tests: [],
+      flashcards: [],
+      overallMasteryScore: 0
+    };
+
+    const localNoteIds = new Set(localHub.notes.map((n) => n.id));
+    const localTestIds = new Set(localHub.tests.map((t) => t.id));
+    const localCardIds = new Set(localHub.flashcards.map((c) => c.id));
+
+    const extraRemoteNotes = remoteHub.notes.filter((n) => {
+      if (localNoteIds.has(n.id)) return false;
+      const ts = Math.max(parseTimestampMs(n.updatedAt), parseTimestampMs(n.createdAt));
+      return dirtySinceMs > 0 && ts > dirtySinceMs;
+    });
+
+    const extraRemoteTests = remoteHub.tests.filter((t) => {
+      if (localTestIds.has(t.id)) return false;
+      const ts = Math.max(parseTimestampMs(t.completedAt), parseTimestampMs(t.createdAt));
+      return dirtySinceMs > 0 && ts > dirtySinceMs;
+    });
+
+    const extraRemoteCards = remoteHub.flashcards.filter((c) => {
+      if (localCardIds.has(c.id)) return false;
+      const ts = parseTimestampMs(c.lastReviewedAt);
+      return dirtySinceMs > 0 && ts > dirtySinceMs;
+    });
+
+    if (extraRemoteNotes.length > 0 || extraRemoteTests.length > 0 || extraRemoteCards.length > 0) {
+      const idx = mergedGoals.findIndex((g) => g.id === localGoal.id);
+      if (idx >= 0) {
+        mergedGoals[idx] = {
+          ...localGoal,
+          knowledgeHub: {
+            ...localHub,
+            notes: [...localHub.notes, ...extraRemoteNotes],
+            tests: [...localHub.tests, ...extraRemoteTests],
+            flashcards: [...localHub.flashcards, ...extraRemoteCards]
+          }
+        };
+      }
+    }
+  }
+
+  return mergedGoals;
+}
+

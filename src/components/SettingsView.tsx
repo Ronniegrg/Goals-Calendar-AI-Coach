@@ -183,7 +183,12 @@ export default function SettingsView({
   // Sync settings helpers
   const handleToggleSound = (enabled: boolean) => {
     setSoundAlerts(enabled);
-    localStorage.setItem("sound_alerts_enabled", enabled ? "true" : "false");
+    const val = enabled ? "true" : "false";
+    localStorage.setItem("sound_alerts_enabled", val);
+    localStorage.setItem("focus_timer_sound_enabled_v2", val);
+    try {
+      window.dispatchEvent(new CustomEvent("focus_sound_pref_changed", { detail: { enabled } }));
+    } catch {}
     onNotify?.("Sound Preferences", `Audio chime ${enabled ? "enabled" : "muted"}.`, "success");
   };
 

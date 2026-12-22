@@ -48,6 +48,7 @@ import {
   ensureParentWorkspaceDoc,
   FirestoreWorkspaceState,
   loadUserWorkspaceFromFirestore,
+  mergeGoalsPreservingUnsyncedLocal,
   subscribeToWorkspaceUpdates,
   syncWorkspaceToFirestore
 } from "./lib/firestoreSync";
@@ -723,40 +724,118 @@ export default function App() {
   }, [themeMode]);
 
   // Synchronous local persistence + Debounced Cloud Synchronization with auto-retry and offline resilience
+  const FIRESTORE_DIRTY_META_KEY = "firestore_unsynced_meta_v1";
   const syncDebounceTimerRef = useRef<any>(null);
   const isSyncingRef = useRef<boolean>(false);
   const pendingSyncDataRef = useRef<SyncData | null>(null);
+  const firestoreQuotaCooldownUntilRef = useRef<number>(0);
+  const quotaToastShownRef = useRef<boolean>(false);
+
+  const readFirestoreDirtyMeta = (): { uid: string; since: number; updatedAt: number; reason: "quota" | "error" } | null => {
+    try {
+      const raw = localStorage.getItem(FIRESTORE_DIRTY_META_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.uid === "string" && typeof parsed.since === "number") {
+        return parsed;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const hasUnsyncedLocalForUid = (uid: string): boolean => {
+    const meta = readFirestoreDirtyMeta();
+    return Boolean(meta && meta.uid === uid);
+  };
+
+  const markFirestoreDirty = (uid: string, reason: "quota" | "error") => {
+    const now = Date.now();
+    const existing = readFirestoreDirtyMeta();
+    const meta = {
+      uid,
+      since: existing && existing.uid === uid ? existing.since : now,
+      updatedAt: now,
+      reason: reason === "quota" || (existing && existing.uid === uid && existing.reason === "quota") ? "quota" : "error"
+    };
+    try {
+      localStorage.setItem(FIRESTORE_DIRTY_META_KEY, JSON.stringify(meta));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const clearFirestoreDirty = (uid?: string) => {
+    if (uid) {
+      const existing = readFirestoreDirtyMeta();
+      if (existing && existing.uid !== uid) return;
+    }
+    try {
+      localStorage.removeItem(FIRESTORE_DIRTY_META_KEY);
+    } catch {
+      // ignore
+    }
+    firestoreQuotaCooldownUntilRef.current = 0;
+  };
 
   const executeCloudPost = async (payload: SyncData, retryCount = 0): Promise<boolean> => {
     const fbUser = firebaseUserRef.current;
     let firestoreOk = false;
+    const isQuotaCoolingDown = Date.now() < firestoreQuotaCooldownUntilRef.current;
 
     if (fbUser && fbUser.emailVerified && !isHydratingFirestoreRef.current && retryCount === 0) {
-      try {
-        await syncWorkspaceToFirestore(fbUser, {
-          email: fbUser.email || payload.userEmail || userEmail,
-          displayName: fbUser.displayName,
-          goals: payload.goals,
-          events: payload.events,
-          availability: payload.availability,
-          notifications: payload.notifications,
-          coachChatSessions: payload.coachChatSessions || coachChatSessionsRef.current,
-          activeCoachChatId: payload.activeCoachChatId || activeCoachChatIdRef.current,
-          coachPersona: payload.coachPersona || coachPersonaRef.current,
-          autopilotMode: autopilotModeRef.current,
-          autopilotPacing: autopilotPacingRef.current,
-          burnoutLimits: burnoutLimitsRef.current,
-          energyProfile: energyProfileRef.current,
-          customTemplates: payload.customTemplates,
-          aiCoachExclusiveGoals: aiCoachExclusiveGoalsRef.current
-        });
-        firestoreOk = true;
-      } catch (fsErr: any) {
-        const msg = fsErr?.message || String(fsErr);
-        if (msg.toLowerCase().includes("quota exceeded")) {
-          console.warn("Firestore daily free-tier quota exceeded; changes remain safe locally and will sync again tomorrow.");
-        } else {
-          console.warn("Firestore cloud sync note:", msg);
+      if (isQuotaCoolingDown) {
+        // Already known to be over daily quota; keep changes marked unsynced locally without hammering Firestore
+        markFirestoreDirty(fbUser.uid, "quota");
+      } else {
+        try {
+          const hadUnsynced = hasUnsyncedLocalForUid(fbUser.uid);
+          await syncWorkspaceToFirestore(fbUser, {
+            email: fbUser.email || payload.userEmail || userEmail,
+            displayName: fbUser.displayName,
+            goals: payload.goals,
+            events: payload.events,
+            availability: payload.availability,
+            notifications: payload.notifications,
+            coachChatSessions: payload.coachChatSessions || coachChatSessionsRef.current,
+            activeCoachChatId: payload.activeCoachChatId || activeCoachChatIdRef.current,
+            coachPersona: payload.coachPersona || coachPersonaRef.current,
+            autopilotMode: autopilotModeRef.current,
+            autopilotPacing: autopilotPacingRef.current,
+            burnoutLimits: burnoutLimitsRef.current,
+            energyProfile: energyProfileRef.current,
+            customTemplates: payload.customTemplates,
+            aiCoachExclusiveGoals: aiCoachExclusiveGoalsRef.current
+          });
+          firestoreOk = true;
+          clearFirestoreDirty(fbUser.uid);
+          if (hadUnsynced) {
+            quotaToastShownRef.current = false;
+            triggerSystemNotification(
+              "Cloud Sync Restored",
+              "Your saved study cards and progress are now backed up to Firestore.",
+              "success"
+            );
+          }
+        } catch (fsErr: any) {
+          const msg = fsErr?.message || String(fsErr);
+          const isQuotaErr = msg.toLowerCase().includes("quota exceeded");
+          markFirestoreDirty(fbUser.uid, isQuotaErr ? "quota" : "error");
+          if (isQuotaErr) {
+            firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+            console.warn("Firestore daily free-tier quota exceeded; changes remain safe locally and will sync again tomorrow.");
+            if (!quotaToastShownRef.current) {
+              quotaToastShownRef.current = true;
+              triggerSystemNotification(
+                "Cloud Quota Reached",
+                "Daily Firestore limit reached. Your new cards and edits are saved safely on this device and will upload automatically once quota resets.",
+                "warning"
+              );
+            }
+          } else {
+            console.warn("Firestore cloud sync note:", msg);
+          }
         }
       }
     }
@@ -1238,22 +1317,122 @@ export default function App() {
       }
     };
 
+    const reconcileAndPushUnsyncedLocal = async (
+      user: User,
+      remote: FirestoreWorkspaceState | null
+    ) => {
+      if (disposed) return;
+      const dirtyMeta = readFirestoreDirtyMeta();
+      if (!dirtyMeta || dirtyMeta.uid !== user.uid) return;
+
+      isHydratingFirestoreRef.current = true;
+      try {
+        const cleanRemoteGoals = remote
+          ? remote.goals.filter((g: any) => !["g1", "g2", "g3", "g4", "g_python"].includes(g.id))
+          : [];
+        const localGoalsList = goalsRef.current.filter(
+          (g: any) => !["g1", "g2", "g3", "g4", "g_python"].includes(g.id)
+        );
+        const mergedGoals = mergeGoalsPreservingUnsyncedLocal(
+          localGoalsList,
+          cleanRemoteGoals,
+          dirtyMeta.since
+        );
+
+        let localTemplates: any[] = [];
+        try {
+          const raw = localStorage.getItem("focus_timer_custom_templates_v2");
+          if (raw) localTemplates = JSON.parse(raw);
+        } catch {
+          // ignore
+        }
+
+        if (mergedGoals !== localGoalsList) {
+          setGoals(mergedGoals);
+          goalsRef.current = mergedGoals;
+          try {
+            localStorage.setItem("cached_goals", JSON.stringify(mergedGoals));
+            localStorage.setItem("local_last_updated", Date.now().toString());
+          } catch {
+            // ignore
+          }
+        }
+
+        if (Date.now() < firestoreQuotaCooldownUntilRef.current) {
+          setSyncStatus("offline");
+          return;
+        }
+
+        await syncWorkspaceToFirestore(user, {
+          email: user.email || userEmail,
+          displayName: user.displayName,
+          goals: mergedGoals,
+          events: eventsRef.current,
+          availability: availabilityRef.current,
+          notifications: notificationsRef.current,
+          coachChatSessions: coachChatSessionsRef.current,
+          activeCoachChatId: activeCoachChatIdRef.current,
+          coachPersona: coachPersonaRef.current,
+          autopilotMode: autopilotModeRef.current,
+          autopilotPacing: autopilotPacingRef.current,
+          burnoutLimits: burnoutLimitsRef.current,
+          energyProfile: energyProfileRef.current,
+          customTemplates: localTemplates,
+          aiCoachExclusiveGoals: aiCoachExclusiveGoalsRef.current
+        });
+
+        clearFirestoreDirty(user.uid);
+        quotaToastShownRef.current = false;
+        setLastSynced(new Date().toLocaleTimeString());
+        setSyncStatus("synced");
+        triggerSystemNotification(
+          "Cloud Sync Restored",
+          "Your saved study cards and progress from while over quota are now backed up to Firestore.",
+          "success"
+        );
+      } catch (err: any) {
+        const msg = err?.message || String(err);
+        const isQuotaErr = msg.toLowerCase().includes("quota exceeded");
+        markFirestoreDirty(user.uid, isQuotaErr ? "quota" : "error");
+        if (isQuotaErr) {
+          firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+          if (!quotaToastShownRef.current) {
+            quotaToastShownRef.current = true;
+            triggerSystemNotification(
+              "Cloud Quota Still Reached",
+              "Your unsynced study cards remain safe on this device and will upload automatically once quota resets.",
+              "warning"
+            );
+          }
+        }
+        setSyncStatus("offline");
+      } finally {
+        isHydratingFirestoreRef.current = false;
+      }
+    };
+
     const attachLiveListener = (user: User) => {
       if (disposed || unsubscribeSnapshot) return;
       unsubscribeSnapshot = subscribeToWorkspaceUpdates(user.uid, {
         onWorkspaceChange: (remote) => {
           if (disposed || isSyncingRef.current || pendingSyncDataRef.current) return;
+          // Never overwrite unsynced local changes with an older Firestore snapshot
+          if (hasUnsyncedLocalForUid(user.uid)) return;
           void applyRemoteWorkspace(user, remote, false);
         },
         onError: (err) => {
           const msg = (err as any)?.message || String(err);
           console.warn("Firestore live listener note:", msg);
           if (msg.toLowerCase().includes("quota exceeded")) {
-            triggerSystemNotification(
-              "Cloud Quota Reached",
-              "Free-tier daily Firestore limit reached; your work remains safe locally and resumes syncing tomorrow.",
-              "warning"
-            );
+            firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+            if (!quotaToastShownRef.current) {
+              quotaToastShownRef.current = true;
+              triggerSystemNotification(
+                "Cloud Quota Reached",
+                "Free-tier daily Firestore limit reached; your work remains safe locally and resumes syncing tomorrow.",
+                "warning"
+              );
+            }
           }
         }
       });
@@ -1294,7 +1473,10 @@ export default function App() {
 
       try {
         const remote = await loadUserWorkspaceFromFirestore(user.uid);
-        if (remote && remote.hasRemoteData) {
+        if (hasUnsyncedLocalForUid(user.uid)) {
+          // Local browser has unsynced study cards (e.g. saved while over quota): preserve & push up!
+          await reconcileAndPushUnsyncedLocal(user, remote);
+        } else if (remote && remote.hasRemoteData) {
           await applyRemoteWorkspace(user, remote, true);
         } else {
           // Firestore is empty for this account: first create parent /users/{uid} doc so media & subcollection rules pass
@@ -1347,21 +1529,29 @@ export default function App() {
             customTemplates: localTemplates,
             aiCoachExclusiveGoals: aiCoachExclusiveGoalsRef.current
           });
+          clearFirestoreDirty(user.uid);
         }
-        setLastSynced(new Date().toLocaleTimeString());
-        setSyncStatus("synced");
+        if (!hasUnsyncedLocalForUid(user.uid)) {
+          setLastSynced(new Date().toLocaleTimeString());
+          setSyncStatus("synced");
+        }
         attachLiveListener(user);
       } catch (err: any) {
         const msg = err?.message || String(err);
         console.warn("Firestore workspace load note:", msg);
-        if (msg.toLowerCase().includes("quota exceeded")) {
-          triggerSystemNotification(
-            "Cloud Quota Reached",
-            "Free-tier daily Firestore limit reached; your work remains safe locally and resumes syncing tomorrow.",
-            "warning"
-          );
+        const isQuotaErr = msg.toLowerCase().includes("quota exceeded");
+        if (isQuotaErr) {
+          firestoreQuotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+          if (!quotaToastShownRef.current) {
+            quotaToastShownRef.current = true;
+            triggerSystemNotification(
+              "Cloud Quota Reached",
+              "Free-tier daily Firestore limit reached; your work remains safe locally and resumes syncing tomorrow.",
+              "warning"
+            );
+          }
         }
-        setSyncStatus("synced");
+        setSyncStatus(hasUnsyncedLocalForUid(user.uid) ? "offline" : "synced");
         attachLiveListener(user);
       } finally {
         isHydratingFirestoreRef.current = false;
@@ -1378,10 +1568,24 @@ export default function App() {
       if (nowMs - lastForegroundCheckAt < 25_000) return;
       lastForegroundCheckAt = nowMs;
 
+      if (hasUnsyncedLocalForUid(fbUser.uid)) {
+        if (nowMs < firestoreQuotaCooldownUntilRef.current) return;
+        void loadUserWorkspaceFromFirestore(fbUser.uid)
+          .then((remote) => {
+            if (disposed || isSyncingRef.current || pendingSyncDataRef.current) return;
+            return reconcileAndPushUnsyncedLocal(fbUser, remote);
+          })
+          .catch(() => {
+            // Silently ignore transient retry failure; local data stays protected
+          });
+        return;
+      }
+
       void loadUserWorkspaceFromFirestore(fbUser.uid)
         .then((remote) => {
           if (disposed || !remote || !remote.hasRemoteData) return;
           if (isSyncingRef.current || pendingSyncDataRef.current) return;
+          if (hasUnsyncedLocalForUid(fbUser.uid)) return;
           return applyRemoteWorkspace(fbUser, remote, false);
         })
         .catch(() => {

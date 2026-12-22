@@ -455,3 +455,31 @@ export function updateReadingLinkProgressNote(
   };
 }
 
+export function removeNoteFromReadingQueue(
+  note: StudyArtifactNote,
+  nowMs: number = Date.now()
+): StudyArtifactNote {
+  const nowIso = new Date(nowMs).toISOString();
+  const {
+    reviewCompleted: _prevReviewCompleted,
+    nextReviewAt: _prevNextReviewAt,
+    ...rest
+  } = note;
+
+  if (note.category === "url") {
+    return {
+      ...rest,
+      isReadingAssignment: false,
+      requiresLogin: false,
+      linkSubtype: note.linkSubtype === "website_reading" ? "video_resource" : note.linkSubtype,
+      updatedAt: nowIso
+    };
+  }
+
+  return {
+    ...rest,
+    isReadingAssignment: false,
+    updatedAt: nowIso
+  };
+}
+

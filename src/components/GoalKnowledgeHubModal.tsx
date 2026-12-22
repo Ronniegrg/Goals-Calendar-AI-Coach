@@ -119,6 +119,7 @@ import {
   isReadingLinkDue,
   isTrackedReadingNote,
   previewSrsIntervals,
+  removeNoteFromReadingQueue,
   sortFlashcardsForStudy,
   sortReadingLinksForStudy,
   updateReadingLinkProgressNote
@@ -270,6 +271,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const [lightboxScreenshotUrl, setLightboxScreenshotUrl] = useState<string | null>(null);
   const [activeReaderNoteId, setActiveReaderNoteId] = useState<string | null>(null);
   const [editingQueueProgressNoteId, setEditingQueueProgressNoteId] = useState<string | null>(null);
+  const [confirmDeleteQueueNoteId, setConfirmDeleteQueueNoteId] = useState<string | null>(null);
   const [generatingPassageTestNoteId, setGeneratingPassageTestNoteId] = useState<string | null>(null);
   const [readerQuizError, setReaderQuizError] = useState<string | null>(null);
   const hubScreenshotFileInputRef = React.useRef<HTMLInputElement>(null);
@@ -1498,6 +1500,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   };
 
   const handleDeleteNote = (noteId: string) => {
+    if (activeReaderNoteId === noteId) setActiveReaderNoteId(null);
+    if (confirmDeleteQueueNoteId === noteId) setConfirmDeleteQueueNoteId(null);
     saveHub({
       ...currentHub,
       notes: currentHub.notes.filter(n => n.id !== noteId)
@@ -1578,19 +1582,28 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     });
   };
 
+  const handleRemoveNoteFromReviewQueue = (noteId: string) => {
+    const target = currentHub.notes.find(n => n.id === noteId);
+    if (!target) return;
+    if (activeReaderNoteId === noteId) setActiveReaderNoteId(null);
+    if (confirmDeleteQueueNoteId === noteId) setConfirmDeleteQueueNoteId(null);
+    saveHub({
+      ...currentHub,
+      notes: currentHub.notes.map(n =>
+        n.id === noteId ? removeNoteFromReadingQueue(n) : n
+      )
+    });
+    setAiNotice(`Removed "${target.title}" from the review queue (still saved in Notes).`);
+    setTimeout(() => setAiNotice(null), 4000);
+  };
+
   const handleToggleNoteInReviewQueue = (noteId: string) => {
     const nowIso = new Date().toISOString();
     const updatedNotes = currentHub.notes.map(n => {
       if (n.id !== noteId) return n;
       const currentlyQueued = isTrackedReadingNote(n);
       if (currentlyQueued) {
-        return {
-          ...n,
-          isReadingAssignment: false,
-          reviewCompleted: undefined,
-          nextReviewAt: undefined,
-          updatedAt: nowIso
-        };
+        return removeNoteFromReadingQueue(n);
       }
       return {
         ...n,
@@ -5851,31 +5864,82 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                       </span>
                                     </button>
 
-                                    {linkNote.category !== "url" || !linkNote.url ? (
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      {linkNote.category !== "url" || !linkNote.url ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => setActiveReaderNoteId(linkNote.id)}
+                                          className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                                        >
+                                          {isQuestionCategory ? (
+                                            <HelpCircle className="w-3 h-3 shrink-0" />
+                                          ) : (
+                                            <BookOpen className="w-3 h-3 shrink-0" />
+                                          )}
+                                          <span>{actionLabel}</span>
+                                        </button>
+                                      ) : (
+                                        <a
+                                          href={linkNote.url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                                        >
+                                          <span>{!dueBadge.isDue ? "Review Link" : linkNote.linkSubtype === "website_reading" ? "Go Read" : "Go Study"}</span>
+                                          <ExternalLink className="w-3 h-3 shrink-0" />
+                                        </a>
+                                      )}
+
                                       <button
                                         type="button"
-                                        onClick={() => setActiveReaderNoteId(linkNote.id)}
-                                        className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                                        onClick={() =>
+                                          setConfirmDeleteQueueNoteId(prev =>
+                                            prev === linkNote.id ? null : linkNote.id
+                                          )
+                                        }
+                                        aria-label={`Remove or delete ${displayQueueTitle}`}
+                                        title="Remove from queue or delete card"
+                                        className={`p-1 rounded-md transition-colors cursor-pointer shrink-0 ${
+                                          confirmDeleteQueueNoteId === linkNote.id
+                                            ? "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
+                                            : "text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-300 dark:hover:bg-rose-500/15"
+                                        }`}
                                       >
-                                        {isQuestionCategory ? (
-                                          <HelpCircle className="w-3 h-3 shrink-0" />
-                                        ) : (
-                                          <BookOpen className="w-3 h-3 shrink-0" />
-                                        )}
-                                        <span>{actionLabel}</span>
+                                        <Trash2 className="w-3.5 h-3.5" />
                                       </button>
-                                    ) : (
-                                      <a
-                                        href={linkNote.url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="keep-white px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                                      >
-                                        <span>{!dueBadge.isDue ? "Review Link" : linkNote.linkSubtype === "website_reading" ? "Go Read" : "Go Study"}</span>
-                                        <ExternalLink className="w-3 h-3 shrink-0" />
-                                      </a>
-                                    )}
+                                    </div>
                                   </div>
+
+                                  {confirmDeleteQueueNoteId === linkNote.id && (
+                                    <div className="ml-6 px-2.5 py-2 rounded-lg border bg-rose-50 border-rose-200 text-rose-900 dark:bg-rose-950/35 dark:border-rose-500/35 dark:text-rose-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                      <span className="font-medium">Remove this card?</span>
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRemoveNoteFromReviewQueue(linkNote.id)}
+                                          className="px-2 py-1 rounded-md border bg-white hover:bg-slate-100 border-slate-300 text-slate-800 dark:bg-white/10 dark:hover:bg-white/15 dark:border-white/20 dark:text-white font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                                          title="Takes it out of the queue but keeps the note saved in your Hub"
+                                        >
+                                          Remove from Queue
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteNote(linkNote.id)}
+                                          className="keep-white px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-500 !text-white font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                                          title="Permanently deletes this note from your Hub"
+                                        >
+                                          Delete Permanently
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteQueueNoteId(null)}
+                                          className="px-2 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-rose-100/70 dark:text-slate-300 dark:hover:text-white dark:hover:bg-white/10 font-medium whitespace-nowrap cursor-pointer transition-colors"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
 
                                   {(linkNote.readingProgressNote || editingQueueProgressNoteId === linkNote.id) && (
                                     <ReadingProgressNoteBar
@@ -6291,6 +6355,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
               onToggleLinkAssignment={handleToggleLinkAssignment}
               onOpenReaderNote={(noteId) => setActiveReaderNoteId(noteId)}
               onRateReadingLink={handleRateReadingLink}
+              onRemoveFromQueue={handleRemoveNoteFromReviewQueue}
+              onDeleteQueueNote={handleDeleteNote}
               onSaveReadingProgress={handleSaveReadingProgress}
               isAddingFlashcard={isAddingFlashcard}
               setIsAddingFlashcard={setIsAddingFlashcard}

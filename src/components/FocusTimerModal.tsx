@@ -67,6 +67,7 @@ import {
   isReadingLinkDue,
   isTrackedReadingNote,
   previewSrsIntervals,
+  removeNoteFromReadingQueue,
   sortReadingLinksForStudy,
   updateReadingLinkProgressNote
 } from "../lib/spacedRepetition";
@@ -220,6 +221,7 @@ export const SOUND_OPTIONS: { id: SoundType; name: string; desc: string; icon: s
 
 // Audio Context Singleton & Synthesizer
 let globalAudioCtx: AudioContext | null = null;
+const wavBlobUrlCache = new Map<SoundType, string>();
 
 function getAudioContext(): AudioContext | null {
   try {
@@ -227,9 +229,6 @@ function getAudioContext(): AudioContext | null {
     if (!AudioCtxClass) return null;
     if (!globalAudioCtx || globalAudioCtx.state === "closed") {
       globalAudioCtx = new AudioCtxClass();
-    }
-    if (globalAudioCtx.state === "suspended") {
-      globalAudioCtx.resume().catch(() => {});
     }
     return globalAudioCtx;
   } catch {
@@ -240,9 +239,33 @@ function getAudioContext(): AudioContext | null {
 export function unlockAudioEngine() {
   try {
     const ctx = getAudioContext();
-    if (ctx && ctx.state === "suspended") {
+    if (!ctx) return;
+    if (ctx.state === "suspended") {
       ctx.resume().catch(() => {});
     }
+    // Play a 1-sample silent buffer on user gesture so Safari/iOS fully unlocks playback
+    const buffer = ctx.createBuffer(1, 1, 22050);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.start(0);
+  } catch {}
+}
+
+function getCachedWavBellUrl(sound: SoundType): string {
+  const cached = wavBlobUrlCache.get(sound);
+  if (cached) return cached;
+  const created = synthesizeWavBell(sound);
+  wavBlobUrlCache.set(sound, created);
+  return created;
+}
+
+function playWavFallback(sound: SoundType, normVol: number) {
+  try {
+    const wavUrl = getCachedWavBellUrl(sound);
+    const audio = new Audio(wavUrl);
+    audio.volume = normVol;
+    audio.play().catch(() => {});
   } catch {}
 }
 
@@ -320,123 +343,174 @@ function synthesizeWavBell(sound: SoundType): string {
   return URL.createObjectURL(blob);
 }
 
+function scheduleBellOnContext(ctx: AudioContext, sound: SoundType, normVol: number) {
+  const now = ctx.currentTime;
+  const masterGain = ctx.createGain();
+  masterGain.gain.setValueAtTime(normVol, now);
+  masterGain.connect(ctx.destination);
+
+  let freqs: number[] = [];
+  let gains: number[] = [];
+  let decay = 2.4;
+
+  if (sound === "tibetan_bell") {
+    freqs = [440, 880, 1320, 1760];
+    gains = [0.5, 0.3, 0.15, 0.05];
+    decay = 2.8;
+  } else if (sound === "crystal_chime") {
+    freqs = [1046.5, 1567.98, 2093.0, 3135.96];
+    gains = [0.45, 0.3, 0.2, 0.1];
+    decay = 1.8;
+  } else if (sound === "zen_bowl") {
+    freqs = [220, 440, 660, 880];
+    gains = [0.6, 0.25, 0.15, 0.08];
+    decay = 3.2;
+  } else {
+    freqs = [587.33, 880.0, 1174.66, 1760.0];
+    gains = [0.4, 0.35, 0.25, 0.1];
+    decay = 2.0;
+  }
+
+  freqs.forEach((freq, idx) => {
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, now);
+
+    const peak = (gains[idx] || 0.2) * normVol;
+    oscGain.gain.setValueAtTime(0.0001, now);
+    oscGain.gain.exponentialRampToValueAtTime(peak, now + 0.015);
+    oscGain.gain.exponentialRampToValueAtTime(0.0001, now + decay);
+
+    osc.connect(oscGain);
+    oscGain.connect(masterGain);
+
+    osc.start(now);
+    osc.stop(now + decay + 0.1);
+  });
+}
+
 export function playBellSound(sound: SoundType = "tibetan_bell", volume: number = 90) {
   const normVol = Math.max(0.05, Math.min(1, volume / 100));
-  let webAudioSucceeded = false;
 
   try {
     const ctx = getAudioContext();
-    if (ctx) {
-      const now = ctx.currentTime;
-      const masterGain = ctx.createGain();
-      masterGain.gain.setValueAtTime(normVol, now);
-      masterGain.connect(ctx.destination);
-
-      let freqs: number[] = [];
-      let gains: number[] = [];
-      let decay = 2.4;
-
-      if (sound === "tibetan_bell") {
-        freqs = [440, 880, 1320, 1760];
-        gains = [0.5, 0.3, 0.15, 0.05];
-        decay = 2.8;
-      } else if (sound === "crystal_chime") {
-        freqs = [1046.5, 1567.98, 2093.0, 3135.96];
-        gains = [0.45, 0.3, 0.2, 0.1];
-        decay = 1.8;
-      } else if (sound === "zen_bowl") {
-        freqs = [220, 440, 660, 880];
-        gains = [0.6, 0.25, 0.15, 0.08];
-        decay = 3.2;
-      } else {
-        freqs = [587.33, 880.0, 1174.66, 1760.0];
-        gains = [0.4, 0.35, 0.25, 0.1];
-        decay = 2.0;
-      }
-
-      freqs.forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const oscGain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, now);
-
-        const peak = (gains[idx] || 0.2) * normVol;
-        oscGain.gain.setValueAtTime(0.0001, now);
-        oscGain.gain.exponentialRampToValueAtTime(peak, now + 0.015);
-        oscGain.gain.exponentialRampToValueAtTime(0.0001, now + decay);
-
-        osc.connect(oscGain);
-        oscGain.connect(masterGain);
-
-        osc.start(now);
-        osc.stop(now + decay + 0.1);
-      });
-
-      webAudioSucceeded = true;
+    if (!ctx) {
+      playWavFallback(sound, normVol);
+      return;
     }
-  } catch {}
 
-  if (!webAudioSucceeded) {
-    try {
-      const wavUrl = synthesizeWavBell(sound);
-      const audio = new Audio(wavUrl);
-      audio.volume = normVol;
-      audio.play().catch(() => {});
-    } catch {}
+    if (ctx.state === "running") {
+      scheduleBellOnContext(ctx, sound, normVol);
+      return;
+    }
+
+    let settled = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        playWavFallback(sound, normVol);
+      }
+    }, 250);
+
+    ctx.resume()
+      .then(() => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        if (ctx.state === "running") {
+          scheduleBellOnContext(ctx, sound, normVol);
+        } else {
+          playWavFallback(sound, normVol);
+        }
+      })
+      .catch(() => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        playWavFallback(sound, normVol);
+      });
+  } catch {
+    playWavFallback(sound, normVol);
   }
 }
 
 const PHASE_SOUND_ENABLED_KEY = "focus_timer_phase_sound_enabled_v2";
 
+function schedulePhaseChimeOnContext(ctx: AudioContext, normVol: number) {
+  const now = ctx.currentTime;
+  const masterGain = ctx.createGain();
+  masterGain.gain.setValueAtTime(normVol, now);
+  masterGain.connect(ctx.destination);
+
+  // Distinct, melodic ascending chime (D5 -> A5 -> D6) indicating phase complete!
+  const notes = [
+    { freq: 587.33, start: 0.0, decay: 1.2, gain: 0.45 },
+    { freq: 880.00, start: 0.16, decay: 1.5, gain: 0.50 },
+    { freq: 1174.66, start: 0.32, decay: 2.2, gain: 0.40 }
+  ];
+
+  notes.forEach((note) => {
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(note.freq, now + note.start);
+
+    const peak = note.gain * normVol;
+    oscGain.gain.setValueAtTime(0.0001, now + note.start);
+    oscGain.gain.exponentialRampToValueAtTime(peak, now + note.start + 0.015);
+    oscGain.gain.exponentialRampToValueAtTime(0.0001, now + note.start + note.decay);
+
+    osc.connect(oscGain);
+    oscGain.connect(masterGain);
+
+    osc.start(now + note.start);
+    osc.stop(now + note.start + note.decay + 0.1);
+  });
+}
+
 export function playPhaseEndChime(volume: number = 90) {
-  unlockAudioEngine();
   const normVol = Math.max(0.05, Math.min(1, volume / 100));
-  let webAudioSucceeded = false;
 
   try {
     const ctx = getAudioContext();
-    if (ctx) {
-      const now = ctx.currentTime;
-      const masterGain = ctx.createGain();
-      masterGain.gain.setValueAtTime(normVol, now);
-      masterGain.connect(ctx.destination);
-
-      // Distinct, melodic ascending chime (D5 -> A5 -> D6) indicating phase complete!
-      const notes = [
-        { freq: 587.33, start: 0.0, decay: 1.2, gain: 0.45 },
-        { freq: 880.00, start: 0.16, decay: 1.5, gain: 0.50 },
-        { freq: 1174.66, start: 0.32, decay: 2.2, gain: 0.40 }
-      ];
-
-      notes.forEach((note) => {
-        const osc = ctx.createOscillator();
-        const oscGain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(note.freq, now + note.start);
-
-        const peak = note.gain * normVol;
-        oscGain.gain.setValueAtTime(0.0001, now + note.start);
-        oscGain.gain.exponentialRampToValueAtTime(peak, now + note.start + 0.015);
-        oscGain.gain.exponentialRampToValueAtTime(0.0001, now + note.start + note.decay);
-
-        osc.connect(oscGain);
-        oscGain.connect(masterGain);
-
-        osc.start(now + note.start);
-        osc.stop(now + note.start + note.decay + 0.1);
-      });
-
-      webAudioSucceeded = true;
+    if (!ctx) {
+      playWavFallback("crystal_chime", normVol);
+      return;
     }
-  } catch {}
 
-  if (!webAudioSucceeded) {
-    try {
-      const wavUrl = synthesizeWavBell("crystal_chime");
-      const audio = new Audio(wavUrl);
-      audio.volume = normVol;
-      audio.play().catch(() => {});
-    } catch {}
+    if (ctx.state === "running") {
+      schedulePhaseChimeOnContext(ctx, normVol);
+      return;
+    }
+
+    let settled = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        playWavFallback("crystal_chime", normVol);
+      }
+    }, 250);
+
+    ctx.resume()
+      .then(() => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        if (ctx.state === "running") {
+          schedulePhaseChimeOnContext(ctx, normVol);
+        } else {
+          playWavFallback("crystal_chime", normVol);
+        }
+      })
+      .catch(() => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        playWavFallback("crystal_chime", normVol);
+      });
+  } catch {
+    playWavFallback("crystal_chime", normVol);
   }
 }
 
@@ -964,10 +1038,80 @@ export default function FocusTimerModal({
   const onSaveStepNoteRef = useRef(onSaveStepCarryoverNote);
   onSaveStepNoteRef.current = onSaveStepCarryoverNote;
 
+  const timerStateRef = useRef<ActiveTimerData | null>(timerState);
+  timerStateRef.current = timerState;
+
+  const soundEnabledRef = useRef(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
+
+  const soundChoiceRef = useRef(soundChoice);
+  soundChoiceRef.current = soundChoice;
+
+  const soundVolumeRef = useRef(soundVolume);
+  soundVolumeRef.current = soundVolume;
+
+  const repeatSoundRef = useRef(repeatSound);
+  repeatSoundRef.current = repeatSound;
+
+  const lastCompletedTargetRef = useRef<number | null>(null);
+  const alarmTimeoutIdsRef = useRef<number[]>([]);
+  const titleFlashIntervalRef = useRef<number | null>(null);
+  const originalDocTitleRef = useRef<string | null>(null);
+
+  const clearCompletionAlarmEffects = () => {
+    alarmTimeoutIdsRef.current.forEach(id => window.clearTimeout(id));
+    alarmTimeoutIdsRef.current = [];
+    if (titleFlashIntervalRef.current !== null) {
+      window.clearInterval(titleFlashIntervalRef.current);
+      titleFlashIntervalRef.current = null;
+    }
+    if (originalDocTitleRef.current !== null) {
+      document.title = originalDocTitleRef.current;
+      originalDocTitleRef.current = null;
+    }
+  };
+
   // Persist sound settings
   useEffect(() => {
     localStorage.setItem(SOUND_ENABLED_KEY, String(soundEnabled));
+    localStorage.setItem("sound_alerts_enabled", String(soundEnabled));
   }, [soundEnabled]);
+
+  // Keep sound toggle in sync with SettingsView
+  useEffect(() => {
+    const handlePrefChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ enabled?: boolean }>).detail;
+      if (typeof detail?.enabled === "boolean") {
+        setSoundEnabled(detail.enabled);
+      }
+    };
+    window.addEventListener("focus_sound_pref_changed", handlePrefChanged as EventListener);
+    return () => {
+      window.removeEventListener("focus_sound_pref_changed", handlePrefChanged as EventListener);
+    };
+  }, []);
+
+  // Unlock AudioContext on first interaction whenever a timer is active (handles page reloads)
+  useEffect(() => {
+    if (!timerState?.isRunning) return;
+    const handleGestureUnlock = () => {
+      if (!globalAudioCtx || globalAudioCtx.state !== "running") {
+        unlockAudioEngine();
+      }
+    };
+    window.addEventListener("pointerdown", handleGestureUnlock, { passive: true });
+    window.addEventListener("keydown", handleGestureUnlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", handleGestureUnlock);
+      window.removeEventListener("keydown", handleGestureUnlock);
+    };
+  }, [timerState?.isRunning]);
+
+  useEffect(() => {
+    return () => {
+      clearCompletionAlarmEffects();
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem(SOUND_PREF_KEY, soundChoice);
@@ -1133,6 +1277,35 @@ export default function FocusTimerModal({
       ...activeGoal.knowledgeHub,
       notes: updatedNotes
     });
+  };
+
+  const handleRemoveLiveNoteFromQueue = (noteId: string) => {
+    if (!activeGoal?.knowledgeHub) return;
+    const target = activeGoal.knowledgeHub.notes.find(n => n.id === noteId);
+    if (!target) return;
+    if (activeReaderNoteId === noteId) setActiveReaderNoteId(null);
+    persistGoalKnowledgeHub(activeGoal.id, {
+      ...activeGoal.knowledgeHub,
+      notes: activeGoal.knowledgeHub.notes.map(n =>
+        n.id === noteId ? removeNoteFromReadingQueue(n) : n
+      )
+    });
+    setNoteSavedFeedback(`Removed "${target.title}" from queue (still saved in Hub).`);
+    setTimeout(() => setNoteSavedFeedback(null), 3500);
+  };
+
+  const handleDeleteLiveQueueNote = (noteId: string) => {
+    if (!activeGoal?.knowledgeHub) return;
+    const target = activeGoal.knowledgeHub.notes.find(n => n.id === noteId);
+    if (activeReaderNoteId === noteId) setActiveReaderNoteId(null);
+    persistGoalKnowledgeHub(activeGoal.id, {
+      ...activeGoal.knowledgeHub,
+      notes: activeGoal.knowledgeHub.notes.filter(n => n.id !== noteId)
+    });
+    setNoteSavedFeedback(
+      target ? `Deleted "${target.title}" from your Study Hub.` : "Deleted card from your Study Hub."
+    );
+    setTimeout(() => setNoteSavedFeedback(null), 3500);
   };
 
   const handleGenerateLiveTestFromPassage = async (
@@ -2903,6 +3076,7 @@ export default function FocusTimerModal({
   const updateTimerState = (updater: (prev: ActiveTimerData | null) => ActiveTimerData | null) => {
     setTimerState((prev) => {
       const next = updater(prev);
+      timerStateRef.current = next;
       if (next) {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
         saveProgressToMap(next);
@@ -3115,35 +3289,52 @@ export default function FocusTimerModal({
 
   // Audio completion trigger with 3-chime burst and tab notification
   const triggerCompletionBell = (sessionTitle: string) => {
+    clearCompletionAlarmEffects();
     setIsAlarmRinging(true);
 
-    if (soundEnabled) {
+    const isSoundOn = soundEnabledRef.current;
+    const choice = soundChoiceRef.current;
+    const vol = soundVolumeRef.current;
+    const shouldRepeat = repeatSoundRef.current;
+
+    if (isSoundOn) {
       // Chime 1: Immediately
-      playBellSound(soundChoice, soundVolume);
+      playBellSound(choice, vol);
 
       // Chime 2 & 3: Repeated for maximum audibility
-      if (repeatSound) {
-        setTimeout(() => {
-          playBellSound(soundChoice, soundVolume);
+      if (shouldRepeat) {
+        const t2 = window.setTimeout(() => {
+          playBellSound(choice, vol);
         }, 1600);
-        setTimeout(() => {
-          playBellSound(soundChoice, soundVolume);
+        const t3 = window.setTimeout(() => {
+          playBellSound(choice, vol);
           setIsAlarmRinging(false);
         }, 3200);
+        alarmTimeoutIdsRef.current = [t2, t3];
       } else {
-        setTimeout(() => setIsAlarmRinging(false), 2000);
+        const tEnd = window.setTimeout(() => setIsAlarmRinging(false), 2000);
+        alarmTimeoutIdsRef.current = [tEnd];
       }
+    } else {
+      const tEnd = window.setTimeout(() => setIsAlarmRinging(false), 2000);
+      alarmTimeoutIdsRef.current = [tEnd];
     }
 
     // Flash tab title
-    const originalTitle = document.title;
+    originalDocTitleRef.current = document.title;
     let flashCount = 0;
-    const titleInterval = setInterval(() => {
+    titleFlashIntervalRef.current = window.setInterval(() => {
       document.title = flashCount % 2 === 0 ? `🔔 Time's Up: ${sessionTitle}!` : `✨ Focus Goal Done!`;
       flashCount++;
       if (flashCount > 12) {
-        clearInterval(titleInterval);
-        document.title = originalTitle;
+        if (titleFlashIntervalRef.current !== null) {
+          window.clearInterval(titleFlashIntervalRef.current);
+          titleFlashIntervalRef.current = null;
+        }
+        if (originalDocTitleRef.current !== null) {
+          document.title = originalDocTitleRef.current;
+          originalDocTitleRef.current = null;
+        }
       }
     }, 750);
 
@@ -3167,57 +3358,45 @@ export default function FocusTimerModal({
     setTimeout(() => setIsTestingSound(false), 2200);
   };
 
-  // Timer Tick Interval - Uses wall-clock timestamp calculations
+  // Timer Tick Interval - Uses wall-clock timestamp calculations outside React's state updater
   useEffect(() => {
     if (!timerState?.isRunning) return;
 
-    const interval = setInterval(() => {
-      let isTimerCompleted = false;
-      let completedEventId: string | undefined;
-      let completedGoalId: string | undefined;
-      let completedNote: string | undefined;
-      let completedSavedStepKeys: string[] | undefined;
-      let completedSessionStartedAt: number | undefined;
-      let finishedTitle: string = "Focus Session";
+    const tick = () => {
+      const prev = timerStateRef.current;
+      if (!prev || !prev.isRunning || !prev.targetEndTime) return;
 
-      setTimerState((prev) => {
-        if (!prev || !prev.isRunning || !prev.targetEndTime) return prev;
+      const now = Date.now();
+      const diffSec = Math.max(0, Math.round((prev.targetEndTime - now) / 1000));
 
-        const now = Date.now();
-        const diffSec = Math.max(0, Math.round((prev.targetEndTime - now) / 1000));
+      if (diffSec <= 0) {
+        if (lastCompletedTargetRef.current === prev.targetEndTime) return;
+        lastCompletedTargetRef.current = prev.targetEndTime;
 
-        if (diffSec <= 0) {
-          isTimerCompleted = true;
-          completedEventId = prev.eventId;
-          completedGoalId = prev.goalId;
-          completedNote = prev.sessionTakeawayNote.trim() || undefined;
-          completedSavedStepKeys = prev.savedNoteStepKeys || [];
-          completedSessionStartedAt = prev.sessionStartedAt || prev.startedAt || undefined;
-          finishedTitle = prev.title;
+        const completedEventId = prev.eventId;
+        const completedGoalId = prev.goalId;
+        const completedNote = prev.sessionTakeawayNote.trim() || undefined;
+        const completedSavedStepKeys = prev.savedNoteStepKeys || [];
+        const completedSessionStartedAt = prev.sessionStartedAt || prev.startedAt || undefined;
+        const finishedTitle = prev.title || "Focus Session";
 
-          const completedState: ActiveTimerData = {
-            ...prev,
-            timeRemaining: 0,
-            isRunning: false,
-            isCompleted: true,
-            isCompletionLogged: true,
-            isOpen: true,
-            isMinimized: false,
-            subSteps: prev.subSteps
-          };
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(completedState));
-          clearSavedProgress(prev.goalId, prev.eventId, prev.title);
-          return completedState;
-        }
+        const completedState: ActiveTimerData = {
+          ...prev,
+          timeRemaining: 0,
+          isRunning: false,
+          isCompleted: true,
+          isCompletionLogged: true,
+          isOpen: true,
+          isMinimized: false,
+          subSteps: prev.subSteps
+        };
+        timerStateRef.current = completedState;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(completedState));
+        clearSavedProgress(prev.goalId, prev.eventId, prev.title);
+        setTimerState(completedState);
 
-        const updatedState = { ...prev, timeRemaining: diffSec };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedState));
-        saveProgressToMap(updatedState);
-        return updatedState;
-      });
-
-      if (isTimerCompleted) {
         triggerCompletionBell(finishedTitle);
+
         queueMicrotask(() => {
           if (onCompleteRef.current) {
             onCompleteRef.current(completedEventId, completedGoalId, completedNote, finishedTitle, {
@@ -3236,11 +3415,29 @@ export default function FocusTimerModal({
             }));
           } catch {}
         });
+        return;
       }
-    }, 1000);
 
-    return () => clearInterval(interval);
-  }, [timerState?.isRunning, soundEnabled, soundChoice, soundVolume, repeatSound]);
+      const updatedState = { ...prev, timeRemaining: diffSec };
+      timerStateRef.current = updatedState;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedState));
+      saveProgressToMap(updatedState);
+      setTimerState(updatedState);
+    };
+
+    const interval = window.setInterval(tick, 1000);
+    const handleVisibilityResume = () => {
+      if (document.visibilityState === "visible") {
+        tick();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityResume);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibilityResume);
+    };
+  }, [timerState?.isRunning]);
 
   // Format time display (HH:MM:SS or MM:SS)
   const formatTime = (seconds: number) => {
@@ -3286,6 +3483,8 @@ export default function FocusTimerModal({
 
   const handleStart = () => {
     unlockAudioEngine();
+    clearCompletionAlarmEffects();
+    lastCompletedTargetRef.current = null;
     const now = Date.now();
     updateTimerState((prev) => {
       if (!prev) return null;
@@ -3324,6 +3523,8 @@ export default function FocusTimerModal({
 
   const handleReset = () => {
     unlockAudioEngine();
+    clearCompletionAlarmEffects();
+    lastCompletedTargetRef.current = null;
     clearSavedProgress(timerState.goalId, timerState.eventId, timerState.title);
     updateTimerState((prev) => {
       if (!prev) return null;
@@ -5036,6 +5237,8 @@ export default function FocusTimerModal({
                     onToggleLinkAssignment={handleToggleLiveLinkAssignment}
                     onOpenReaderNote={(noteId) => setActiveReaderNoteId(noteId)}
                     onRateReadingLink={handleRateLiveReadingLink}
+                    onRemoveFromQueue={handleRemoveLiveNoteFromQueue}
+                    onDeleteQueueNote={handleDeleteLiveQueueNote}
                     onOpenHubFlashcards={
                       activeGoal
                         ? () => {
