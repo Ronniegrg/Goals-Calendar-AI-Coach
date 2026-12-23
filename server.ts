@@ -4298,8 +4298,24 @@ app.post("/api/coach/parse-question", async (req, res) => {
   const {
     rawText = "",
     goalTitle = "Study Goal",
-    goalCategory = "General"
+    goalCategory = "General",
+    preferredType = "auto"
   } = req.body || {};
+
+  const allowedTypes = [
+    "multiple_choice",
+    "multiple_select",
+    "true_false",
+    "qa",
+    "definition",
+    "concept"
+  ] as const;
+  type AllowedParseType = (typeof allowedTypes)[number];
+  const explicitType: AllowedParseType | null =
+    typeof preferredType === "string" &&
+    (allowedTypes as readonly string[]).includes(preferredType)
+      ? (preferredType as AllowedParseType)
+      : null;
 
   const trimmedRaw = typeof rawText === "string" ? rawText.trim() : "";
   if (trimmedRaw.length < 2) {
@@ -4329,7 +4345,12 @@ CRITICAL RULES:
 - "answerSource": "explicit_in_text" if the answer/definition/content was already in the pasted text; "ai_inferred" if you solved/generated it.
 - "confidence": "high", "medium", or "low".`;
 
-  const userPrompt = `Goal: "${String(goalTitle || "Study Goal").slice(0, 100)}" (${String(goalCategory || "General").slice(0, 60)})
+  const userTypeDirective = explicitType
+    ? `\n\nUSER-SPECIFIED NOTE TYPE (MANDATORY): "${explicitType}".
+You MUST set "questionType" to "${explicitType}" and extract/structure the fields specifically for "${explicitType}" instead of choosing another type.`
+    : "";
+
+  const userPrompt = `Goal: "${String(goalTitle || "Study Goal").slice(0, 100)}" (${String(goalCategory || "General").slice(0, 60)})${userTypeDirective}
 
 Text:
 """
@@ -4394,7 +4415,8 @@ ${trimmedRaw}
     const rawParsed = JSON.parse(responseText);
 
     let detectedType: "multiple_choice" | "multiple_select" | "true_false" | "qa" | "definition" | "concept" =
-      rawParsed?.questionType === "true_false"
+      explicitType ??
+      (rawParsed?.questionType === "true_false"
         ? "true_false"
         : rawParsed?.questionType === "multiple_select"
         ? "multiple_select"
@@ -4404,7 +4426,7 @@ ${trimmedRaw}
         ? "definition"
         : rawParsed?.questionType === "concept"
         ? "concept"
-        : "multiple_choice";
+        : "multiple_choice");
 
     const answerSource: "explicit_in_text" | "ai_inferred" =
       rawParsed?.answerSource === "explicit_in_text" ? "explicit_in_text" : "ai_inferred";
@@ -4427,8 +4449,15 @@ ${trimmedRaw}
     const cleanedQuestion = String(rawParsed?.question || "").trim();
     const cleanedAnswer = String(rawParsed?.answer || "").trim();
 
-    // Graceful fallback if Gemini tagged MCQ/Multi-Select without >= 2 answer options
+    // If user explicitly chose MCQ/Multi-Select but text lacks >= 2 options, tell them clearly
     if ((detectedType === "multiple_choice" || detectedType === "multiple_select") && options.length < 2) {
+      if (explicitType === "multiple_choice" || explicitType === "multiple_select") {
+        const label = explicitType === "multiple_select" ? "Multiple Select" : "Multiple Choice";
+        return res.status(422).json({
+          error: `Could not find at least 2 answer choices for ${label}. Paste the choices along with the question, or switch Note type to Q&A or Concept.`
+        });
+      }
+      // Graceful fallback only in Auto mode
       if (cleanedQuestion && (options.length === 1 || cleanedAnswer || /\?$/.test(cleanedQuestion) || /^(what|which|who|where|when|why|how|name|list|explain|describe)\b/i.test(cleanedQuestion))) {
         detectedType = "qa";
       } else if (rawParsed?.term || rawParsed?.definition) {
@@ -4605,6 +4634,144 @@ ${trimmedRaw}
     const rawMsg = String(err?.message || "");
     return res.status(500).json({
       error: rawMsg && !rawMsg.trim().startsWith("{") ? rawMsg : "Could not parse pasted question right now."
+    });
+  }
+});
+
+// 8b. ASK AI ABOUT A SPECIFIC STUDY NOTE (WITH MULTI-TURN FOLLOW-UPS)
+app.post("/api/coach/ask-about-note", async (req, res) => {
+  const {
+    question = "",
+    goalTitle = "Study Goal",
+    goalCategory = "General",
+    note = {},
+    history = []
+  } = req.body || {};
+
+  const trimmedQuestion = typeof question === "string" ? question.trim() : "";
+  if (trimmedQuestion.length < 2) {
+    return res.status(400).json({ error: "Please enter a question about this note." });
+  }
+  if (trimmedQuestion.length > 4000) {
+    return res.status(400).json({ error: "Question is too long (maximum 4,000 characters)." });
+  }
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server." });
+  }
+
+  const safeStr = (val: any, max: number) =>
+    typeof val === "string" ? val.trim().slice(0, max) : "";
+
+  const noteTitle = safeStr(note?.title, 300);
+  const noteCategory = safeStr(note?.category, 60) || "concept";
+  const noteQuestion = safeStr(note?.question, 2000);
+  const noteAnswer = safeStr(note?.answer, 2000);
+  const noteExplanation = safeStr(note?.explanation, 3000);
+  const noteTerm = safeStr(note?.term, 400);
+  const noteDefinition = safeStr(note?.definition, 3000);
+  const noteContent = safeStr(note?.content, 8000);
+  const noteUrl = safeStr(note?.url, 600);
+  const noteUrlNotes = safeStr(note?.urlNotes, 4000);
+  const noteChapter = safeStr(note?.chapterTitle, 200);
+  const noteOptions = Array.isArray(note?.options)
+    ? note.options
+        .slice(0, 8)
+        .map((o: any, idx: number) => `${String.fromCharCode(65 + idx)}) ${safeStr(o, 400)}`)
+        .join("\n")
+    : "";
+
+  const contextParts: string[] = [
+    `Goal: ${safeStr(goalTitle, 120) || "Study Goal"} (${safeStr(goalCategory, 60) || "General"})`,
+    noteChapter ? `Chapter / Module: ${noteChapter}` : "",
+    `Note Type: ${noteCategory}`,
+    noteTitle ? `Title: ${noteTitle}` : "",
+    noteTerm ? `Term: ${noteTerm}` : "",
+    noteDefinition ? `Definition: ${noteDefinition}` : "",
+    noteQuestion ? `Question: ${noteQuestion}` : "",
+    noteOptions ? `Choices:\n${noteOptions}` : "",
+    noteAnswer ? `Correct / Saved Answer: ${noteAnswer}` : "",
+    noteExplanation ? `Explanation: ${noteExplanation}` : "",
+    noteContent ? `Note Content:\n${noteContent}` : "",
+    noteUrl ? `Reference URL: ${noteUrl}` : "",
+    noteUrlNotes ? `Link Notes:\n${noteUrlNotes}` : ""
+  ].filter(Boolean);
+
+  const systemPrompt = `You are a clear, supportive study tutor helping a learner understand one specific study note or quiz question.
+
+Rules:
+- Ground your response directly in the study note context below (and correct gently if the saved note contains an error).
+- Give concise, crystal-clear answers formatted cleanly with short paragraphs or bullet points when helpful.
+- For follow-up questions, build naturally on the previous turns in the conversation without repeating everything verbatim.
+- Keep responses focused and practical (usually 2–8 short sentences or a few concise bullets unless the learner asks for deep detail).
+
+STUDY NOTE CONTEXT:
+${contextParts.join("\n\n")}`;
+
+  // Convert prior chat history into Gemini multi-turn contents (cap to last 12 messages)
+  const sanitizedHistory: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
+  if (Array.isArray(history)) {
+    for (const msg of history.slice(-12)) {
+      const role = msg?.role === "assistant" || msg?.role === "model" ? "model" : "user";
+      const text = safeStr(msg?.text ?? msg?.content, 4000);
+      if (!text) continue;
+      // Avoid consecutive duplicate roles by merging
+      if (sanitizedHistory.length > 0 && sanitizedHistory[sanitizedHistory.length - 1].role === role) {
+        sanitizedHistory[sanitizedHistory.length - 1].parts[0].text += `\n\n${text}`;
+      } else {
+        sanitizedHistory.push({ role, parts: [{ text }] });
+      }
+    }
+  }
+  // Ensure history starts with a user turn and ends ready for the new user message
+  while (sanitizedHistory.length > 0 && sanitizedHistory[0].role !== "user") {
+    sanitizedHistory.shift();
+  }
+  if (
+    sanitizedHistory.length > 0 &&
+    sanitizedHistory[sanitizedHistory.length - 1].role === "user"
+  ) {
+    sanitizedHistory[sanitizedHistory.length - 1].parts[0].text += `\n\n${trimmedQuestion}`;
+  } else {
+    sanitizedHistory.push({ role: "user", parts: [{ text: trimmedQuestion }] });
+  }
+
+  try {
+    const result = await generateContentWithModelFallback({
+      models: ["gemini-3.5-flash-lite", "gemini-4-hydrogen"],
+      contents: sanitizedHistory,
+      timeoutMs: 20000,
+      config: {
+        systemInstruction: systemPrompt,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
+      }
+    });
+
+    const answer = result?.text?.trim();
+    if (!answer) {
+      return res.status(502).json({ error: "AI returned an empty response. Please try again." });
+    }
+    return res.json({ answer });
+  } catch (err: any) {
+    if (isGeminiQuotaOrRateLimitError(err)) {
+      return res.status(429).json({
+        error: "Gemini API quota or rate limit exceeded (429 RESOURCE_EXHAUSTED). Please wait a moment and try again.",
+        code: "RESOURCE_EXHAUSTED"
+      });
+    }
+    if (isGeminiDemandOrTransientError(err)) {
+      return res.status(503).json({
+        error: "Gemini AI models are temporarily experiencing high demand (503). Please wait a few seconds and try again.",
+        code: "UNAVAILABLE"
+      });
+    }
+    if (isGeminiKeyError(err)) {
+      return res.status(401).json({
+        error: "Gemini API key is invalid or unauthorized. Check Settings > Secrets."
+      });
+    }
+    const rawMsg = String(err?.message || "");
+    return res.status(500).json({
+      error: rawMsg && !rawMsg.trim().startsWith("{") ? rawMsg : "Could not get an AI response right now."
     });
   }
 });

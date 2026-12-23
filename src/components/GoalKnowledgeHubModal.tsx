@@ -44,8 +44,12 @@ import {
   Search,
   ChevronDown,
   ChevronUp,
-  Download
+  Download,
+  GripHorizontal,
+  Maximize2,
+  Minimize2
 } from "lucide-react";
+import { useFloatingWindow } from "../hooks/useFloatingWindow";
 import {
   MAX_NOTE_IMAGES,
   captureClipboardPasteSnapshot,
@@ -99,6 +103,7 @@ import {
   buildStudyArtifactNoteFromParsedQuestion
 } from "./SmartQuestionPastePanel";
 import { ReadingPassageReaderModal } from "./ReadingPassageReaderModal";
+import { StudyNoteAskAIPanel } from "./StudyNoteAskAIPanel";
 import {
   ReadingProgressNoteBar,
   ReadingProgressTriggerButton
@@ -163,11 +168,30 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     overallMasteryScore: 0
   };
 
+  const hubWindow = useFloatingWindow({
+    id: "knowledge-hub",
+    isOpen,
+    minWidth: 460,
+    minHeight: 380,
+    baseZIndex: 50,
+    getDefaultRect: (vpW, vpH) => {
+      const width = Math.min(820, Math.max(460, Math.round(vpW * 0.6)));
+      const height = Math.min(Math.round(vpH * 0.86), 860);
+      return {
+        x: Math.max(16, Math.round((vpW - width) * 0.14)),
+        y: Math.max(16, Math.round((vpH - height) * 0.5)),
+        width,
+        height,
+      };
+    },
+  });
+
   const [activeTab, setActiveTab] = useState<"notes" | "tester" | "flashcards" | "overview">(initialTab);
   const [selectedNoteCategory, setSelectedNoteCategory] = useState<string>("all");
   const [selectedNoteGroup, setSelectedNoteGroup] = useState<"all" | "guides" | "questions" | "definitions" | "tables_code" | "links">("all");
   const [noteSearchQuery, setNoteSearchQuery] = useState<string>("");
   const [expandedNoteIds, setExpandedNoteIds] = useState<Record<string, boolean>>({});
+  const [askAiNoteIds, setAskAiNoteIds] = useState<Record<string, boolean>>({});
   const [allNotesExpanded, setAllNotesExpanded] = useState<boolean>(false);
   const [visibleNotesCount, setVisibleNotesCount] = useState<number>(40);
   const [highlightedNoteId, setHighlightedNoteId] = useState<string | null>(initialNoteId || null);
@@ -1502,10 +1526,127 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const handleDeleteNote = (noteId: string) => {
     if (activeReaderNoteId === noteId) setActiveReaderNoteId(null);
     if (confirmDeleteQueueNoteId === noteId) setConfirmDeleteQueueNoteId(null);
+    setAskAiNoteIds(prev => {
+      if (!prev[noteId]) return prev;
+      const next = { ...prev };
+      delete next[noteId];
+      return next;
+    });
     saveHub({
       ...currentHub,
       notes: currentHub.notes.filter(n => n.id !== noteId)
     });
+  };
+
+  const escapeHtmlSnippet = (text: string) =>
+    text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;")
+      .replace(/\n/g, "<br/>");
+
+  const handleSaveAiAnswerAsQaNote = (
+    question: string,
+    answer: string,
+    sourceNote: StudyArtifactNote
+  ) => {
+    const q = question.trim();
+    const a = answer.trim();
+    if (!q || !a) return;
+    const nowIso = new Date().toISOString();
+    const newNote: StudyArtifactNote = {
+      id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: q.length > 140 ? `${q.slice(0, 137).trimEnd()}...` : q,
+      category: "qa",
+      question: q,
+      answer: a,
+      content: `Q: ${q}\n\nA: ${a}`,
+      chapterTitle: sourceNote.chapterTitle || undefined,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+    saveHub({
+      ...currentHub,
+      notes: [newNote, ...currentHub.notes]
+    });
+    setAiNotice("Saved AI answer as a new Q&A note in your Study Hub.");
+    setTimeout(() => setAiNotice(null), 4000);
+  };
+
+  const handleAppendAiAnswerToNote = (
+    question: string,
+    answer: string,
+    sourceNote: StudyArtifactNote
+  ) => {
+    const q = question.trim();
+    const a = answer.trim();
+    if (!q || !a) return;
+    const nowIso = new Date().toISOString();
+    const blockPlain = `Q: ${q}\nA: ${a}`;
+    const blockHtml = `<hr/><p><strong>Q:</strong> ${escapeHtmlSnippet(q)}</p><p><strong>A:</strong> ${escapeHtmlSnippet(a)}</p>`;
+    const isQuizOrQa = [
+      "multiple_choice",
+      "multiple_select",
+      "true_false",
+      "qa",
+      "fill_in_blank"
+    ].includes(sourceNote.category);
+
+    saveHub({
+      ...currentHub,
+      notes: currentHub.notes.map(n => {
+        if (n.id !== sourceNote.id) return n;
+        const nextContent = n.content?.trim()
+          ? `${n.content.trim()}\n\n---\n${blockPlain}`
+          : blockPlain;
+        const nextRichHtml = n.richContentHtml
+          ? `${n.richContentHtml}${blockHtml}`
+          : undefined;
+        if (isQuizOrQa) {
+          return {
+            ...n,
+            explanation: n.explanation?.trim()
+              ? `${n.explanation.trim()}\n\n${blockPlain}`
+              : blockPlain,
+            content: nextContent,
+            richContentHtml: nextRichHtml,
+            updatedAt: nowIso
+          };
+        }
+        if (n.category === "definition") {
+          return {
+            ...n,
+            definition: n.definition?.trim()
+              ? `${n.definition.trim()}\n\n${blockPlain}`
+              : blockPlain,
+            content: nextContent,
+            richContentHtml: nextRichHtml,
+            updatedAt: nowIso
+          };
+        }
+        if (n.category === "url") {
+          return {
+            ...n,
+            urlNotes: n.urlNotes?.trim()
+              ? `${n.urlNotes.trim()}\n\n---\n${blockPlain}`
+              : blockPlain,
+            content: nextContent,
+            richContentHtml: nextRichHtml,
+            updatedAt: nowIso
+          };
+        }
+        return {
+          ...n,
+          content: nextContent,
+          richContentHtml: nextRichHtml,
+          updatedAt: nowIso
+        };
+      })
+    });
+    setAiNotice("Added AI answer directly to this note.");
+    setTimeout(() => setAiNotice(null), 4000);
   };
 
   const handleMoveNoteToGoal = (note: StudyArtifactNote, targetGoalId: string) => {
@@ -2458,17 +2599,27 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   }, [isOpen, activeTab, isAddingFlashcard, activeFlashcard?.id, isCardFlipped, flashcardQueueMode, currentFlashcardIndex]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/50 dark:bg-black/80 backdrop-blur-md animate-fadeIn">
-      <div className="relative w-full max-w-6xl h-[92vh] max-h-[920px] flex flex-col bg-white dark:bg-[#11131f] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100">
+    <>
+      <div
+        style={hubWindow.style}
+        onPointerDownCapture={hubWindow.bringToFront}
+        className="fixed flex flex-col bg-white dark:bg-[#11131f] border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-slate-900/5 dark:ring-white/10 overflow-hidden text-slate-900 dark:text-slate-100"
+      >
         
-        {/* Clean Header */}
-        <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#141624]">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className="keep-white p-2.5 rounded-xl bg-violet-600 !text-white shrink-0">
-              <BookOpen className="w-5 h-5" />
+        {/* Clean Draggable Window Header */}
+        <div
+          onPointerDown={hubWindow.onDragStart}
+          onDoubleClick={hubWindow.toggleMaximize}
+          title="Drag to move window · Double-click to maximize/restore"
+          className="shrink-0 flex items-center justify-between gap-4 px-5 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#141624] cursor-grab active:cursor-grabbing select-none"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <GripHorizontal className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" aria-hidden="true" />
+            <div className="keep-white p-2 rounded-xl bg-violet-600 !text-white shrink-0">
+              <BookOpen className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white truncate">
+              <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-white truncate">
                 {goal.name}
               </h2>
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
@@ -2483,13 +2634,24 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10 rounded-xl transition-colors shrink-0 cursor-pointer"
-            title="Close Hub"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={hubWindow.toggleMaximize}
+              className="hidden sm:flex p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
+              title={hubWindow.isUserMaximized ? "Restore floating window" : "Maximize window"}
+            >
+              {hubWindow.isUserMaximized ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
+              title="Close Hub"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Global AI Action Notification Toast */}
@@ -2821,7 +2983,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                   onClick={(e) => {
                     if (e.target === e.currentTarget) setIsUploadingInNotes(false);
                   }}
-                  className="fixed inset-0 z-40 bg-slate-900/50 dark:bg-black/70 backdrop-blur-xs flex items-start justify-center p-4 sm:p-6 overflow-y-auto animate-fadeIn"
+                  className="absolute inset-0 z-40 bg-slate-900/50 dark:bg-black/70 backdrop-blur-xs flex items-start justify-center p-4 sm:p-6 overflow-y-auto animate-fadeIn"
                 >
                 <div
                   onPaste={handleHubUploadPaste}
@@ -3052,7 +3214,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                   onClick={(e) => {
                     if (e.target === e.currentTarget) setIsAddingNote(false);
                   }}
-                  className="fixed inset-0 z-40 bg-slate-900/50 dark:bg-black/70 backdrop-blur-xs flex items-start justify-center p-4 sm:p-6 overflow-y-auto animate-fadeIn"
+                  className="absolute inset-0 z-40 bg-slate-900/50 dark:bg-black/70 backdrop-blur-xs flex items-start justify-center p-4 sm:p-6 overflow-y-auto animate-fadeIn"
                 >
                 <form 
                   onSubmit={handleCreateManualNote}
@@ -4234,8 +4396,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         )}
 
                         {/* Clean Zero-Pill Header + Actions */}
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2.5">
+                          <div className="min-w-[180px] flex-1 space-y-1.5">
                             <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
                               <span className={`font-semibold ${
                                 note.category === "fill_in_blank"
@@ -4298,7 +4460,26 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                             </h4>
                           </div>
 
-                          <div className="flex items-center gap-1 shrink-0">
+                          <div className="flex flex-wrap items-center justify-end gap-1 shrink-0 max-w-full">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const willOpen = !askAiNoteIds[note.id];
+                                setAskAiNoteIds(prev => ({ ...prev, [note.id]: willOpen }));
+                                if (willOpen) {
+                                  setExpandedNoteIds(prev => ({ ...prev, [note.id]: true }));
+                                }
+                              }}
+                              className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors border inline-flex items-center gap-1 ${
+                                askAiNoteIds[note.id]
+                                  ? "keep-white bg-violet-600 border-violet-600 text-white !text-white shadow-xs"
+                                  : "bg-violet-50 border-violet-200 text-violet-700 hover:bg-violet-100 hover:border-violet-300 dark:bg-violet-950/45 dark:border-violet-500/35 dark:text-violet-200 dark:hover:bg-violet-900/50"
+                              }`}
+                              title="Ask AI a question or follow-ups about this note"
+                            >
+                              <Sparkles className="w-3 h-3 shrink-0" />
+                              <span>Ask AI</span>
+                            </button>
                             {note.category !== "url" && (
                               <button
                                 type="button"
@@ -5515,6 +5696,19 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         )}
                       </div>
 
+                      {askAiNoteIds[note.id] && (
+                        <StudyNoteAskAIPanel
+                          note={note}
+                          goalTitle={goal.name}
+                          goalCategory={goal.category}
+                          onSaveAsQaNote={handleSaveAiAnswerAsQaNote}
+                          onAppendToNote={handleAppendAiAnswerToNote}
+                          onClose={() =>
+                            setAskAiNoteIds(prev => ({ ...prev, [note.id]: false }))
+                          }
+                        />
+                      )}
+
                       {isCardExpanded && (
                         <div className="text-[11px] text-slate-400 pt-3 border-t border-slate-100 dark:border-slate-800/60 flex items-center justify-between gap-2 mt-3 tabular-nums">
                           <span>Updated {new Date(note.updatedAt).toLocaleDateString()}</span>
@@ -6400,6 +6594,36 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
           )}
 
         </div>
+
+        {/* Floating Window Resize Handles */}
+        {!hubWindow.isMaximized && (
+          <>
+            <div
+              onPointerDown={hubWindow.onResizeStart("w")}
+              className="absolute left-0 top-14 bottom-5 w-1.5 cursor-ew-resize z-50 hover:bg-violet-500/30 transition-colors"
+              title="Drag to resize width"
+            />
+            <div
+              onPointerDown={hubWindow.onResizeStart("e")}
+              className="absolute right-0 top-14 bottom-5 w-1.5 cursor-ew-resize z-50 hover:bg-violet-500/30 transition-colors"
+              title="Drag to resize width"
+            />
+            <div
+              onPointerDown={hubWindow.onResizeStart("s")}
+              className="absolute bottom-0 left-5 right-5 h-1.5 cursor-ns-resize z-50 hover:bg-violet-500/30 transition-colors"
+              title="Drag to resize height"
+            />
+            <div
+              onPointerDown={hubWindow.onResizeStart("se")}
+              className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize z-50 flex items-end justify-end p-0.5 text-slate-400/70 hover:text-violet-400 transition-colors"
+              title="Drag to resize window"
+            >
+              <svg viewBox="0 0 12 12" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                <path d="M11 5L5 11M11 9L9 11" />
+              </svg>
+            </div>
+          </>
+        )}
       </div>
 
       {/* In-App Reading Passage Reader */}
@@ -6447,6 +6671,6 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };

@@ -56,8 +56,11 @@ import {
   Camera,
   ImagePlus,
   GripVertical,
-  ArrowRight
+  GripHorizontal,
+  ArrowRight,
+  MessageSquare
 } from "lucide-react";
+import { useFloatingWindow } from "../hooks/useFloatingWindow";
 import { SessionSubStep, CustomSessionTemplate, Goal, CalendarEvent, GoalKnowledgeHub, StudyArtifactNote, KnowledgeTestArtifact, KnowledgeQuestion, GoalStepType, ReadingRecommendationItem, SrsRating } from "../types";
 import { isStepActive, isKnowledgeTesterStep, isReviewStep, reorderSteps, subTaskToSessionSubStep } from "../lib/stepOrdering";
 import {
@@ -118,6 +121,7 @@ import {
   ParsedQuestionDraft,
   buildStudyArtifactNoteFromParsedQuestion
 } from "./SmartQuestionPastePanel";
+import { StudyNoteAskAIPanel } from "./StudyNoteAskAIPanel";
 import { ReadingPassageReaderModal } from "./ReadingPassageReaderModal";
 import {
   ReadingProgressNoteBar,
@@ -852,6 +856,7 @@ export default function FocusTimerModal({
   const [allowDuplicateLiveNoteSave, setAllowDuplicateLiveNoteSave] = useState(false);
   const [blockedDuplicateLiveSave, setBlockedDuplicateLiveSave] = useState(false);
   const [showLiveSmartPaste, setShowLiveSmartPaste] = useState(false);
+  const [showLiveAskAI, setShowLiveAskAI] = useState(false);
   const [showKnowledgeHubModal, setShowKnowledgeHubModal] = useState(false);
   const [knowledgeHubInitialTab, setKnowledgeHubInitialTab] = useState<"notes" | "tester" | "flashcards" | "overview">("notes");
   const [knowledgeHubInitialNoteId, setKnowledgeHubInitialNoteId] = useState<string | null>(null);
@@ -905,6 +910,24 @@ export default function FocusTimerModal({
       }
     } catch {}
     return null;
+  });
+
+  const timerWindow = useFloatingWindow({
+    id: "focus-timer",
+    isOpen: Boolean(timerState?.isOpen && !timerState?.isMinimized),
+    minWidth: 340,
+    minHeight: 360,
+    baseZIndex: 50,
+    getDefaultRect: (vpW, vpH) => {
+      const width = Math.min(520, Math.max(360, Math.round(vpW * 0.4)));
+      const height = Math.min(vpH - 32, 860);
+      return {
+        x: Math.max(16, vpW - width - 20),
+        y: 16,
+        width,
+        height,
+      };
+    },
   });
 
   // Sound Settings State
@@ -1933,6 +1956,63 @@ export default function FocusTimerModal({
     setNoteSavedFeedback(`${label} saved to Goal Study Hub!`);
     setTimeout(() => setNoteSavedFeedback(null), 4000);
     return true;
+  };
+
+  const handleSaveLiveAskAiAsQa = (question: string, answer: string) => {
+    if (!activeGoal) return;
+    const q = question.trim();
+    const a = answer.trim();
+    if (!q || !a) return;
+    const currentHub: GoalKnowledgeHub = activeGoal.knowledgeHub || {
+      notes: [],
+      tests: [],
+      flashcards: [],
+      overallMasteryScore: 0
+    };
+    const activeChapter = activeGoal.chapters?.find(c => !c.completed)?.title || undefined;
+    const nowIso = new Date().toISOString();
+    const newNote: StudyArtifactNote = {
+      id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: q.length > 140 ? `${q.slice(0, 137).trimEnd()}...` : q,
+      category: "qa",
+      question: q,
+      answer: a,
+      content: `Q: ${q}\n\nA: ${a}`,
+      chapterTitle: activeChapter,
+      isReadingAssignment: liveNoteAssignReading || undefined,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+    persistGoalKnowledgeHub(activeGoal.id, {
+      ...currentHub,
+      notes: [newNote, ...currentHub.notes]
+    });
+    setNoteSavedFeedback(
+      liveNoteAssignReading
+        ? "AI Q&A saved to Study Hub & added to Anki Queue!"
+        : "AI Q&A saved to Goal Study Hub!"
+    );
+    setTimeout(() => setNoteSavedFeedback(null), 4000);
+  };
+
+  const handleInsertLiveAskAiIntoDraft = (question: string, answer: string) => {
+    const q = question.trim();
+    const a = answer.trim();
+    if (!q || !a) return;
+
+    if (liveNoteCategory === "qa") {
+      setLiveNoteQuestion(prev => (prev.trim() ? prev : q));
+      setLiveNoteAnswer(prev => (prev.trim() ? `${prev.trim()}\n\n${a}` : a));
+    } else if (liveNoteCategory === "definition") {
+      setLiveNoteTerm(prev => (prev.trim() ? prev : q));
+      setLiveNoteDefinition(prev => (prev.trim() ? `${prev.trim()}\n\n${a}` : a));
+    } else {
+      const formattedBlock = `Q: ${q}\nA: ${a}`;
+      setLiveNoteTitle(prev => (prev.trim() ? prev : q.length > 120 ? `${q.slice(0, 117).trimEnd()}...` : q));
+      setLiveNoteContent(prev => (prev.trim() ? `${prev.trim()}\n\n${formattedBlock}` : formattedBlock));
+    }
+    setNoteSavedFeedback("Added AI answer to your note draft.");
+    setTimeout(() => setNoteSavedFeedback(null), 3500);
   };
 
   useEffect(() => {
@@ -4610,21 +4690,34 @@ export default function FocusTimerModal({
   const strokeDashoffset = circumference - (progressPercent / 100) * circumference;
 
   return (
-    <div id="focus_timer_modal_backdrop" className="fixed inset-0 bg-slate-900/60 dark:bg-[#020205]/85 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
-      <div id="focus_timer_modal_card" className="bg-white dark:bg-[#0f111a] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white rounded-3xl shadow-2xl w-full max-w-lg sm:max-w-[540px] p-5 sm:p-6 relative overflow-hidden max-h-[95vh] overflow-y-auto">
+    <>
+      <div
+        id="focus_timer_modal_card"
+        style={timerWindow.style}
+        onPointerDownCapture={timerWindow.bringToFront}
+        className="fixed flex flex-col bg-white dark:bg-[#0f111a] border border-slate-200 dark:border-white/15 text-slate-900 dark:text-white rounded-3xl shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-slate-900/5 dark:ring-white/10 overflow-hidden"
+      >
         {/* Glow accent matching color */}
         <div 
           className="absolute -top-24 -left-24 w-64 h-64 rounded-full blur-3xl opacity-15 pointer-events-none"
           style={{ backgroundColor: timerState.color }}
         />
 
-        {/* Modal Header */}
-        <div className="relative z-10 mb-4 space-y-2">
-          {/* Top Utility Bar: Category Eyebrow + Single-Line Controls */}
+        {/* Fixed Draggable Window Header */}
+        <div
+          onPointerDown={timerWindow.onDragStart}
+          onDoubleClick={timerWindow.resetPosition}
+          title="Drag to move window · Double-click to reset position"
+          className="relative z-20 shrink-0 px-5 sm:px-6 pt-4 pb-3 border-b border-slate-200/80 dark:border-white/10 bg-white/95 dark:bg-[#121521]/95 space-y-2 cursor-grab active:cursor-grabbing select-none"
+        >
+          {/* Top Utility Bar: Drag Grip + Category Eyebrow + Single-Line Controls */}
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate min-w-0">
-              {timerState.category || "Focus"}
-            </span>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <GripHorizontal className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" aria-hidden="true" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate min-w-0">
+                {timerState.category || "Focus"}
+              </span>
+            </div>
 
             <div className="flex items-center gap-1 shrink-0">
               {/* Live Study Notes / Scratchpad Toggle */}
@@ -4739,6 +4832,9 @@ export default function FocusTimerModal({
             </span>
           </div>
         </div>
+
+        {/* Scrollable Window Body */}
+        <div className="relative z-10 flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 pt-4 pb-6">
 
         {/* Phase Transition Alert Banner */}
         {phaseTransitionNotice && (
@@ -5394,10 +5490,16 @@ export default function FocusTimerModal({
                   })}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setShowLiveSmartPaste(prev => !prev)}
+                    onClick={() => {
+                      setShowLiveSmartPaste(prev => {
+                        const next = !prev;
+                        if (next) setShowLiveAskAI(false);
+                        return next;
+                      });
+                    }}
                     className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                       showLiveSmartPaste
                         ? "keep-white bg-violet-600 border-violet-600 text-white !text-white shadow-xs"
@@ -5407,6 +5509,26 @@ export default function FocusTimerModal({
                   >
                     <Sparkles className="w-3.5 h-3.5 shrink-0" />
                     <span>AI Paste Q</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowLiveAskAI(prev => {
+                        const next = !prev;
+                        if (next) setShowLiveSmartPaste(false);
+                        return next;
+                      });
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      showLiveAskAI
+                        ? "keep-white bg-indigo-600 border-indigo-600 text-white !text-white shadow-xs"
+                        : "bg-white dark:bg-[#0b0e18] border-indigo-300 dark:border-indigo-500/35 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-500/15"
+                    }`}
+                    title="Ask AI a question or follow-ups while studying and save the answer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                    <span>Ask AI</span>
                   </button>
 
                   <select
@@ -5451,6 +5573,58 @@ export default function FocusTimerModal({
                   onClose={() => setShowLiveSmartPaste(false)}
                 />
               )}
+
+              {showLiveAskAI && (() => {
+                const draftHasText = Boolean(
+                  liveNoteTitle.trim() ||
+                  liveNoteContent.trim() ||
+                  liveNoteQuestion.trim() ||
+                  liveNoteAnswer.trim() ||
+                  liveNoteTerm.trim() ||
+                  liveNoteDefinition.trim() ||
+                  liveNoteUrl.trim() ||
+                  liveNoteUrlContext.trim() ||
+                  liveNoteMcqOptions.some(o => o.trim())
+                );
+                const resolvedCategory: StudyArtifactNote["category"] =
+                  liveNoteCategory === "video_upload" || liveNoteCategory === "reading_url"
+                    ? "url"
+                    : liveNoteCategory;
+                const draftContextNote: StudyArtifactNote = {
+                  id: `live_study_ask_${activeGoal?.id || "global"}`,
+                  title: liveNoteTitle.trim() || timerState?.title || activeGoal?.name || "Study Session",
+                  category: resolvedCategory,
+                  chapterTitle: activeGoal?.chapters?.find(c => !c.completed)?.title || undefined,
+                  content: liveNoteContent.trim() || liveNoteUrlContext.trim(),
+                  question: liveNoteQuestion.trim() || undefined,
+                  answer: liveNoteAnswer.trim() || undefined,
+                  explanation: liveNoteExplanation.trim() || undefined,
+                  term: liveNoteTerm.trim() || undefined,
+                  definition: liveNoteDefinition.trim() || undefined,
+                  options: liveNoteMcqOptions.some(o => o.trim())
+                    ? liveNoteMcqOptions.filter(o => o.trim())
+                    : undefined,
+                  url: liveNoteUrl.trim() || undefined,
+                  urlNotes: liveNoteUrlContext.trim() || undefined,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString()
+                };
+                return (
+                  <StudyNoteAskAIPanel
+                    note={draftContextNote}
+                    goalTitle={activeGoal?.name || timerState?.title}
+                    goalCategory={activeGoal?.category || timerState?.category}
+                    compact
+                    isDraftComposer
+                    hasDraftContent={draftHasText}
+                    appendButtonLabel="Use in Note"
+                    appendButtonDoneLabel="Added to Draft"
+                    onSaveAsQaNote={(q, a) => handleSaveLiveAskAiAsQa(q, a)}
+                    onAppendToNote={(q, a) => handleInsertLiveAskAiIntoDraft(q, a)}
+                    onClose={() => setShowLiveAskAI(false)}
+                  />
+                );
+              })()}
 
               {liveNoteCategory !== "qa" && liveNoteCategory !== "fill_in_blank" && liveNoteCategory !== "multiple_choice" && liveNoteCategory !== "multiple_select" && liveNoteCategory !== "true_false" && liveNoteCategory !== "definition" && (
                 <input
@@ -8100,6 +8274,37 @@ export default function FocusTimerModal({
             <span>Finish & Log Progress</span>
           </button>
         </div>
+        </div>
+
+        {/* Floating Window Resize Handles */}
+        {!timerWindow.isMaximized && (
+          <>
+            <div
+              onPointerDown={timerWindow.onResizeStart("w")}
+              className="absolute left-0 top-12 bottom-5 w-1.5 cursor-ew-resize z-30 hover:bg-violet-500/30 transition-colors"
+              title="Drag to resize width"
+            />
+            <div
+              onPointerDown={timerWindow.onResizeStart("e")}
+              className="absolute right-0 top-12 bottom-5 w-1.5 cursor-ew-resize z-30 hover:bg-violet-500/30 transition-colors"
+              title="Drag to resize width"
+            />
+            <div
+              onPointerDown={timerWindow.onResizeStart("s")}
+              className="absolute bottom-0 left-5 right-5 h-1.5 cursor-ns-resize z-30 hover:bg-violet-500/30 transition-colors"
+              title="Drag to resize height"
+            />
+            <div
+              onPointerDown={timerWindow.onResizeStart("se")}
+              className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize z-40 flex items-end justify-end p-0.5 text-slate-400/70 hover:text-violet-400 transition-colors"
+              title="Drag to resize window"
+            >
+              <svg viewBox="0 0 12 12" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                <path d="M11 5L5 11M11 9L9 11" />
+              </svg>
+            </div>
+          </>
+        )}
       </div>
 
       {stepDonePromptOverlay}
@@ -8179,6 +8384,6 @@ export default function FocusTimerModal({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

@@ -14,6 +14,45 @@ import {
 
 import { StudyArtifactNote } from "../types";
 
+export type SmartPasteNoteType = "auto" | ParsedQuestionDraft["questionType"];
+
+const PREFERRED_TYPE_STORAGE_KEY = "ai_smart_paste_preferred_type_v1";
+
+const NOTE_TYPE_OPTIONS: Array<{
+  id: SmartPasteNoteType;
+  label: string;
+  fullLabel: string;
+}> = [
+  { id: "auto", label: "Auto", fullLabel: "Auto-detect" },
+  { id: "multiple_choice", label: "MCQ", fullLabel: "Multiple Choice" },
+  { id: "multiple_select", label: "Multi", fullLabel: "Multiple Select" },
+  { id: "true_false", label: "T/F", fullLabel: "True / False" },
+  { id: "qa", label: "Q&A", fullLabel: "Question & Answer" },
+  { id: "definition", label: "Def", fullLabel: "Definition" },
+  { id: "concept", label: "Concept", fullLabel: "Concept Breakdown" }
+];
+
+function getPlaceholderForType(type: SmartPasteNoteType): string {
+  switch (type) {
+    case "multiple_choice":
+      return "Paste a Multiple Choice question and its options (A/B/C/D or plain lines, with or without the answer)...";
+    case "multiple_select":
+      return "Paste a Select-All / Multi-Select question and its choices (with or without marked answers)...";
+    case "true_false":
+      return "Paste a True / False statement or question (with or without the answer)...";
+    case "qa":
+      return "Paste a question (or question + answer) to save as a Q&A review card...";
+    case "definition":
+      return "Paste a term + definition (e.g. \"DNS: Translates domain names to IP addresses\") or just a term...";
+    case "concept":
+      return "Paste notes, a paragraph, bullet points, or a topic to structure as a Concept Breakdown...";
+    default:
+      return (
+        "Paste a quiz question, a term/definition, or study notes...\nExamples:\n• MCQ / Multi-Select / T/F (with or without answers)\n• Definition: \"Zero Trust Architecture\" or \"DNS: Translates domain names to IP addresses\"\n• Concept: Paste a paragraph or topic like \"TCP 3-Way Handshake\""
+      );
+  }
+}
+
 export interface ParsedQuestionDraft {
   questionType: "multiple_choice" | "multiple_select" | "true_false" | "qa" | "definition" | "concept";
   question: string;
@@ -187,6 +226,15 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
   onClose
 }) => {
   const [rawText, setRawText] = useState("");
+  const [preferredType, setPreferredType] = useState<SmartPasteNoteType>(() => {
+    try {
+      const saved = localStorage.getItem(PREFERRED_TYPE_STORAGE_KEY);
+      if (saved && NOTE_TYPE_OPTIONS.some((o) => o.id === saved)) {
+        return saved as SmartPasteNoteType;
+      }
+    } catch {}
+    return "auto";
+  });
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -204,8 +252,12 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
     };
   }, []);
 
-  const analyzeQuestionText = async (textOverride?: string) => {
+  const analyzeQuestionText = async (
+    textOverride?: string,
+    typeOverride?: SmartPasteNoteType
+  ) => {
     const textToAnalyze = (textOverride !== undefined ? textOverride : rawText).trim();
+    const activeType = typeOverride ?? preferredType;
     if (textToAnalyze.length < 2) {
       setErrorMsg("Paste a question, term, or study note first.");
       return;
@@ -227,7 +279,8 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
         body: JSON.stringify({
           rawText: textToAnalyze,
           goalTitle,
-          goalCategory
+          goalCategory,
+          preferredType: activeType
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -248,6 +301,23 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
       if (abortRef.current === controller) {
         setIsAnalyzing(false);
       }
+    }
+  };
+
+  const handleSelectPreferredType = (nextType: SmartPasteNoteType) => {
+    setPreferredType(nextType);
+    try {
+      localStorage.setItem(PREFERRED_TYPE_STORAGE_KEY, nextType);
+    } catch {}
+    if (errorMsg) setErrorMsg(null);
+    if (savedBanner) setSavedBanner(null);
+    // If text is already pasted, immediately re-parse using the chosen type
+    if (rawText.trim().length >= 2) {
+      void analyzeQuestionText(rawText, nextType);
+    } else {
+      requestAnimationFrame(() => {
+        pasteTextareaRef.current?.focus();
+      });
     }
   };
 
@@ -410,6 +480,9 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
       ? "Save Q&A"
       : "Save Question";
 
+  const selectedTypeMeta =
+    NOTE_TYPE_OPTIONS.find((o) => o.id === preferredType) || NOTE_TYPE_OPTIONS[0];
+
   return (
     <div
       className={`rounded-xl border border-violet-300 dark:border-violet-500/40 bg-violet-50/70 dark:bg-[#17192b] ${
@@ -423,7 +496,7 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
             AI Smart Paste
           </span>
           <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400 truncate">
-            · Auto-detects type &amp; answer
+            · {preferredType === "auto" ? "Auto-detects type & answer" : `Parsing as ${selectedTypeMeta.fullLabel}`}
           </span>
         </div>
         <button
@@ -443,13 +516,48 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
         </div>
       )}
 
+      {/* User-guided Note Type selector */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400 shrink-0">
+          Note type:
+        </span>
+        <div
+          className="flex flex-wrap items-center gap-0.5 bg-white/90 dark:bg-[#0b0e18] p-0.5 rounded-lg border border-slate-300/80 dark:border-white/15"
+          role="radiogroup"
+          aria-label="Tell AI which type of note this is"
+        >
+          {NOTE_TYPE_OPTIONS.map((opt) => {
+            const isSelected = preferredType === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                onClick={() => handleSelectPreferredType(opt.id)}
+                title={
+                  opt.id === "auto"
+                    ? "Let AI automatically detect the note type"
+                    : `Tell AI to parse pasted text as ${opt.fullLabel}`
+                }
+                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  isSelected
+                    ? "keep-white bg-violet-600 text-white !text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="space-y-1.5">
         <textarea
           ref={pasteTextareaRef}
           rows={compact ? 4 : 5}
-          placeholder={
-            "Paste a quiz question, a term/definition, or study notes...\nExamples:\n• MCQ / Multi-Select / T/F (with or without answers)\n• Definition: \"Zero Trust Architecture\" or \"DNS: Translates domain names to IP addresses\"\n• Concept: Paste a paragraph or topic like \"TCP 3-Way Handshake\""
-          }
+          placeholder={getPlaceholderForType(preferredType)}
           value={rawText}
           onChange={(e) => {
             setRawText(e.target.value);
@@ -469,7 +577,9 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            Paste auto-detects immediately, or press Ctrl+Enter
+            {preferredType === "auto"
+              ? "Paste auto-detects immediately, or press Ctrl+Enter"
+              : `Paste parses as ${selectedTypeMeta.fullLabel}, or press Ctrl+Enter`}
           </span>
           <div className="flex items-center gap-1.5">
             {(rawText.trim() || preview) && (
@@ -496,12 +606,20 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
               {isAnalyzing ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Detecting...</span>
+                  <span>{preferredType === "auto" ? "Detecting..." : "Parsing..."}</span>
                 </>
               ) : (
                 <>
                   <ClipboardPaste className="w-3.5 h-3.5" />
-                  <span>{preview ? "Re-detect & Preview" : "Detect Type & Preview"}</span>
+                  <span>
+                    {preferredType === "auto"
+                      ? preview
+                        ? "Re-detect & Preview"
+                        : "Detect Type & Preview"
+                      : preview
+                      ? `Re-parse as ${selectedTypeMeta.label}`
+                      : `Parse as ${selectedTypeMeta.label}`}
+                  </span>
                 </>
               )}
             </button>
