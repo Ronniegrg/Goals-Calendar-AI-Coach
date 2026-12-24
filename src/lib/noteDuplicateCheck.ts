@@ -332,13 +332,65 @@ function compareCorpora(
   };
 }
 
+function scopeDraftToActiveCategory(draft: NoteDraftCheckInput): NoteDraftCheckInput {
+  const cat = draft.category || "";
+  if (cat === "url" || cat === "reading_url") {
+    return {
+      category: cat,
+      title: draft.title,
+      url: draft.url,
+      urlNotes: draft.urlNotes
+    };
+  }
+  if (cat === "definition") {
+    return {
+      category: cat,
+      term: draft.term,
+      definition: draft.definition
+    };
+  }
+  if (
+    cat === "qa" ||
+    cat === "fill_in_blank" ||
+    cat === "multiple_choice" ||
+    cat === "multiple_select" ||
+    cat === "true_false"
+  ) {
+    return {
+      category: cat,
+      question: draft.question,
+      answer: draft.answer,
+      explanation: draft.explanation
+    };
+  }
+  if (cat === "table") {
+    return {
+      category: cat,
+      title: draft.title,
+      tableHeaders: draft.tableHeaders,
+      tableRows: draft.tableRows
+    };
+  }
+  if (cat === "video_upload") {
+    return { category: cat };
+  }
+  if (cat) {
+    return {
+      category: cat,
+      title: draft.title,
+      content: draft.content
+    };
+  }
+  return draft;
+}
+
 export function findPotentialDuplicateNotes(
   draft: NoteDraftCheckInput,
   existingNotes: StudyArtifactNote[],
   limit = 3
 ): DuplicateNoteMatch[] {
   if (!Array.isArray(existingNotes) || existingNotes.length === 0) return [];
-  const draftCorpus = extractDraftCorpus(draft);
+  const draftCorpus = extractDraftCorpus(scopeDraftToActiveCategory(draft));
   if (draftCorpus.combinedNorm.length < 6 && !draftCorpus.urlNorm) return [];
 
   const matches: DuplicateNoteMatch[] = [];

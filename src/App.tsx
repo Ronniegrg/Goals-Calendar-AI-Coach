@@ -3770,12 +3770,10 @@ export default function App() {
 
     let nextEvents = events;
     if (clearFutureEvents) {
-      const now = new Date();
       nextEvents = events.filter(e => {
         if (e.completed) return true;
         const isThisGoal = e.goalId === goalId || (e.title && targetGoal.name && e.title.toLowerCase().includes(targetGoal.name.toLowerCase()));
-        if (!isThisGoal) return true;
-        return new Date(e.start) < now;
+        return !isThisGoal;
       });
       setEvents(nextEvents);
     }

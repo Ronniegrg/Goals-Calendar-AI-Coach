@@ -311,27 +311,9 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
     } catch {}
     if (errorMsg) setErrorMsg(null);
     if (savedBanner) setSavedBanner(null);
-    // If text is already pasted, immediately re-parse using the chosen type
-    if (rawText.trim().length >= 2) {
-      void analyzeQuestionText(rawText, nextType);
-    } else {
-      requestAnimationFrame(() => {
-        pasteTextareaRef.current?.focus();
-      });
-    }
-  };
-
-  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pasted = e.clipboardData?.getData("text") || "";
-    if (!pasted || pasted.trim().length < 2) return;
-
-    const el = e.currentTarget;
-    const start = el.selectionStart ?? rawText.length;
-    const end = el.selectionEnd ?? rawText.length;
-    const nextText = `${rawText.slice(0, start)}${pasted}${rawText.slice(end)}`;
-    setTimeout(() => {
-      void analyzeQuestionText(nextText);
-    }, 10);
+    requestAnimationFrame(() => {
+      pasteTextareaRef.current?.focus();
+    });
   };
 
   const handleTypeSwitch = (nextType: ParsedQuestionDraft["questionType"]) => {
@@ -564,7 +546,6 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
             if (errorMsg) setErrorMsg(null);
             if (savedBanner) setSavedBanner(null);
           }}
-          onPaste={handlePaste}
           onKeyDown={(e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
               e.preventDefault();
@@ -578,8 +559,8 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
             {preferredType === "auto"
-              ? "Paste auto-detects immediately, or press Ctrl+Enter"
-              : `Paste parses as ${selectedTypeMeta.fullLabel}, or press Ctrl+Enter`}
+              ? "Click Detect Type & Preview or press Ctrl+Enter to save quota"
+              : `Click Parse as ${selectedTypeMeta.label} or press Ctrl+Enter to save quota`}
           </span>
           <div className="flex items-center gap-1.5">
             {(rawText.trim() || preview) && (

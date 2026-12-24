@@ -206,7 +206,7 @@ interface CalendarViewProps {
 }
 
 export default function CalendarView({
-  events,
+  events: rawEvents,
   goals,
   availability,
   onAddEvent,
@@ -251,6 +251,45 @@ export default function CalendarView({
     return "week";
   });
   const [currentDate, setCurrentDate] = useState<Date>(() => targetDate ? new Date(targetDate) : new Date());
+
+  const { activeGoals, pausedGoals, events } = useMemo(() => {
+    const nowMs = Date.now();
+    const isOnHold = (g: Goal) => {
+      if (!g.isPaused) return false;
+      if (!g.pauseUntil) return true;
+      const untilMs = new Date(g.pauseUntil).getTime();
+      return Number.isNaN(untilMs) ? true : untilMs > nowMs;
+    };
+    const active = goals.filter(g => !isOnHold(g));
+    const paused = goals.filter(g => isOnHold(g));
+    if (paused.length === 0) {
+      return { activeGoals: active, pausedGoals: paused, events: rawEvents };
+    }
+    const pausedIds = new Set(paused.map(g => g.id));
+    const activeIds = new Set(active.map(g => g.id));
+    const pausedNames = paused
+      .map(g => (g.name || "").trim().toLowerCase())
+      .filter(n => n.length >= 2);
+    const activeExactNames = new Set(
+      active.map(g => (g.name || "").trim().toLowerCase()).filter(Boolean)
+    );
+    const filteredEvents = rawEvents.filter(evt => {
+      if (evt.completed) return true; // Keep completed history visible
+      if (evt.type === "external") return true;
+      if (evt.goalId) {
+        if (pausedIds.has(evt.goalId)) return false;
+        if (activeIds.has(evt.goalId)) return true;
+      }
+      const titleLower = (evt.title || "").trim().toLowerCase();
+      if (titleLower && !activeExactNames.has(titleLower)) {
+        if (pausedNames.some(name => titleLower === name || titleLower.includes(name))) {
+          return false;
+        }
+      }
+      return true;
+    });
+    return { activeGoals: active, pausedGoals: paused, events: filteredEvents };
+  }, [goals, rawEvents]);
 
   useEffect(() => {
     if (targetDate) {
@@ -4493,7 +4532,7 @@ export default function CalendarView({
               <Target className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" /> Active Goals:
             </span>
 
-            {goals.map(g => {
+            {activeGoals.map(g => {
               const stats = goalScheduleStats.get(g.id) || { scheduledThisWeek: 0, completedThisWeek: 0, pendingThisWeek: 0, deficit: g.weeklyTarget };
               const isFullyScheduled = stats.scheduledThisWeek >= g.weeklyTarget;
               const hasDeficit = stats.deficit > 0;
@@ -4585,6 +4624,21 @@ export default function CalendarView({
                 </div>
               );
             })}
+
+            {activeGoals.length === 0 && pausedGoals.length > 0 && (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 italic shrink-0">
+                All goals are currently on hold
+              </span>
+            )}
+
+            {pausedGoals.length > 0 && (
+              <span
+                className="text-[10.5px] font-medium text-amber-700/85 dark:text-amber-300/85 shrink-0 whitespace-nowrap pl-1"
+                title={`On hold (hidden from calendar): ${pausedGoals.map(g => g.name).join(", ")}`}
+              >
+                · {pausedGoals.length} on hold
+              </span>
+            )}
           </div>
 
         </div>

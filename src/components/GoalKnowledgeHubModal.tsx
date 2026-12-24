@@ -438,7 +438,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   React.useEffect(() => {
     setAllowDuplicateHubNoteSave(false);
     setBlockedDuplicateHubSave(false);
-  }, [hubDraftDuplicateSignature, isAddingNote]);
+  }, [hubDraftDuplicateSignature, isAddingNote, newNoteCategory]);
 
   // 1. Helpers to update hub
   const saveHub = (updatedHub: GoalKnowledgeHub) => {

@@ -2641,7 +2641,7 @@ export default function FocusTimerModal({
   useEffect(() => {
     setAllowDuplicateLiveNoteSave(false);
     setBlockedDuplicateLiveSave(false);
-  }, [liveDupSignature]);
+  }, [liveDupSignature, liveNoteCategory]);
 
   const isLiveNoteSaveDisabled =
     isExtractingLiveUrl ||
