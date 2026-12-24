@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Check,
@@ -7,7 +7,8 @@ import {
   Layers,
   Link2,
   Plus,
-  Trash2
+  Trash2,
+  Undo2
 } from "lucide-react";
 import { SrsRating, StudyArtifactNote } from "../../types";
 import {
@@ -21,6 +22,7 @@ interface FocusAnkiReviewPanelProps {
   onToggleLinkAssignment: (noteId: string) => void;
   onOpenReaderNote: (noteId: string) => void;
   onRateReadingLink: (noteId: string, rating: SrsRating) => void;
+  onUndoRateNote?: (previousSnapshot: StudyArtifactNote) => void;
   onRemoveFromQueue?: (noteId: string) => void;
   onDeleteQueueNote?: (noteId: string) => void;
   onOpenHubFlashcards?: () => void;
@@ -31,6 +33,9 @@ interface FocusAnkiReviewPanelProps {
   onCompleteReviewPhase?: () => void;
   isLastStep?: boolean;
 }
+
+const BATCH_LIMIT_STORAGE_KEY = "anki_queue_batch_limit_v1";
+type BatchLimitOption = 10 | 20 | "all";
 
 function formatDisplayLinkTitle(title: string): string {
   const trimmed = title.trim();
@@ -97,6 +102,7 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
   onToggleLinkAssignment,
   onOpenReaderNote,
   onRateReadingLink,
+  onUndoRateNote,
   onRemoveFromQueue,
   onDeleteQueueNote,
   onOpenHubFlashcards,
@@ -107,8 +113,32 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
 }) => {
   const isDark = tone === "dark";
   const [queueFilter, setQueueFilter] = useState<"all" | "due">("all");
+  const [batchLimit, setBatchLimit] = useState<BatchLimitOption>(() => {
+    try {
+      const saved = localStorage.getItem(BATCH_LIMIT_STORAGE_KEY);
+      if (saved === "10") return 10;
+      if (saved === "20") return 20;
+      if (saved === "all") return "all";
+    } catch {
+      // ignore
+    }
+    return "all";
+  });
   const [expandedRatedIds, setExpandedRatedIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [lastRatedUndo, setLastRatedUndo] = useState<{
+    snapshot: StudyArtifactNote;
+    rating: SrsRating;
+  } | null>(null);
+
+  const handleChangeBatchLimit = (next: BatchLimitOption) => {
+    setBatchLimit(next);
+    try {
+      localStorage.setItem(BATCH_LIMIT_STORAGE_KEY, String(next));
+    } catch {
+      // ignore
+    }
+  };
 
   const { pendingLinksCount, reviewedLinksCount, firstDueId } = useMemo(() => {
     let pending = 0;
@@ -131,12 +161,74 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
       ? "all"
       : queueFilter;
 
-  const visibleLinks = useMemo(() => {
+  const filteredLinks = useMemo(() => {
     if (effectiveFilter === "due") {
       return loginStudyLinks.filter(item => isReadingDueCheck(item));
     }
     return loginStudyLinks;
   }, [loginStudyLinks, effectiveFilter]);
+
+  const visibleLinks = useMemo(() => {
+    if (batchLimit === "all") return filteredLinks;
+    return filteredLinks.slice(0, batchLimit);
+  }, [filteredLinks, batchLimit]);
+
+  const handleRateWithUndo = useCallback(
+    (noteId: string, rating: SrsRating) => {
+      const prev = loginStudyLinks.find((n) => n.id === noteId);
+      if (prev && onUndoRateNote) {
+        setLastRatedUndo({ snapshot: { ...prev }, rating });
+      }
+      onRateReadingLink(noteId, rating);
+    },
+    [loginStudyLinks, onRateReadingLink, onUndoRateNote]
+  );
+
+  const handleUndoLast = useCallback(() => {
+    if (!lastRatedUndo || !onUndoRateNote) return;
+    onUndoRateNote(lastRatedUndo.snapshot);
+    setLastRatedUndo(null);
+  }, [lastRatedUndo, onUndoRateNote]);
+
+  // Keyboard shortcuts: Space opens active/first-due card, 1-4 rates Again/Hard/Good/Easy
+  useEffect(() => {
+    if (!firstDueId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key;
+      if (key === "1") {
+        e.preventDefault();
+        handleRateWithUndo(firstDueId, "again");
+      } else if (key === "2") {
+        e.preventDefault();
+        handleRateWithUndo(firstDueId, "hard");
+      } else if (key === "3") {
+        e.preventDefault();
+        handleRateWithUndo(firstDueId, "good");
+      } else if (key === "4") {
+        e.preventDefault();
+        handleRateWithUndo(firstDueId, "easy");
+      } else if (key === " ") {
+        const activeNote = loginStudyLinks.find((n) => n.id === firstDueId);
+        if (activeNote && (activeNote.category !== "url" || !activeNote.url)) {
+          e.preventDefault();
+          onOpenReaderNote(firstDueId);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [firstDueId, handleRateWithUndo, loginStudyLinks, onOpenReaderNote]);
 
   const reviewedPct =
     loginStudyLinks.length > 0
@@ -175,8 +267,8 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
 
       {loginStudyLinks.length > 0 ? (
         <div className="space-y-2">
-          {/* Progress & Queue Filter Bar */}
-          <div className="flex items-center justify-between gap-2 px-0.5">
+          {/* Progress, Batch Limit, Undo & Queue Filter Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
             <div className="flex items-center gap-2 min-w-0">
               <div
                 className={`w-16 h-1.5 rounded-full overflow-hidden shrink-0 ${
@@ -204,54 +296,115 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
                   ? `All ${loginStudyLinks.length} items caught up`
                   : `${reviewedLinksCount}/${loginStudyLinks.length} reviewed`}
               </span>
+              {batchLimit !== "all" && filteredLinks.length > batchLimit && (
+                <span className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                  (showing {visibleLinks.length}/{filteredLinks.length})
+                </span>
+              )}
+              {lastRatedUndo && onUndoRateNote && (
+                <button
+                  type="button"
+                  onClick={handleUndoLast}
+                  title={`Undo "${lastRatedUndo.rating}" rating on "${lastRatedUndo.snapshot.title}"`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    isDark
+                      ? "bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/35 text-amber-200"
+                      : "bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 dark:border-amber-400/35 dark:text-amber-200"
+                  }`}
+                >
+                  <Undo2 className="w-3 h-3" />
+                  <span>Undo</span>
+                </button>
+              )}
             </div>
 
-            {reviewedLinksCount > 0 && pendingLinksCount > 0 && (
-              <div
-                className={`inline-flex items-center rounded-lg border p-0.5 shrink-0 ${
-                  isDark
-                    ? "bg-white/[0.04] border-white/12"
-                    : "bg-slate-100/80 border-slate-200 dark:bg-white/[0.04] dark:border-white/10"
-                }`}
-                role="tablist"
-                aria-label="Filter reading queue"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={effectiveFilter === "all"}
-                  onClick={() => setQueueFilter("all")}
-                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
-                    effectiveFilter === "all"
-                      ? isDark
-                        ? "bg-white/15 text-white"
-                        : "bg-white text-slate-900 shadow-2xs dark:bg-white/15 dark:text-white"
-                      : isDark
-                      ? "text-slate-400 hover:text-slate-200"
-                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {firstDueId && (
+                <span className="hidden sm:inline text-[10px] font-mono text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                  1–4 rate · Space open
+                </span>
+              )}
+              {filteredLinks.length > 10 && (
+                <div
+                  className={`inline-flex items-center rounded-lg border p-0.5 shrink-0 ${
+                    isDark
+                      ? "bg-white/[0.04] border-white/12"
+                      : "bg-slate-100/80 border-slate-200 dark:bg-white/[0.04] dark:border-white/10"
                   }`}
+                  role="group"
+                  aria-label="Queue batch size"
                 >
-                  All ({loginStudyLinks.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={effectiveFilter === "due"}
-                  onClick={() => setQueueFilter("due")}
-                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
-                    effectiveFilter === "due"
-                      ? isDark
-                        ? "bg-white/15 text-white"
-                        : "bg-white text-slate-900 shadow-2xs dark:bg-white/15 dark:text-white"
-                      : isDark
-                      ? "text-slate-400 hover:text-slate-200"
-                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  <span className="px-1.5 text-[10px] text-slate-400 dark:text-slate-500 hidden sm:inline">
+                    Batch:
+                  </span>
+                  {([10, 20, "all"] as BatchLimitOption[]).map((opt) => (
+                    <button
+                      key={String(opt)}
+                      type="button"
+                      onClick={() => handleChangeBatchLimit(opt)}
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
+                        batchLimit === opt
+                          ? isDark
+                            ? "bg-cyan-500/25 text-cyan-200"
+                            : "bg-white text-slate-900 shadow-2xs dark:bg-cyan-500/25 dark:text-cyan-200"
+                          : isDark
+                          ? "text-slate-400 hover:text-slate-200"
+                          : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                      }`}
+                    >
+                      {opt === "all" ? "All" : opt}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {reviewedLinksCount > 0 && pendingLinksCount > 0 && (
+                <div
+                  className={`inline-flex items-center rounded-lg border p-0.5 shrink-0 ${
+                    isDark
+                      ? "bg-white/[0.04] border-white/12"
+                      : "bg-slate-100/80 border-slate-200 dark:bg-white/[0.04] dark:border-white/10"
                   }`}
+                  role="tablist"
+                  aria-label="Filter reading queue"
                 >
-                  Due ({pendingLinksCount})
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveFilter === "all"}
+                    onClick={() => setQueueFilter("all")}
+                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
+                      effectiveFilter === "all"
+                        ? isDark
+                          ? "bg-white/15 text-white"
+                          : "bg-white text-slate-900 shadow-2xs dark:bg-white/15 dark:text-white"
+                        : isDark
+                        ? "text-slate-400 hover:text-slate-200"
+                        : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    All ({loginStudyLinks.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveFilter === "due"}
+                    onClick={() => setQueueFilter("due")}
+                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
+                      effectiveFilter === "due"
+                        ? isDark
+                          ? "bg-white/15 text-white"
+                          : "bg-white text-slate-900 shadow-2xs dark:bg-white/15 dark:text-white"
+                        : isDark
+                        ? "text-slate-400 hover:text-slate-200"
+                        : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    Due ({pendingLinksCount})
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           <div
@@ -551,7 +704,7 @@ export const FocusAnkiReviewPanel: React.FC<FocusAnkiReviewPanelProps> = ({
                           <button
                             key={btn.key}
                             type="button"
-                            onClick={() => onRateReadingLink(linkNote.id, btn.key)}
+                            onClick={() => handleRateWithUndo(linkNote.id, btn.key)}
                             className={`px-2 py-1 text-[10px] font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${btn.cls}`}
                           >
                             <span>{btn.label}</span>

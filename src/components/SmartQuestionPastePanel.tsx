@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { StudyArtifactNote } from "../types";
+import { tryParseLocally, extractRetryAfterSeconds } from "../lib/localSmartPasteParser";
 
 export type SmartPasteNoteType = "auto" | ParsedQuestionDraft["questionType"];
 
@@ -240,6 +241,8 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [preview, setPreview] = useState<ParsedQuestionDraft | null>(null);
+  const [parsedLocally, setParsedLocally] = useState(false);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const pasteTextareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -252,14 +255,42 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
     };
   }, []);
 
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownSeconds]);
+
   const analyzeQuestionText = async (
     textOverride?: string,
-    typeOverride?: SmartPasteNoteType
+    typeOverride?: SmartPasteNoteType,
+    forceAi = false
   ) => {
     const textToAnalyze = (textOverride !== undefined ? textOverride : rawText).trim();
     const activeType = typeOverride ?? preferredType;
     if (textToAnalyze.length < 2) {
       setErrorMsg("Paste a question, term, or study note first.");
+      return;
+    }
+
+    // Try instant local parsing first to save Gemini quota & eliminate latency
+    if (!forceAi) {
+      const localParsed = tryParseLocally(textToAnalyze, activeType);
+      if (localParsed) {
+        abortRef.current?.abort();
+        setIsAnalyzing(false);
+        setErrorMsg(null);
+        setSavedBanner(null);
+        setParsedLocally(true);
+        setPreview(localParsed);
+        return;
+      }
+    }
+
+    if (cooldownSeconds > 0) {
+      setErrorMsg(`Gemini rate limit active. Please wait ${cooldownSeconds}s before retrying.`);
       return;
     }
 
@@ -270,6 +301,7 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
     setIsAnalyzing(true);
     setErrorMsg(null);
     setSavedBanner(null);
+    setParsedLocally(false);
 
     try {
       const res = await fetch("/api/coach/parse-question", {
@@ -286,13 +318,18 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
       const data = await res.json().catch(() => ({}));
       if (controller.signal.aborted) return;
       if (!res.ok) {
-        setErrorMsg(data?.error || "Could not parse this text. Check the pasted content and try again.");
+        const msg = data?.error || "Could not parse this text. Check the pasted content and try again.";
+        if (res.status === 429 || /rate\s*limit|quota|resource_exhausted|429/i.test(msg)) {
+          setCooldownSeconds(extractRetryAfterSeconds(msg, 45));
+        }
+        setErrorMsg(msg);
         return;
       }
       if (!data?.parsed) {
         setErrorMsg("AI returned an unexpected format. Please try again.");
         return;
       }
+      setParsedLocally(false);
       setPreview(data.parsed as ParsedQuestionDraft);
     } catch (err: any) {
       if (err?.name === "AbortError") return;
@@ -427,6 +464,7 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
       if (saved) {
         setRawText("");
         setPreview(null);
+        setParsedLocally(false);
         setSavedBanner("Saved! Paste another question, definition, or concept below.");
         requestAnimationFrame(() => {
           pasteTextareaRef.current?.focus();
@@ -569,6 +607,7 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
                 onClick={() => {
                   setRawText("");
                   setPreview(null);
+                  setParsedLocally(false);
                   setErrorMsg(null);
                   setSavedBanner(null);
                   pasteTextareaRef.current?.focus();
@@ -581,7 +620,7 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
             <button
               type="button"
               onClick={() => void analyzeQuestionText()}
-              disabled={isAnalyzing || rawText.trim().length < 2}
+              disabled={isAnalyzing || rawText.trim().length < 2 || cooldownSeconds > 0}
               className="keep-white px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-45 !text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               {isAnalyzing ? (
@@ -589,6 +628,8 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>{preferredType === "auto" ? "Detecting..." : "Parsing..."}</span>
                 </>
+              ) : cooldownSeconds > 0 ? (
+                <span className="tabular-nums">Retry in {cooldownSeconds}s</span>
               ) : (
                 <>
                   <ClipboardPaste className="w-3.5 h-3.5" />
@@ -628,12 +669,16 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
               </span>
               <span
                 className={`px-2 py-0.5 rounded-md border text-[11px] font-medium ${
-                  preview.answerSource === "explicit_in_text"
+                  parsedLocally
+                    ? "bg-teal-50 dark:bg-teal-500/15 border-teal-200 dark:border-teal-500/35 text-teal-700 dark:text-teal-300"
+                    : preview.answerSource === "explicit_in_text"
                     ? "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300"
                     : "bg-violet-50 dark:bg-violet-500/15 border-violet-200 dark:border-violet-500/35 text-violet-700 dark:text-violet-300"
                 }`}
               >
-                {preview.answerSource === "explicit_in_text"
+                {parsedLocally
+                  ? "Parsed locally · 0 AI calls"
+                  : preview.answerSource === "explicit_in_text"
                   ? isNoteStyle
                     ? "Extracted from pasted text"
                     : "Answer found in pasted text"
@@ -641,6 +686,16 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
                   ? `AI-generated (${preview.confidence} confidence)`
                   : `AI-identified (${preview.confidence} confidence)`}
               </span>
+              {parsedLocally && rawText.trim().length >= 2 && (
+                <button
+                  type="button"
+                  disabled={isAnalyzing || cooldownSeconds > 0}
+                  onClick={() => void analyzeQuestionText(undefined, undefined, true)}
+                  className="px-2 py-0.5 rounded-md border border-violet-300 dark:border-violet-500/35 bg-violet-50 hover:bg-violet-100 dark:bg-violet-500/15 dark:hover:bg-violet-500/25 text-[11px] font-semibold text-violet-700 dark:text-violet-200 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {cooldownSeconds > 0 ? `Wait ${cooldownSeconds}s` : "Re-parse with AI"}
+                </button>
+              )}
             </div>
 
             {/* Quick Type Override */}

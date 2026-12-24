@@ -31,8 +31,10 @@ interface AppHeaderProps {
   onSignInWithGoogle: () => void;
   onSignOutFirebase: () => void;
   syncStatus: "synced" | "syncing" | "offline";
+  hasUnsyncedLocal?: boolean;
   lastSynced: string;
   onForceSync: () => void;
+  onSyncNow?: () => void;
   onOpenQuickSearch: () => void;
 }
 
@@ -50,8 +52,10 @@ export default function AppHeader({
   onSignInWithGoogle,
   onSignOutFirebase,
   syncStatus,
+  hasUnsyncedLocal = false,
   lastSynced,
   onForceSync,
+  onSyncNow,
   onOpenQuickSearch
 }: AppHeaderProps) {
   return (
@@ -140,7 +144,26 @@ export default function AppHeader({
             )}
 
             <div className="flex items-center gap-1.5">
-              {syncStatus === "synced" && (
+              {syncStatus === "syncing" ? (
+                <div
+                  id="sync-status-syncing-indicator"
+                  className="flex items-center gap-1 sm:gap-1.5 bg-amber-500/15 text-amber-400 px-2 sm:px-3 py-1 rounded-full border border-amber-500/20"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 animate-spin" />
+                  <span className="font-bold text-[10px] uppercase">Syncing...</span>
+                </div>
+              ) : hasUnsyncedLocal ? (
+                <button
+                  id="sync-status-unsynced-btn"
+                  type="button"
+                  onClick={onSyncNow || onForceSync}
+                  title="Local changes are saved safely on this device and waiting for Firestore sync (e.g. quota reset). Click to retry syncing now."
+                  className="flex items-center gap-1 sm:gap-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 px-2.5 sm:px-3 py-1 rounded-full border border-amber-500/30 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                  <span className="font-bold text-[10px] tracking-tight">Unsynced · Sync Now</span>
+                </button>
+              ) : syncStatus === "synced" ? (
                 <button
                   id="sync-status-synced-btn"
                   onClick={onForceSync}
@@ -154,20 +177,10 @@ export default function AppHeader({
                   <Wifi className="w-3.5 h-3.5" />
                   <span className="font-bold text-[10px] uppercase">Synced</span>
                 </button>
-              )}
-              {syncStatus === "syncing" && (
-                <div
-                  id="sync-status-syncing-indicator"
-                  className="flex items-center gap-1 sm:gap-1.5 bg-amber-500/15 text-amber-400 px-2 sm:px-3 py-1 rounded-full border border-amber-500/20"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 animate-spin" />
-                  <span className="font-bold text-[10px] uppercase">Syncing...</span>
-                </div>
-              )}
-              {syncStatus === "offline" && (
+              ) : (
                 <button
                   id="sync-status-offline-btn"
-                  onClick={onForceSync}
+                  onClick={onSyncNow || onForceSync}
                   title="Operating in offline mode (all data safely preserved in local storage). Click to retry connecting to cloud server."
                   className="flex items-center gap-1 sm:gap-1.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 dark:text-rose-400 px-2 sm:px-3 py-1 rounded-full border border-rose-500/30 cursor-pointer transition-colors"
                 >

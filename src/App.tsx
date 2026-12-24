@@ -92,6 +92,7 @@ export default function App() {
   const hasHydratedFirestoreUidRef = useRef<string | null>(null);
   const isHydratingFirestoreRef = useRef<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<"synced" | "syncing" | "offline">("synced");
+  const [hasUnsyncedLocal, setHasUnsyncedLocal] = useState<boolean>(false);
   const [lastSynced, setLastSynced] = useState<string>("");
 
   // Core application data (Loaded from server / cloud with localStorage fallback)
@@ -764,6 +765,7 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+    setHasUnsyncedLocal(true);
   };
 
   const clearFirestoreDirty = (uid?: string) => {
@@ -777,6 +779,7 @@ export default function App() {
       // ignore
     }
     firestoreQuotaCooldownUntilRef.current = 0;
+    setHasUnsyncedLocal(false);
   };
 
   const executeCloudPost = async (payload: SyncData, retryCount = 0): Promise<boolean> => {
@@ -853,8 +856,10 @@ export default function App() {
       clearTimeout(timeoutId);
 
       if (res.ok || firestoreOk) {
+        const stillUnsynced = Boolean(fbUser && fbUser.emailVerified && hasUnsyncedLocalForUid(fbUser.uid));
         setLastSynced(new Date().toLocaleTimeString());
-        setSyncStatus("synced");
+        setHasUnsyncedLocal(stillUnsynced);
+        setSyncStatus(stillUnsynced ? "offline" : "synced");
         return true;
       }
       throw new Error(`HTTP ${res.status}`);
@@ -1449,9 +1454,12 @@ export default function App() {
           unsubscribeSnapshot = null;
         }
         hasHydratedFirestoreUidRef.current = null;
+        setHasUnsyncedLocal(false);
         clearFirestoreSyncCache();
         return;
       }
+
+      setHasUnsyncedLocal(hasUnsyncedLocalForUid(user.uid));
 
       if (user.email) {
         localStorage.setItem("user_email", user.email);
@@ -1463,7 +1471,9 @@ export default function App() {
       }
 
       if (hasHydratedFirestoreUidRef.current === user.uid) {
-        attachLiveListener(user);
+        if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+          attachLiveListener(user);
+        }
         return;
       }
 
@@ -1559,17 +1569,33 @@ export default function App() {
     });
 
     const handleForegroundResume = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const fbUser = firebaseUserRef.current;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        // Pause live Firestore listeners while tab is hidden to conserve read quota
+        if (unsubscribeSnapshot) {
+          unsubscribeSnapshot();
+          unsubscribeSnapshot = null;
+        }
+        return;
+      }
       if (!fbUser || !fbUser.emailVerified) return;
+
+      // Re-attach live listener when returning to a visible tab
+      const wasListenerDetached = !unsubscribeSnapshot;
+      if (wasListenerDetached && hasHydratedFirestoreUidRef.current === fbUser.uid) {
+        attachLiveListener(fbUser);
+      }
+
       if (isSyncingRef.current || isHydratingFirestoreRef.current || pendingSyncDataRef.current) return;
 
       const nowMs = Date.now();
-      if (nowMs - lastForegroundCheckAt < 25_000) return;
-      lastForegroundCheckAt = nowMs;
+      const unsynced = hasUnsyncedLocalForUid(fbUser.uid);
+      setHasUnsyncedLocal(unsynced);
 
-      if (hasUnsyncedLocalForUid(fbUser.uid)) {
+      if (unsynced) {
+        if (nowMs - lastForegroundCheckAt < 25_000) return;
         if (nowMs < firestoreQuotaCooldownUntilRef.current) return;
+        lastForegroundCheckAt = nowMs;
         void loadUserWorkspaceFromFirestore(fbUser.uid)
           .then((remote) => {
             if (disposed || isSyncingRef.current || pendingSyncDataRef.current) return;
@@ -1580,6 +1606,15 @@ export default function App() {
           });
         return;
       }
+
+      // Skip redundant full workspace reads when clean & listener is active (throttle >= 5 min fallback)
+      if (!wasListenerDetached && nowMs - lastForegroundCheckAt < 5 * 60 * 1000) return;
+      if (wasListenerDetached) {
+        // Re-attaching onSnapshot already delivers fresh deltas without an extra full fetch
+        lastForegroundCheckAt = nowMs;
+        return;
+      }
+      lastForegroundCheckAt = nowMs;
 
       void loadUserWorkspaceFromFirestore(fbUser.uid)
         .then((remote) => {
@@ -1640,6 +1675,13 @@ export default function App() {
     } finally {
       setIsSigningInFirebase(false);
     }
+  };
+
+  const handleManualSyncNow = () => {
+    // Allow an explicit user-triggered retry even if quota cooldown timer is active
+    firestoreQuotaCooldownUntilRef.current = 0;
+    quotaToastShownRef.current = false;
+    syncToCloud(goals, events, availability, notifications, coachMessages, coachPersona, true);
   };
 
   const handleSignOutFirebase = async () => {
@@ -4079,20 +4121,58 @@ export default function App() {
     syncToCloud(goals, events, availability, [], coachMessages);
   };
 
-  const handleImportDataBackup = (data: { goals: Goal[]; events: CalendarEvent[]; energyProfile?: UserEnergyProfile; availability?: AvailabilityWindow[] }) => {
+  const handleImportDataBackup = (data: {
+    goals: Goal[];
+    events: CalendarEvent[];
+    energyProfile?: UserEnergyProfile;
+    availability?: AvailabilityWindow[];
+    burnoutLimits?: DailyBurnoutLimits;
+    notifications?: AppNotification[];
+    coachMessages?: CoachMessage[];
+    customTemplates?: any[];
+  }) => {
+    const nextGoals = data.goals || goals;
+    const nextEvents = data.events || events;
+    const nextAvailability = data.availability || availability;
+    const nextNotifications = data.notifications || notifications;
+    const nextCoachMessages = data.coachMessages || coachMessages;
+
     if (data.goals) setGoals(data.goals);
     if (data.events) setEvents(data.events);
     if (data.energyProfile) {
       setEnergyProfile(data.energyProfile);
-      localStorage.setItem("user_energy_profile", JSON.stringify(data.energyProfile));
+      try {
+        localStorage.setItem("user_energy_profile", JSON.stringify(data.energyProfile));
+      } catch {
+        // ignore
+      }
+    }
+    if (data.burnoutLimits) {
+      setBurnoutLimits(data.burnoutLimits);
+      burnoutLimitsRef.current = data.burnoutLimits;
+      try {
+        localStorage.setItem("daily_burnout_limits", JSON.stringify(data.burnoutLimits));
+      } catch {
+        // ignore
+      }
     }
     if (data.availability) setAvailability(data.availability);
+    if (data.notifications) setNotifications(data.notifications);
+    if (data.coachMessages) setCoachMessages(data.coachMessages);
+    if (data.customTemplates) {
+      try {
+        localStorage.setItem("focus_timer_custom_templates_v2", JSON.stringify(data.customTemplates));
+      } catch {
+        // ignore
+      }
+    }
+
     syncToCloud(
-      data.goals || goals, 
-      data.events || events, 
-      data.availability || availability, 
-      notifications, 
-      coachMessages
+      nextGoals,
+      nextEvents,
+      nextAvailability,
+      nextNotifications,
+      nextCoachMessages
     );
   };
 
@@ -4346,8 +4426,10 @@ export default function App() {
         onSignInWithGoogle={handleSignInWithGoogle}
         onSignOutFirebase={handleSignOutFirebase}
         syncStatus={syncStatus}
+        hasUnsyncedLocal={hasUnsyncedLocal}
         lastSynced={lastSynced}
         onForceSync={() => syncToCloud(goals, events, availability, notifications, coachMessages, coachPersona, true)}
+        onSyncNow={handleManualSyncNow}
         onOpenQuickSearch={() => setShowGlobalSearch(true)}
       />
 
@@ -4407,6 +4489,7 @@ export default function App() {
               aiCoachExclusiveGoals={aiCoachExclusiveGoals}
               onOpenAiCoachSettings={handleOpenCoachSettings}
               onSwitchToGoalsTab={() => setActiveTab("goals")}
+              onResumeGoal={handleResumeGoal}
             />
           </div>
         )}
@@ -4592,6 +4675,8 @@ export default function App() {
             events={events}
             goals={goals}
             availability={availability}
+            notifications={notifications}
+            coachMessages={coachMessages}
             userEmail={userEmail}
             onClearExternalEvents={handleClearExternalEvents}
             onImportCalendar={handleImportCalendar}

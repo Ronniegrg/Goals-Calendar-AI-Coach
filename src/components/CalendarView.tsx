@@ -203,6 +203,7 @@ interface CalendarViewProps {
   aiCoachExclusiveGoals?: boolean;
   onOpenAiCoachSettings?: () => void;
   onSwitchToGoalsTab?: () => void;
+  onResumeGoal?: (goalId: string) => void;
 }
 
 export default function CalendarView({
@@ -242,7 +243,8 @@ export default function CalendarView({
   onAutoScheduleAllGoals,
   aiCoachExclusiveGoals = false,
   onOpenAiCoachSettings,
-  onSwitchToGoalsTab
+  onSwitchToGoalsTab,
+  onResumeGoal
 }: CalendarViewProps) {
   const [viewMode, setViewMode] = useState<"week" | "day" | "list">(() => {
     if (typeof window !== "undefined" && window.innerWidth < 768) {
@@ -251,6 +253,7 @@ export default function CalendarView({
     return "week";
   });
   const [currentDate, setCurrentDate] = useState<Date>(() => targetDate ? new Date(targetDate) : new Date());
+  const [showPausedPopover, setShowPausedPopover] = useState(false);
 
   const { activeGoals, pausedGoals, events } = useMemo(() => {
     const nowMs = Date.now();
@@ -4632,12 +4635,74 @@ export default function CalendarView({
             )}
 
             {pausedGoals.length > 0 && (
-              <span
-                className="text-[10.5px] font-medium text-amber-700/85 dark:text-amber-300/85 shrink-0 whitespace-nowrap pl-1"
-                title={`On hold (hidden from calendar): ${pausedGoals.map(g => g.name).join(", ")}`}
-              >
-                · {pausedGoals.length} on hold
-              </span>
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowPausedPopover((prev) => !prev)}
+                  className="text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 hover:text-amber-800 dark:hover:text-amber-200 underline decoration-dotted underline-offset-2 shrink-0 whitespace-nowrap pl-1 cursor-pointer"
+                  title={`Click to view or resume paused goals: ${pausedGoals.map(g => g.name).join(", ")}`}
+                  aria-expanded={showPausedPopover}
+                >
+                  · {pausedGoals.length} on hold
+                </button>
+
+                {showPausedPopover && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setShowPausedPopover(false)}
+                      aria-hidden="true"
+                    />
+                    <div className="absolute right-0 top-full mt-1.5 z-40 w-64 rounded-xl bg-white dark:bg-[#141726] border border-slate-200 dark:border-white/15 shadow-xl p-2.5 space-y-2 animate-fadeIn">
+                      <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-200 dark:border-white/10">
+                        <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                          Goals on hold ({pausedGoals.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowPausedPopover(false)}
+                          className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                          aria-label="Close on-hold popover"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto custom-scrollbar">
+                        {pausedGoals.map((g) => (
+                          <div
+                            key={g.id}
+                            className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: g.color || "#6366f1" }}
+                              />
+                              <span className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate">
+                                {g.name}
+                              </span>
+                            </div>
+                            {onResumeGoal && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onResumeGoal(g.id);
+                                  if (pausedGoals.length <= 1) {
+                                    setShowPausedPopover(false);
+                                  }
+                                }}
+                                className="keep-white px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 !text-white text-[10.5px] font-semibold shrink-0 cursor-pointer transition-colors"
+                              >
+                                Resume
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
             )}
           </div>
 

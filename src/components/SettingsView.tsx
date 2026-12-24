@@ -38,7 +38,9 @@ import {
   AvailabilityWindow, 
   AutopilotMode, 
   AutopilotPacing, 
-  DailyBurnoutLimits 
+  DailyBurnoutLimits,
+  AppNotification,
+  CoachMessage
 } from "../types";
 import { 
   UserEnergyProfile, 
@@ -48,6 +50,7 @@ import {
 } from "../lib/energyProfile";
 import { generateIcsCalendar, downloadIcsFile } from "../lib/icalParser";
 import CalendarSyncModal from "./CalendarSyncModal";
+import BackupRestoreCard, { FullWorkspaceBackup } from "./BackupRestoreCard";
 
 export interface SettingsViewProps {
   energyProfile: UserEnergyProfile;
@@ -75,11 +78,13 @@ export interface SettingsViewProps {
   events: CalendarEvent[];
   goals: Goal[];
   availability: AvailabilityWindow[];
+  notifications?: AppNotification[];
+  coachMessages?: CoachMessage[];
   userEmail: string;
   onClearExternalEvents?: () => void;
   onImportCalendar?: (name: string, dataString: string, realEvents?: CalendarEvent[]) => void;
   onResetAndRegenerateCalendar?: (options?: { clearMode?: "uncompleted_goals" | "all_events"; keepExternal?: boolean }) => void;
-  onImportData?: (data: { goals: Goal[]; events: CalendarEvent[]; energyProfile?: UserEnergyProfile; availability?: AvailabilityWindow[] }) => void;
+  onImportData?: (data: FullWorkspaceBackup) => void;
   onNotify?: (title: string, message: string, type: any) => void;
   onNavigateToCalendar?: () => void;
   onNavigateToGoals?: () => void;
@@ -120,6 +125,8 @@ export default function SettingsView({
   events,
   goals,
   availability,
+  notifications = [],
+  coachMessages = [],
   userEmail,
   onClearExternalEvents,
   onImportCalendar,
@@ -322,6 +329,8 @@ export default function SettingsView({
         const parsed = JSON.parse(evt.target?.result as string);
         if (parsed.goals && Array.isArray(parsed.goals)) {
           onImportData?.({
+            version: typeof parsed.version === "number" ? parsed.version : 1,
+            exportedAt: typeof parsed.exportedAt === "string" ? parsed.exportedAt : new Date().toISOString(),
             goals: parsed.goals,
             events: Array.isArray(parsed.events) ? parsed.events : [],
             energyProfile: parsed.energyProfile || energyProfile,
@@ -1418,49 +1427,21 @@ export default function SettingsView({
                 </p>
               </div>
 
-              {/* Backup & Restore Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                
-                {/* Export Card */}
-                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 space-y-3">
-                  <div className="flex items-center gap-2">
-                    <Download className="w-4 h-4 text-indigo-500" />
-                    <h4 className="text-xs font-bold text-slate-900 dark:text-white">Full Routine Backup (JSON)</h4>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                    Downloads an encrypted-ready JSON snapshot of your active goals, milestone deadlines, completed sessions, and bio-energy profile.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleExportJsonBackup}
-                    className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download JSON Backup</span>
-                  </button>
-                </div>
-
-                {/* Import Card */}
-                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 space-y-3">
-                  <div className="flex items-center gap-2">
-                    <Upload className="w-4 h-4 text-emerald-500" />
-                    <h4 className="text-xs font-bold text-slate-900 dark:text-white">Restore Routine Backup</h4>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                    Upload a previously exported routine backup file to instantly populate your calendar and goals.
-                  </p>
-                  <label className="w-full py-2 bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/15 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-white/15 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Select JSON File</span>
-                    <input
-                      type="file"
-                      accept=".json"
-                      onChange={handleImportJsonFile}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              </div>
+              {/* Backup & Restore Card */}
+              <BackupRestoreCard
+                goals={goals}
+                events={events}
+                availability={availability}
+                energyProfile={energyProfile}
+                burnoutLimits={burnoutLimits}
+                notifications={notifications}
+                coachMessages={coachMessages}
+                userEmail={userEmail}
+                onRestoreBackup={(backup) => {
+                  onImportData?.(backup);
+                }}
+                onNotify={onNotify}
+              />
 
               {/* Reset & Regenerate Schedule from Active Goals */}
               <div className="p-5 rounded-2xl bg-purple-500/10 border border-purple-500/20 space-y-3">

@@ -2932,6 +2932,10 @@ function parseJsonFromModelText(raw: string): any | null {
   }
 }
 
+const URL_EXTRACT_CACHE_MAX = 40;
+const URL_EXTRACT_CACHE_TTL_MS = 30 * 60 * 1000;
+const urlExtractCache = new Map<string, { expiresAt: number; payload: any }>();
+
 app.post("/api/coach/extract-from-url", async (req, res) => {
   const {
     url = "",
@@ -2957,6 +2961,17 @@ app.post("/api/coach/extract-from-url", async (req, res) => {
   const targetUrl = validation.normalizedUrl;
   const canonicalYoutubeUrl = getCanonicalYouTubeUrl(targetUrl);
   const safeUserNotes = typeof userNotes === "string" ? userNotes.trim().slice(0, 8000) : "";
+  const urlCacheKey = `${(canonicalYoutubeUrl || targetUrl).toLowerCase()}|${String(mode)}|${safeUserNotes.slice(0, 2000)}`;
+  const cachedEntry = urlExtractCache.get(urlCacheKey);
+  if (cachedEntry && cachedEntry.expiresAt > Date.now()) {
+    // Refresh LRU position
+    urlExtractCache.delete(urlCacheKey);
+    urlExtractCache.set(urlCacheKey, cachedEntry);
+    return res.json({ ...cachedEntry.payload, cached: true });
+  }
+  if (cachedEntry) {
+    urlExtractCache.delete(urlCacheKey);
+  }
   const isPaywalledPlatformHint = /(?:coursera\.org|udemy\.com|edx\.org|pluralsight\.com|linkedin\.com\/learning)/i.test(targetUrl);
 
   const ai = getAi();
@@ -3258,7 +3273,7 @@ Return ONLY valid JSON matching this schema:
         }
       : null;
 
-    return res.json({
+    const responsePayload = {
       extractedTitle,
       accessStatus: rawParsed.accessStatus || (canonicalYoutubeUrl ? "full" : "partial_public"),
       accessNote: rawParsed.accessNote || "Extracted study materials from the provided URL.",
@@ -3266,7 +3281,18 @@ Return ONLY valid JSON matching this schema:
       flashcards,
       test,
       sources: groundingSources.slice(0, 5)
-    });
+    };
+    if (notes.length > 0 || flashcards.length > 0 || test) {
+      if (urlExtractCache.size >= URL_EXTRACT_CACHE_MAX) {
+        const oldestKey = urlExtractCache.keys().next().value;
+        if (oldestKey) urlExtractCache.delete(oldestKey);
+      }
+      urlExtractCache.set(urlCacheKey, {
+        expiresAt: Date.now() + URL_EXTRACT_CACHE_TTL_MS,
+        payload: responsePayload
+      });
+    }
+    return res.json(responsePayload);
   } catch (err: any) {
     if (isGeminiQuotaOrRateLimitError(err)) {
       return res.status(429).json({
@@ -5468,9 +5494,47 @@ app.all("/api/*", (req, res) => {
   res.status(404).json({ error: `API route ${req.method} ${req.path} not found` });
 });
 
+function getLatestMtimeMs(targetPath: string): number {
+  let latest = 0;
+  try {
+    const stat = fs.statSync(targetPath);
+    if (stat.isFile()) return stat.mtimeMs;
+    if (!stat.isDirectory()) return 0;
+    for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === "dist" || entry.name.startsWith(".")) {
+        continue;
+      }
+      const mtime = getLatestMtimeMs(path.join(targetPath, entry.name));
+      if (mtime > latest) latest = mtime;
+    }
+  } catch {
+    return 0;
+  }
+  return latest;
+}
+
+function isDistFresh(distIndexPath: string): boolean {
+  try {
+    if (!fs.existsSync(distIndexPath)) return false;
+    const distMtime = fs.statSync(distIndexPath).mtimeMs;
+    const latestSourceMtime = Math.max(
+      getLatestMtimeMs(path.join(process.cwd(), "index.html")),
+      getLatestMtimeMs(path.join(process.cwd(), "vite.config.ts")),
+      getLatestMtimeMs(path.join(process.cwd(), "src"))
+    );
+    return distMtime >= latestSourceMtime;
+  } catch {
+    return false;
+  }
+}
+
 // Serve frontend assets
 async function serveApp() {
-  if (process.env.NODE_ENV !== "production") {
+  const distPath = path.join(process.cwd(), "dist");
+  const distIndexPath = path.join(distPath, "index.html");
+  const useBundledDist = process.env.NODE_ENV === "production" || isDistFresh(distIndexPath);
+
+  if (!useBundledDist) {
     // Development configuration mounting Vite middleware
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -5478,16 +5542,32 @@ async function serveApp() {
     });
     app.use(vite.middlewares);
   } else {
-    // Production configuration serving dist static assets and SPA fallbacks
-    const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    // Serve bundled dist static assets to minimize HTTP request bursts behind preview proxies
+    app.use(
+      express.static(distPath, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, "/");
+          if (normalized.endsWith("/index.html")) {
+            res.setHeader("Cache-Control", "no-cache");
+          } else if (/\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(js|css)$/.test(normalized)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          } else {
+            res.setHeader("Cache-Control", "public, max-age=3600");
+          }
+        },
+      })
+    );
     app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(distIndexPath);
     });
   }
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server is running at http://localhost:${PORT}`);
+    console.log(
+      `Server is running at http://localhost:${PORT} (${useBundledDist ? "bundled dist" : "vite dev middleware"})`
+    );
   });
 }
 

@@ -47,7 +47,9 @@ import {
   Download,
   GripHorizontal,
   Maximize2,
-  Minimize2
+  Minimize2,
+  CheckSquare,
+  Square
 } from "lucide-react";
 import { useFloatingWindow } from "../hooks/useFloatingWindow";
 import {
@@ -376,6 +378,10 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const [allowDuplicateHubNoteSave, setAllowDuplicateHubNoteSave] = useState(false);
   const [blockedDuplicateHubSave, setBlockedDuplicateHubSave] = useState(false);
   const [showOnlyDuplicates, setShowOnlyDuplicates] = useState(false);
+  const [isBulkSelectMode, setIsBulkSelectMode] = useState(false);
+  const [selectedBulkNoteIds, setSelectedBulkNoteIds] = useState<Set<string>>(() => new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkMoveTargetGoalId, setBulkMoveTargetGoalId] = useState("");
 
   const existingDuplicatesReport = React.useMemo(
     () => findExistingDuplicateGroups(currentHub.notes),
@@ -1671,6 +1677,89 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     setTimeout(() => setAiNotice(null), 4000);
   };
 
+  const toggleBulkSelectNote = (noteId: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedBulkNoteIds(prev => {
+      const next = new Set(prev);
+      if (next.has(noteId)) next.delete(noteId);
+      else next.add(noteId);
+      return next;
+    });
+  };
+
+  const handleBulkQueueAction = (addToQueue: boolean) => {
+    if (selectedBulkNoteIds.size === 0) return;
+    const nowIso = new Date().toISOString();
+    let changed = 0;
+    const updatedNotes = currentHub.notes.map(n => {
+      if (!selectedBulkNoteIds.has(n.id)) return n;
+      changed += 1;
+      if (!addToQueue) {
+        return removeNoteFromReadingQueue(n);
+      }
+      return {
+        ...n,
+        isReadingAssignment: true,
+        reviewCompleted: false,
+        nextReviewAt: nowIso,
+        updatedAt: nowIso
+      };
+    });
+    saveHub({
+      ...currentHub,
+      notes: updatedNotes
+    });
+    setAiNotice(
+      addToQueue
+        ? `Added ${changed} ${changed === 1 ? "note" : "notes"} to the Anki review queue.`
+        : `Removed ${changed} ${changed === 1 ? "note" : "notes"} from the Anki review queue.`
+    );
+    setTimeout(() => setAiNotice(null), 4000);
+    setSelectedBulkNoteIds(new Set());
+  };
+
+  const handleBulkMoveToGoal = (targetGoalId: string) => {
+    if (!targetGoalId || selectedBulkNoteIds.size === 0) return;
+    const destGoal = otherGoals.find(g => g.id === targetGoalId);
+    if (!destGoal) return;
+    const notesToMove = currentHub.notes.filter(n => selectedBulkNoteIds.has(n.id));
+    if (notesToMove.length === 0) return;
+    saveHub({
+      ...currentHub,
+      notes: currentHub.notes.filter(n => !selectedBulkNoteIds.has(n.id))
+    });
+    const destHub: GoalKnowledgeHub = destGoal.knowledgeHub || {
+      notes: [],
+      tests: [],
+      flashcards: [],
+      overallMasteryScore: 0
+    };
+    const existingIds = new Set(destHub.notes.map(n => n.id));
+    const freshMoves = notesToMove.filter(n => !existingIds.has(n.id));
+    onUpdateKnowledgeHub(destGoal.id, {
+      ...destHub,
+      notes: [...freshMoves, ...destHub.notes]
+    });
+    setAiNotice(`Moved ${notesToMove.length} ${notesToMove.length === 1 ? "note" : "notes"} to ${destGoal.name}.`);
+    setTimeout(() => setAiNotice(null), 4000);
+    setSelectedBulkNoteIds(new Set());
+    setBulkMoveTargetGoalId("");
+    setConfirmBulkDelete(false);
+  };
+
+  const handleBulkDeleteSelected = () => {
+    if (selectedBulkNoteIds.size === 0) return;
+    const count = selectedBulkNoteIds.size;
+    saveHub({
+      ...currentHub,
+      notes: currentHub.notes.filter(n => !selectedBulkNoteIds.has(n.id))
+    });
+    setAiNotice(`Deleted ${count} selected ${count === 1 ? "note" : "notes"}.`);
+    setTimeout(() => setAiNotice(null), 4000);
+    setSelectedBulkNoteIds(new Set());
+    setConfirmBulkDelete(false);
+  };
+
   const handleMoveTestToGoal = (test: KnowledgeTestArtifact, targetGoalId: string) => {
     const destGoal = otherGoals.find(g => g.id === targetGoalId);
     if (!destGoal) return;
@@ -2870,6 +2959,30 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           : "Check Duplicates"}
                       </span>
                     </button>
+
+                    {currentHub.notes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsBulkSelectMode(prev => {
+                            if (prev) {
+                              setSelectedBulkNoteIds(new Set());
+                              setConfirmBulkDelete(false);
+                            }
+                            return !prev;
+                          });
+                        }}
+                        title="Select multiple notes for bulk queue, move, or delete actions"
+                        className={`px-3 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          isBulkSelectMode
+                            ? "keep-white bg-indigo-600 border-indigo-500 !text-white"
+                            : "bg-white hover:bg-slate-100 text-slate-700 border-slate-200 dark:bg-[#141727] dark:hover:bg-slate-800 dark:text-slate-200 dark:border-slate-800"
+                        }`}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isBulkSelectMode ? "Done Selecting" : "Select"}</span>
+                      </button>
+                    )}
 
                     {currentHub.notes.length > 0 && (
                       <button
@@ -4296,6 +4409,113 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                 </div>
               ) : (
                 <>
+                {isBulkSelectMode && (
+                  <div className="sticky top-0 z-20 p-3 rounded-xl bg-indigo-50/95 dark:bg-[#171b33]/95 backdrop-blur-md border border-indigo-200 dark:border-indigo-500/35 shadow-sm flex flex-wrap items-center justify-between gap-2.5 animate-fadeIn">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-bold text-indigo-900 dark:text-indigo-200 tabular-nums">
+                        {selectedBulkNoteIds.size} selected
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmBulkDelete(false);
+                          setSelectedBulkNoteIds(new Set(displayedNotes.map(n => n.id)));
+                        }}
+                        className="px-2 py-1 rounded-lg bg-white dark:bg-white/10 border border-indigo-200 dark:border-white/15 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/15 cursor-pointer"
+                      >
+                        Select visible ({displayedNotes.length})
+                      </button>
+                      {selectedBulkNoteIds.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedBulkNoteIds(new Set());
+                            setConfirmBulkDelete(false);
+                          }}
+                          className="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={selectedBulkNoteIds.size === 0}
+                        onClick={() => handleBulkQueueAction(true)}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 keep-white !text-white text-[11px] font-semibold cursor-pointer transition-colors"
+                      >
+                        + Queue
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedBulkNoteIds.size === 0}
+                        onClick={() => handleBulkQueueAction(false)}
+                        className="px-2.5 py-1 rounded-lg bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/15 disabled:opacity-40 border border-slate-300 dark:border-white/15 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer transition-colors"
+                      >
+                        Unqueue
+                      </button>
+
+                      {otherGoals.length > 0 && (
+                        <div className="flex items-center gap-1">
+                          <select
+                            value={bulkMoveTargetGoalId}
+                            onChange={(e) => setBulkMoveTargetGoalId(e.target.value)}
+                            disabled={selectedBulkNoteIds.size === 0}
+                            className="text-[11px] px-2 py-1 rounded-lg bg-white dark:bg-[#0b0e18] border border-slate-300 dark:border-white/15 text-slate-800 dark:text-slate-100 disabled:opacity-40"
+                            aria-label="Move selected notes to goal"
+                          >
+                            <option value="">Move to goal...</option>
+                            {otherGoals.map(g => (
+                              <option key={g.id} value={g.id}>
+                                {g.name}
+                              </option>
+                            ))}
+                          </select>
+                          {bulkMoveTargetGoalId && selectedBulkNoteIds.size > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleBulkMoveToGoal(bulkMoveTargetGoalId)}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 keep-white !text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Move
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {!confirmBulkDelete ? (
+                        <button
+                          type="button"
+                          disabled={selectedBulkNoteIds.size === 0}
+                          onClick={() => setConfirmBulkDelete(true)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600/15 hover:bg-rose-600/25 disabled:opacity-40 border border-rose-500/35 text-rose-700 dark:text-rose-300 text-[11px] font-semibold cursor-pointer transition-colors"
+                        >
+                          Delete Selected
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={handleBulkDeleteSelected}
+                            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 keep-white !text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Confirm Delete ({selectedBulkNoteIds.size})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmBulkDelete(false)}
+                            className="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
                   {displayedNotes.map((note) => {
                     const dupRelations = existingDuplicatesReport.byNoteId[note.id] || [];
@@ -4339,13 +4559,16 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
                     const imageCount = note.screenshots?.length || 0;
                     const isQueuedForAnki = isTrackedReadingNote(note);
+                    const isBulkSelected = selectedBulkNoteIds.has(note.id);
 
                     return (
                     <div
                       key={note.id}
                       data-note-id={note.id}
                       className={`p-5 rounded-xl bg-white dark:bg-[#141727] border transition-colors flex flex-col justify-between group ${
-                        highlightedNoteId === note.id
+                        isBulkSelectMode && isBulkSelected
+                          ? "border-indigo-500 ring-2 ring-indigo-400/50 dark:border-indigo-400 dark:ring-indigo-400/35"
+                          : highlightedNoteId === note.id
                           ? "border-amber-500 ring-2 ring-amber-400/50 dark:border-amber-400 dark:ring-amber-400/35"
                           : isDupHighlighted
                           ? "border-amber-400 bg-amber-50/35 dark:bg-amber-950/15 dark:border-amber-500/50"
@@ -4353,6 +4576,24 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                       }`}
                     >
                       <div className="space-y-3">
+                        {isBulkSelectMode && (
+                          <button
+                            type="button"
+                            onClick={() => toggleBulkSelectNote(note.id)}
+                            className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                              isBulkSelected
+                                ? "bg-indigo-50 dark:bg-indigo-500/20 border-indigo-300 dark:border-indigo-500/40 text-indigo-800 dark:text-indigo-200"
+                                : "bg-slate-50 dark:bg-white/[0.03] border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-indigo-300"
+                            }`}
+                          >
+                            {isBulkSelected ? (
+                              <CheckSquare className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                            ) : (
+                              <Square className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            )}
+                            <span>{isBulkSelected ? "Selected" : "Select note"}</span>
+                          </button>
+                        )}
                         {topDup && (
                           <div className="px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-600/40 space-y-1 text-[11px]">
                             <div className="flex flex-wrap items-center justify-between gap-2">

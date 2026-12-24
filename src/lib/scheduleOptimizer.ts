@@ -962,9 +962,21 @@ export function runUnifiedAutoScheduler({
   let baseEvents = events;
   let rebuiltRemoved = 0;
   if (rebuildAutoScheduled) {
+    const pausedGoalIds = new Set(
+      goals
+        .filter((g) => g.isPaused && (!g.pauseUntil || new Date(g.pauseUntil) >= now))
+        .map((g) => g.id)
+    );
     baseEvents = events.filter((ev) => {
       if (targetGoalId && ev.goalId !== targetGoalId) return true;
-      const shouldDrop = isAutoScheduledEvent(ev) && new Date(ev.start).getTime() >= todayStart.getTime();
+      const isPausedGoalAutoBlock =
+        !targetGoalId &&
+        Boolean(ev.goalId && pausedGoalIds.has(ev.goalId)) &&
+        !ev.completed &&
+        isAutoScheduledEvent(ev);
+      const shouldDrop =
+        isPausedGoalAutoBlock ||
+        (isAutoScheduledEvent(ev) && new Date(ev.start).getTime() >= todayStart.getTime());
       if (shouldDrop) rebuiltRemoved++;
       return !shouldDrop;
     });

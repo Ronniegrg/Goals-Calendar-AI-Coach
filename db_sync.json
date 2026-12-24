@@ -338,10 +338,7 @@
         "id": "g_1784402227700",
         "completedCount": 12,
         "createdAt": "2026-07-18T19:17:07.700Z",
-        "isPaused": true,
-        "pauseReason": "personal",
-        "pauseUntil": "2026-11-28",
-        "pausedAt": "2026-11-14T18:29:03.382Z"
+        "isPaused": false
       },
       {
         "name": "Python ",
@@ -354,7 +351,7 @@
         "id": "g_1784402204798",
         "completedCount": 9,
         "createdAt": "2026-07-18T19:16:44.798Z",
-        "isPaused": true,
+        "isPaused": false,
         "knowledgeHub": {
           "notes": [
             {
@@ -377,10 +374,7 @@
           "tests": [],
           "flashcards": [],
           "overallMasteryScore": 0
-        },
-        "pauseReason": "personal",
-        "pauseUntil": "2026-11-28",
-        "pausedAt": "2026-11-14T18:28:18.042Z"
+        }
       },
       {
         "name": "Job Search",
@@ -1854,11 +1848,39 @@
         ]
       },
       {
-        "id": "g_1784402075209_sch_1795368608758_0",
+        "id": "g_1789940331648_sch_1798134176791_0",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2026-12-24T18:00:00.000Z",
+        "end": "2026-12-24T19:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176802_28",
         "title": "Cybersecurity ",
         "type": "study",
-        "start": "2026-11-24T00:00:00.000Z",
-        "end": "2026-11-24T00:45:00.000Z",
+        "start": "2026-12-24T19:15:00.000Z",
+        "end": "2026-12-24T20:00:00.000Z",
         "goalId": "g_1784402075209",
         "completed": false,
         "icon": "server",
@@ -1882,27 +1904,139 @@
         ]
       },
       {
-        "id": "g_1784402169984_sch_1793922827330_52",
+        "id": "g_1784402227700_sch_1798134176819_56",
+        "title": "React",
+        "type": "study",
+        "start": "2026-12-24T20:15:00.000Z",
+        "end": "2026-12-24T20:45:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1784402204798_sch_1798134176916_75",
+        "title": "Python ",
+        "type": "study",
+        "start": "2026-12-24T21:00:00.000Z",
+        "end": "2026-12-24T21:30:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402204798_sch_1798134176925_77",
+        "title": "Python ",
+        "type": "study",
+        "start": "2026-12-25T08:00:00.000Z",
+        "end": "2026-12-25T08:30:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference) [Flexed to open active-day window]"
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177039_94",
         "title": "Job Search",
         "type": "job_search",
-        "start": "2026-11-24T01:15:00.000Z",
-        "end": "2026-11-24T01:45:00.000Z",
+        "start": "2026-12-25T09:00:00.000Z",
+        "end": "2026-12-25T09:30:00.000Z",
         "goalId": "g_1784402169984",
         "completed": false,
         "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)",
-        "energyLevel": "moderate"
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference) [Flexed to open active-day window]"
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176803_29",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2026-12-25T15:00:00.000Z",
+        "end": "2026-12-25T15:45:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference) [Flexed to open active-day window]",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176822_58",
+        "title": "React",
+        "type": "study",
+        "start": "2026-12-25T16:00:00.000Z",
+        "end": "2026-12-25T16:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference) [Flexed to open active-day window]"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176792_1",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2026-12-25T17:00:00.000Z",
+        "end": "2026-12-25T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177040_95",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2026-12-26T09:00:00.000Z",
+        "end": "2026-12-26T09:30:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference) [Flexed to open active-day window]"
       },
       {
         "id": "g_1789940331648_sch_1793922827304_7",
         "title": "IT Support",
         "type": "study",
-        "start": "2026-11-24T22:00:00.000Z",
-        "end": "2026-11-24T23:00:00.000Z",
+        "start": "2026-12-26T10:00:00.000Z",
+        "end": "2026-12-26T11:00:00.000Z",
         "goalId": "g_1789940331648",
         "completed": false,
         "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
+        "notes": "Auto-scheduled session for IT Support (evening time window) | Rescheduled overdue session",
         "subtasks": [
           {
             "id": "sub_1793927238181",
@@ -1910,706 +2044,490 @@
             "durationMinutes": 15,
             "completed": false
           }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845020_6",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-11-25T00:00:00.000Z",
-        "end": "2026-11-25T00:45:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
+        ],
         "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1789940331648_sch_1793922827305_8",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-11-25T22:00:00.000Z",
-        "end": "2026-11-25T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845020_7",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-11-26T00:15:00.000Z",
-        "end": "2026-11-26T01:00:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1793922827330_53",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-11-26T01:15:00.000Z",
-        "end": "2026-11-26T01:45:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)",
-        "energyLevel": "moderate"
-      },
-      {
-        "id": "g_1789940331648_sch_1793922827305_9",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-11-26T22:00:00.000Z",
-        "end": "2026-11-26T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845020_8",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-11-27T00:00:00.000Z",
-        "end": "2026-11-27T00:45:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845021_9",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-11-27T20:00:00.000Z",
-        "end": "2026-11-27T20:45:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference) [Flexed to open active-day window]",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1789940331648_sch_1793922827305_10",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-11-27T22:00:00.000Z",
-        "end": "2026-11-27T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1793922827331_54",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-11-28T00:00:00.000Z",
-        "end": "2026-11-28T00:30:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)"
-      },
-      {
-        "id": "g_1789940331648_sch_1793922827305_11",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-11-28T22:00:00.000Z",
-        "end": "2026-11-28T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845021_10",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-11-28T23:15:00.000Z",
-        "end": "2026-11-29T00:00:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1793922827332_55",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-11-29T01:00:00.000Z",
-        "end": "2026-11-29T01:30:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)"
-      },
-      {
-        "id": "g_1789940331648_sch_1793922827305_12",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-11-29T22:00:00.000Z",
-        "end": "2026-11-29T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845021_11",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-11-30T00:00:00.000Z",
-        "end": "2026-11-30T00:45:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1789940331648_sch_1793922827306_13",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-11-30T22:00:00.000Z",
-        "end": "2026-11-30T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845021_12",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-11-30T23:30:00.000Z",
-        "end": "2026-12-01T00:15:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1794680898405_0",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-12-01T00:30:00.000Z",
-        "end": "2026-12-01T01:00:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)"
-      },
-      {
-        "id": "g_1789940331648_sch_1793922827306_14",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-12-01T22:00:00.000Z",
-        "end": "2026-12-01T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845022_13",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-12-02T00:15:00.000Z",
-        "end": "2026-12-02T01:00:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1793922827332_56",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-12-02T01:15:00.000Z",
-        "end": "2026-12-02T01:45:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)",
-        "energyLevel": "moderate"
-      },
-      {
-        "id": "g_1789940331648_sch_1793922827306_15",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-12-02T22:00:00.000Z",
-        "end": "2026-12-02T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845022_14",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-12-03T00:00:00.000Z",
-        "end": "2026-12-03T00:45:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1789940331648_sch_1794090907209_0",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-12-03T22:00:00.000Z",
-        "end": "2026-12-03T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845022_15",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-12-04T00:15:00.000Z",
-        "end": "2026-12-04T01:00:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1794090907237_6",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-12-04T01:15:00.000Z",
-        "end": "2026-12-04T01:45:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)",
-        "energyLevel": "moderate"
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845023_16",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-12-04T20:00:00.000Z",
-        "end": "2026-12-04T20:45:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference) [Flexed to open active-day window]",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1789940331648_sch_1794090907210_1",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-12-04T22:00:00.000Z",
-        "end": "2026-12-04T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1794090907240_7",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-12-05T01:00:00.000Z",
-        "end": "2026-12-05T01:30:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)"
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845023_17",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-12-05T20:00:00.000Z",
-        "end": "2026-12-05T20:45:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference) [Flexed to open active-day window]",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1789940331648_sch_1794265441762_0",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-12-05T22:00:00.000Z",
-        "end": "2026-12-05T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1794265441769_6",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-12-06T00:00:00.000Z",
-        "end": "2026-12-06T00:30:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)"
-      },
-      {
-        "id": "g_1789940331648_sch_1794265441762_1",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-12-06T22:00:00.000Z",
-        "end": "2026-12-06T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
+        "isBufferCatchUp": true
       },
       {
         "id": "g_1784402075209_sch_1795129845024_18",
         "title": "Cybersecurity ",
         "type": "study",
-        "start": "2026-12-07T00:00:00.000Z",
-        "end": "2026-12-07T00:45:00.000Z",
+        "start": "2026-12-26T12:00:00.000Z",
+        "end": "2026-12-26T12:45:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference) | Rescheduled overdue session",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "isBufferCatchUp": true
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176821_57",
+        "title": "React",
+        "type": "study",
+        "start": "2026-12-26T15:00:00.000Z",
+        "end": "2026-12-26T15:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference) [Flexed to open active-day window]"
+      },
+      {
+        "id": "g_1784402204798_sch_1798134176924_76",
+        "title": "Python ",
+        "type": "study",
+        "start": "2026-12-26T16:00:00.000Z",
+        "end": "2026-12-26T16:30:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference) [Flexed to open active-day window]"
+      },
+      {
+        "id": "g_1789940331648_sch_1793922827305_9",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2026-12-27T09:00:00.000Z",
+        "end": "2026-12-27T10:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "notes": "Auto-scheduled session for IT Support (evening time window) | Rescheduled overdue session",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "energyLevel": "moderate",
+        "isBufferCatchUp": true
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176804_31",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2026-12-27T18:15:00.000Z",
+        "end": "2026-12-27T19:00:00.000Z",
         "goalId": "g_1784402075209",
         "completed": false,
         "icon": "server",
         "energyLevel": "moderate",
         "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402204798_sch_1798134176984_80",
+        "title": "Python ",
+        "type": "study",
+        "start": "2026-12-27T19:15:00.000Z",
+        "end": "2026-12-27T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176881_61",
+        "title": "React",
+        "type": "study",
+        "start": "2026-12-27T20:00:00.000Z",
+        "end": "2026-12-27T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176793_4",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2026-12-28T17:00:00.000Z",
+        "end": "2026-12-28T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176804_32",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2026-12-28T18:15:00.000Z",
+        "end": "2026-12-28T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402204798_sch_1798134176981_79",
+        "title": "Python ",
+        "type": "study",
+        "start": "2026-12-28T19:15:00.000Z",
+        "end": "2026-12-28T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176827_59",
+        "title": "React",
+        "type": "study",
+        "start": "2026-12-28T20:00:00.000Z",
+        "end": "2026-12-28T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177087_98",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2026-12-28T21:00:00.000Z",
+        "end": "2026-12-28T21:30:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176794_5",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2026-12-29T17:00:00.000Z",
+        "end": "2026-12-29T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176805_33",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2026-12-29T18:15:00.000Z",
+        "end": "2026-12-29T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402204798_sch_1798134176986_81",
+        "title": "Python ",
+        "type": "study",
+        "start": "2026-12-29T19:15:00.000Z",
+        "end": "2026-12-29T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176883_62",
+        "title": "React",
+        "type": "study",
+        "start": "2026-12-29T20:00:00.000Z",
+        "end": "2026-12-29T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176794_6",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2026-12-30T17:00:00.000Z",
+        "end": "2026-12-30T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176806_34",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2026-12-30T18:15:00.000Z",
+        "end": "2026-12-30T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177044_96",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2026-12-30T19:15:00.000Z",
+        "end": "2026-12-30T19:45:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176878_60",
+        "title": "React",
+        "type": "study",
+        "start": "2026-12-30T20:00:00.000Z",
+        "end": "2026-12-30T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176795_7",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2026-12-31T17:00:00.000Z",
+        "end": "2026-12-31T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176807_35",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2026-12-31T18:15:00.000Z",
+        "end": "2026-12-31T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177084_97",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2026-12-31T19:15:00.000Z",
+        "end": "2026-12-31T19:45:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
+      },
+      {
+        "id": "g_1784402204798_sch_1798134176929_78",
+        "title": "Python ",
+        "type": "study",
+        "start": "2026-12-31T20:00:00.000Z",
+        "end": "2026-12-31T20:30:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1793922827305_10",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-01T08:00:00.000Z",
+        "end": "2027-01-01T09:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "notes": "Auto-scheduled session for IT Support (evening time window) | Rescheduled overdue session",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "energyLevel": "moderate",
+        "isBufferCatchUp": true
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176808_36",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-01T15:00:00.000Z",
+        "end": "2027-01-01T15:45:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference) [Flexed to open active-day window]",
         "subtasks": [
           {
             "id": "sub_1793927240293",
@@ -2631,24 +2549,25 @@
         "id": "g_1784402169984_sch_1795046933297_0",
         "title": "Job Search",
         "type": "job_search",
-        "start": "2026-12-07T01:00:00.000Z",
-        "end": "2026-12-07T01:30:00.000Z",
+        "start": "2027-01-01T16:00:00.000Z",
+        "end": "2027-01-01T16:30:00.000Z",
         "goalId": "g_1784402169984",
         "completed": false,
         "icon": "briefcase",
         "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Job Search (evening preference)"
+        "notes": "Auto-scheduled session for Job Search (evening preference) | Rescheduled overdue session",
+        "isBufferCatchUp": true
       },
       {
-        "id": "g_1789940331648_sch_1794354290802_0",
+        "id": "g_1789940331648_sch_1793922827305_11",
         "title": "IT Support",
         "type": "study",
-        "start": "2026-12-07T22:00:00.000Z",
-        "end": "2026-12-07T23:00:00.000Z",
+        "start": "2027-01-02T09:00:00.000Z",
+        "end": "2027-01-02T10:00:00.000Z",
         "goalId": "g_1789940331648",
         "completed": false,
         "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
+        "notes": "Auto-scheduled session for IT Support (evening time window) | Rescheduled overdue session",
         "subtasks": [
           {
             "id": "sub_1793927238181",
@@ -2657,26 +2576,20 @@
             "completed": false
           }
         ],
-        "subSteps": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
+        "energyLevel": "moderate",
+        "isBufferCatchUp": true
       },
       {
-        "id": "g_1784402075209_sch_1795129845025_19",
+        "id": "g_1784402075209_sch_1795129845021_10",
         "title": "Cybersecurity ",
         "type": "study",
-        "start": "2026-12-08T00:15:00.000Z",
-        "end": "2026-12-08T01:00:00.000Z",
+        "start": "2027-01-02T11:00:00.000Z",
+        "end": "2027-01-02T11:45:00.000Z",
         "goalId": "g_1784402075209",
         "completed": false,
         "icon": "server",
         "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference) | Rescheduled overdue session",
         "subtasks": [
           {
             "id": "sub_1793927240293",
@@ -2692,30 +2605,118 @@
             "durationMinutes": 15,
             "completed": false
           }
-        ]
+        ],
+        "isBufferCatchUp": true
+      },
+      {
+        "id": "g_1784402169984_sch_1793922827332_55",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2027-01-02T12:00:00.000Z",
+        "end": "2027-01-02T12:30:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "notes": "Auto-scheduled session for Job Search (evening time window) | Rescheduled overdue session",
+        "energyLevel": "moderate",
+        "isBufferCatchUp": true
+      },
+      {
+        "id": "g_1784402075209_sch_1795129845021_11",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-03T09:00:00.000Z",
+        "end": "2027-01-03T09:45:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference) | Rescheduled overdue session",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "isBufferCatchUp": true
       },
       {
         "id": "g_1784402169984_sch_1794354290806_2",
         "title": "Job Search",
         "type": "job_search",
-        "start": "2026-12-08T01:15:00.000Z",
-        "end": "2026-12-08T01:45:00.000Z",
+        "start": "2027-01-03T10:00:00.000Z",
+        "end": "2027-01-03T10:30:00.000Z",
         "goalId": "g_1784402169984",
         "completed": false,
         "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)",
-        "energyLevel": "moderate"
+        "notes": "Auto-scheduled session for Job Search (evening time window) | Rescheduled overdue session",
+        "energyLevel": "moderate",
+        "isBufferCatchUp": true
       },
       {
-        "id": "g_1789940331648_sch_1794440922231_0",
+        "id": "g_1789940331648_sch_1793922827305_12",
         "title": "IT Support",
         "type": "study",
-        "start": "2026-12-08T22:00:00.000Z",
-        "end": "2026-12-08T23:00:00.000Z",
+        "start": "2027-01-03T15:00:00.000Z",
+        "end": "2027-01-03T16:00:00.000Z",
         "goalId": "g_1789940331648",
         "completed": false,
         "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
+        "notes": "Auto-scheduled session for IT Support (evening time window) | Rescheduled overdue session",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "energyLevel": "moderate",
+        "isBufferCatchUp": true
+      },
+      {
+        "id": "g_1784402204798_sch_1798134176992_83",
+        "title": "Python ",
+        "type": "study",
+        "start": "2027-01-03T19:15:00.000Z",
+        "end": "2027-01-03T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176887_63",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-03T20:00:00.000Z",
+        "end": "2027-01-03T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176796_11",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-04T17:00:00.000Z",
+        "end": "2027-01-04T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
         "subtasks": [
           {
             "id": "sub_1793927238181",
@@ -2734,11 +2735,11 @@
         ]
       },
       {
-        "id": "g_1784402075209_sch_1795129845025_20",
+        "id": "g_1784402075209_sch_1798134176809_39",
         "title": "Cybersecurity ",
         "type": "study",
-        "start": "2026-12-09T00:00:00.000Z",
-        "end": "2026-12-09T00:45:00.000Z",
+        "start": "2027-01-04T18:15:00.000Z",
+        "end": "2027-01-04T19:00:00.000Z",
         "goalId": "g_1784402075209",
         "completed": false,
         "icon": "server",
@@ -2762,82 +2763,50 @@
         ]
       },
       {
-        "id": "g_1789940331648_sch_1794618099358_0",
-        "title": "IT Support",
+        "id": "g_1784402204798_sch_1798134176995_84",
+        "title": "Python ",
         "type": "study",
-        "start": "2026-12-09T22:00:00.000Z",
-        "end": "2026-12-09T23:00:00.000Z",
-        "goalId": "g_1789940331648",
+        "start": "2027-01-04T19:15:00.000Z",
+        "end": "2027-01-04T19:45:00.000Z",
+        "goalId": "g_1784402204798",
         "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845025_21",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-12-10T00:15:00.000Z",
-        "end": "2026-12-10T01:00:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
         "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
+        "notes": "Auto-scheduled session for Python  (evening preference)"
       },
       {
-        "id": "g_1784402169984_sch_1794618099364_6",
+        "id": "g_1784402227700_sch_1798134176895_66",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-04T20:00:00.000Z",
+        "end": "2027-01-04T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177107_103",
         "title": "Job Search",
         "type": "job_search",
-        "start": "2026-12-10T01:15:00.000Z",
-        "end": "2026-12-10T01:45:00.000Z",
+        "start": "2027-01-04T21:00:00.000Z",
+        "end": "2027-01-04T21:30:00.000Z",
         "goalId": "g_1784402169984",
         "completed": false,
         "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)",
-        "energyLevel": "moderate"
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
       },
       {
-        "id": "g_1789940331648_sch_1794618099358_1",
+        "id": "g_1789940331648_sch_1798134176797_12",
         "title": "IT Support",
         "type": "study",
-        "start": "2026-12-10T22:00:00.000Z",
-        "end": "2026-12-10T23:00:00.000Z",
+        "start": "2027-01-05T17:00:00.000Z",
+        "end": "2027-01-05T18:00:00.000Z",
         "goalId": "g_1789940331648",
         "completed": false,
         "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
         "subtasks": [
           {
             "id": "sub_1793927238181",
@@ -2856,11 +2825,11 @@
         ]
       },
       {
-        "id": "g_1784402075209_sch_1795129845026_22",
+        "id": "g_1784402075209_sch_1798134176809_40",
         "title": "Cybersecurity ",
         "type": "study",
-        "start": "2026-12-11T00:00:00.000Z",
-        "end": "2026-12-11T00:45:00.000Z",
+        "start": "2027-01-05T18:15:00.000Z",
+        "end": "2027-01-05T19:00:00.000Z",
         "goalId": "g_1784402075209",
         "completed": false,
         "icon": "server",
@@ -2884,11 +2853,191 @@
         ]
       },
       {
-        "id": "g_1784402075209_sch_1795129845026_23",
+        "id": "g_1784402204798_sch_1798134176997_85",
+        "title": "Python ",
+        "type": "study",
+        "start": "2027-01-05T19:15:00.000Z",
+        "end": "2027-01-05T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176891_64",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-05T20:00:00.000Z",
+        "end": "2027-01-05T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176797_13",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-06T17:00:00.000Z",
+        "end": "2027-01-06T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176810_41",
         "title": "Cybersecurity ",
         "type": "study",
-        "start": "2026-12-11T20:00:00.000Z",
-        "end": "2026-12-11T20:45:00.000Z",
+        "start": "2027-01-06T18:15:00.000Z",
+        "end": "2027-01-06T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177098_101",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2027-01-06T19:15:00.000Z",
+        "end": "2027-01-06T19:45:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
+      },
+      {
+        "id": "g_1784402204798_sch_1798134176989_82",
+        "title": "Python ",
+        "type": "study",
+        "start": "2027-01-06T20:00:00.000Z",
+        "end": "2027-01-06T20:30:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176797_14",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-07T17:00:00.000Z",
+        "end": "2027-01-07T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176810_42",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-07T18:15:00.000Z",
+        "end": "2027-01-07T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177103_102",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2027-01-07T19:15:00.000Z",
+        "end": "2027-01-07T19:45:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176893_65",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-07T20:00:00.000Z",
+        "end": "2027-01-07T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176811_43",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-08T15:00:00.000Z",
+        "end": "2027-01-08T15:45:00.000Z",
         "goalId": "g_1784402075209",
         "completed": false,
         "icon": "server",
@@ -2912,15 +3061,16 @@
         ]
       },
       {
-        "id": "g_1789940331648_sch_1794669076398_0",
+        "id": "g_1789940331648_sch_1798134176798_15",
         "title": "IT Support",
         "type": "study",
-        "start": "2026-12-11T22:00:00.000Z",
-        "end": "2026-12-11T23:00:00.000Z",
+        "start": "2027-01-08T17:00:00.000Z",
+        "end": "2027-01-08T18:00:00.000Z",
         "goalId": "g_1789940331648",
         "completed": false,
         "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
         "subtasks": [
           {
             "id": "sub_1793927238181",
@@ -2939,22 +3089,495 @@
         ]
       },
       {
-        "id": "g_1784402169984_sch_1794669076409_2",
+        "id": "g_1784402169984_sch_1798134177115_105",
         "title": "Job Search",
         "type": "job_search",
-        "start": "2026-12-12T00:00:00.000Z",
-        "end": "2026-12-12T00:30:00.000Z",
+        "start": "2027-01-09T15:00:00.000Z",
+        "end": "2027-01-09T15:30:00.000Z",
         "goalId": "g_1784402169984",
         "completed": false,
         "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)"
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference) [Flexed to open active-day window]"
       },
       {
-        "id": "g_1784402075209_sch_1795129845027_24",
+        "id": "g_1789940331648_sch_1798134176798_16",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-09T17:00:00.000Z",
+        "end": "2027-01-09T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176811_44",
         "title": "Cybersecurity ",
         "type": "study",
-        "start": "2026-12-12T20:00:00.000Z",
-        "end": "2026-12-12T20:45:00.000Z",
+        "start": "2027-01-09T18:15:00.000Z",
+        "end": "2027-01-09T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176798_17",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-10T17:00:00.000Z",
+        "end": "2027-01-10T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176811_45",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-10T18:15:00.000Z",
+        "end": "2027-01-10T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402204798_sch_1798134177014_87",
+        "title": "Python ",
+        "type": "study",
+        "start": "2027-01-10T19:15:00.000Z",
+        "end": "2027-01-10T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176899_67",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-10T20:00:00.000Z",
+        "end": "2027-01-10T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176799_18",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-11T17:00:00.000Z",
+        "end": "2027-01-11T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176812_46",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-11T18:15:00.000Z",
+        "end": "2027-01-11T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402204798_sch_1798134177020_88",
+        "title": "Python ",
+        "type": "study",
+        "start": "2027-01-11T19:15:00.000Z",
+        "end": "2027-01-11T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176906_70",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-11T20:00:00.000Z",
+        "end": "2027-01-11T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177127_108",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2027-01-11T21:00:00.000Z",
+        "end": "2027-01-11T21:30:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176799_19",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-12T17:00:00.000Z",
+        "end": "2027-01-12T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176812_47",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-12T18:15:00.000Z",
+        "end": "2027-01-12T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402204798_sch_1798134177025_89",
+        "title": "Python ",
+        "type": "study",
+        "start": "2027-01-12T19:15:00.000Z",
+        "end": "2027-01-12T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176901_68",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-12T20:00:00.000Z",
+        "end": "2027-01-12T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177129_109",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2027-01-12T21:00:00.000Z",
+        "end": "2027-01-12T21:30:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176799_20",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-13T17:00:00.000Z",
+        "end": "2027-01-13T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176813_48",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-13T18:15:00.000Z",
+        "end": "2027-01-13T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177119_106",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2027-01-13T19:15:00.000Z",
+        "end": "2027-01-13T19:45:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
+      },
+      {
+        "id": "g_1784402204798_sch_1798134177004_86",
+        "title": "Python ",
+        "type": "study",
+        "start": "2027-01-13T20:00:00.000Z",
+        "end": "2027-01-13T20:30:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176800_21",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-14T17:00:00.000Z",
+        "end": "2027-01-14T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176813_49",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-14T18:15:00.000Z",
+        "end": "2027-01-14T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177124_107",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2027-01-14T19:15:00.000Z",
+        "end": "2027-01-14T19:45:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176904_69",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-14T20:00:00.000Z",
+        "end": "2027-01-14T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176814_50",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-15T15:00:00.000Z",
+        "end": "2027-01-15T15:45:00.000Z",
         "goalId": "g_1784402075209",
         "completed": false,
         "icon": "server",
@@ -2978,290 +3601,11 @@
         ]
       },
       {
-        "id": "g_1789940331648_sch_1794870151662_0",
+        "id": "g_1789940331648_sch_1798134176800_22",
         "title": "IT Support",
         "type": "study",
-        "start": "2026-12-12T22:00:00.000Z",
-        "end": "2026-12-12T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1794870151667_4",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-12-13T00:00:00.000Z",
-        "end": "2026-12-13T00:30:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)"
-      },
-      {
-        "id": "g_1789940331648_sch_1794870151663_1",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-12-13T22:00:00.000Z",
-        "end": "2026-12-13T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845027_25",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-12-14T00:00:00.000Z",
-        "end": "2026-12-14T00:45:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1795046933298_1",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-12-14T01:00:00.000Z",
-        "end": "2026-12-14T01:30:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Job Search (evening preference)"
-      },
-      {
-        "id": "g_1789940331648_sch_1794957904097_0",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-12-14T22:00:00.000Z",
-        "end": "2026-12-14T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845027_26",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-12-15T00:15:00.000Z",
-        "end": "2026-12-15T01:00:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1794957904103_2",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-12-15T01:15:00.000Z",
-        "end": "2026-12-15T01:45:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "notes": "Auto-scheduled session for Job Search (evening time window)",
-        "energyLevel": "moderate"
-      },
-      {
-        "id": "g_1789940331648_sch_1795046360519_0",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-12-15T22:00:00.000Z",
-        "end": "2026-12-15T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "notes": "Auto-scheduled session for IT Support (evening time window)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845027_27",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-12-16T00:00:00.000Z",
-        "end": "2026-12-16T00:45:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1795046933299_2",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-12-16T01:00:00.000Z",
-        "end": "2026-12-16T01:30:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Job Search (evening preference)"
-      },
-      {
-        "id": "g_1784402075209_sch_1795129845028_28",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-12-16T22:00:00.000Z",
-        "end": "2026-12-16T22:45:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402169984_sch_1795129747916_1",
-        "title": "Job Search",
-        "type": "job_search",
-        "start": "2026-12-16T23:15:00.000Z",
-        "end": "2026-12-16T23:45:00.000Z",
-        "goalId": "g_1784402169984",
-        "completed": false,
-        "icon": "briefcase",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Job Search (evening preference)"
-      },
-      {
-        "id": "g_1789940331648_sch_1795129747913_0",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-12-17T00:00:00.000Z",
-        "end": "2026-12-17T01:00:00.000Z",
+        "start": "2027-01-15T17:00:00.000Z",
+        "end": "2027-01-15T18:00:00.000Z",
         "goalId": "g_1789940331648",
         "completed": false,
         "icon": "laptop",
@@ -3285,11 +3629,23 @@
         ]
       },
       {
-        "id": "g_1789940331648_sch_1795214113026_0",
+        "id": "g_1784402169984_sch_1798134177136_110",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2027-01-16T15:00:00.000Z",
+        "end": "2027-01-16T15:30:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference) [Flexed to open active-day window]"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176800_23",
         "title": "IT Support",
         "type": "study",
-        "start": "2026-12-17T22:00:00.000Z",
-        "end": "2026-12-17T23:00:00.000Z",
+        "start": "2027-01-16T17:00:00.000Z",
+        "end": "2027-01-16T18:00:00.000Z",
         "goalId": "g_1789940331648",
         "completed": false,
         "icon": "laptop",
@@ -3313,11 +3669,11 @@
         ]
       },
       {
-        "id": "g_1784402075209_sch_1795214113027_1",
+        "id": "g_1784402075209_sch_1798134176815_51",
         "title": "Cybersecurity ",
         "type": "study",
-        "start": "2026-12-18T00:00:00.000Z",
-        "end": "2026-12-18T00:45:00.000Z",
+        "start": "2027-01-16T18:15:00.000Z",
+        "end": "2027-01-16T19:00:00.000Z",
         "goalId": "g_1784402075209",
         "completed": false,
         "icon": "server",
@@ -3341,11 +3697,179 @@
         ]
       },
       {
-        "id": "g_1784402169984_sch_1795214113028_2",
+        "id": "g_1784402169984_sch_1798134177192_114",
         "title": "Job Search",
         "type": "job_search",
-        "start": "2026-12-18T01:00:00.000Z",
-        "end": "2026-12-18T01:30:00.000Z",
+        "start": "2027-01-17T15:00:00.000Z",
+        "end": "2027-01-17T15:30:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference) [Flexed to open active-day window]"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176801_24",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-17T17:00:00.000Z",
+        "end": "2027-01-17T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176815_52",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-17T18:15:00.000Z",
+        "end": "2027-01-17T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402204798_sch_1798134177029_90",
+        "title": "Python ",
+        "type": "study",
+        "start": "2027-01-17T19:15:00.000Z",
+        "end": "2027-01-17T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176908_71",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-17T20:00:00.000Z",
+        "end": "2027-01-17T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176801_25",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-18T17:00:00.000Z",
+        "end": "2027-01-18T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176815_53",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-18T18:15:00.000Z",
+        "end": "2027-01-18T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402204798_sch_1798134177033_91",
+        "title": "Python ",
+        "type": "study",
+        "start": "2027-01-18T19:15:00.000Z",
+        "end": "2027-01-18T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176911_72",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-18T20:00:00.000Z",
+        "end": "2027-01-18T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177181_111",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2027-01-18T21:00:00.000Z",
+        "end": "2027-01-18T21:30:00.000Z",
         "goalId": "g_1784402169984",
         "completed": false,
         "icon": "briefcase",
@@ -3353,39 +3877,11 @@
         "notes": "Auto-scheduled session for Job Search (evening preference)"
       },
       {
-        "id": "g_1784402075209_sch_1795279134383_1",
-        "title": "Cybersecurity ",
-        "type": "study",
-        "start": "2026-12-18T20:00:00.000Z",
-        "end": "2026-12-18T20:45:00.000Z",
-        "goalId": "g_1784402075209",
-        "completed": false,
-        "icon": "server",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for Cybersecurity  (evening preference) [Flexed to open active-day window]",
-        "subtasks": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927240293",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1789940331648_sch_1795279134381_0",
+        "id": "g_1789940331648_sch_1798134176801_26",
         "title": "IT Support",
         "type": "study",
-        "start": "2026-12-18T22:00:00.000Z",
-        "end": "2026-12-18T23:00:00.000Z",
+        "start": "2027-01-19T17:00:00.000Z",
+        "end": "2027-01-19T18:00:00.000Z",
         "goalId": "g_1789940331648",
         "completed": false,
         "icon": "laptop",
@@ -3409,39 +3905,11 @@
         ]
       },
       {
-        "id": "g_1789940331648_sch_1795360815791_0",
-        "title": "IT Support",
-        "type": "study",
-        "start": "2026-12-19T22:00:00.000Z",
-        "end": "2026-12-19T23:00:00.000Z",
-        "goalId": "g_1789940331648",
-        "completed": false,
-        "icon": "laptop",
-        "energyLevel": "moderate",
-        "notes": "Auto-scheduled session for IT Support (evening preference)",
-        "subtasks": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ],
-        "subSteps": [
-          {
-            "id": "sub_1793927238181",
-            "title": "Review",
-            "durationMinutes": 15,
-            "completed": false
-          }
-        ]
-      },
-      {
-        "id": "g_1784402075209_sch_1795360815792_1",
+        "id": "g_1784402075209_sch_1798134176816_54",
         "title": "Cybersecurity ",
         "type": "study",
-        "start": "2026-12-19T23:15:00.000Z",
-        "end": "2026-12-20T00:00:00.000Z",
+        "start": "2027-01-19T18:15:00.000Z",
+        "end": "2027-01-19T19:00:00.000Z",
         "goalId": "g_1784402075209",
         "completed": false,
         "icon": "server",
@@ -3463,6 +3931,130 @@
             "completed": false
           }
         ]
+      },
+      {
+        "id": "g_1784402204798_sch_1798134177035_92",
+        "title": "Python ",
+        "type": "study",
+        "start": "2027-01-19T19:15:00.000Z",
+        "end": "2027-01-19T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176913_73",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-19T20:00:00.000Z",
+        "end": "2027-01-19T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177184_112",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2027-01-19T21:00:00.000Z",
+        "end": "2027-01-19T21:30:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
+      },
+      {
+        "id": "g_1789940331648_sch_1798134176802_27",
+        "title": "IT Support",
+        "type": "study",
+        "start": "2027-01-20T17:00:00.000Z",
+        "end": "2027-01-20T18:00:00.000Z",
+        "goalId": "g_1789940331648",
+        "completed": false,
+        "icon": "laptop",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for IT Support (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927238181",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402075209_sch_1798134176816_55",
+        "title": "Cybersecurity ",
+        "type": "study",
+        "start": "2027-01-20T18:15:00.000Z",
+        "end": "2027-01-20T19:00:00.000Z",
+        "goalId": "g_1784402075209",
+        "completed": false,
+        "icon": "server",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Cybersecurity  (evening preference)",
+        "subtasks": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ],
+        "subSteps": [
+          {
+            "id": "sub_1793927240293",
+            "title": "Review",
+            "durationMinutes": 15,
+            "completed": false
+          }
+        ]
+      },
+      {
+        "id": "g_1784402204798_sch_1798134177035_93",
+        "title": "Python ",
+        "type": "study",
+        "start": "2027-01-20T19:15:00.000Z",
+        "end": "2027-01-20T19:45:00.000Z",
+        "goalId": "g_1784402204798",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Python  (evening preference)"
+      },
+      {
+        "id": "g_1784402227700_sch_1798134176914_74",
+        "title": "React",
+        "type": "study",
+        "start": "2027-01-20T20:00:00.000Z",
+        "end": "2027-01-20T20:30:00.000Z",
+        "goalId": "g_1784402227700",
+        "completed": false,
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for React (evening preference)"
+      },
+      {
+        "id": "g_1784402169984_sch_1798134177188_113",
+        "title": "Job Search",
+        "type": "job_search",
+        "start": "2027-01-20T21:00:00.000Z",
+        "end": "2027-01-20T21:30:00.000Z",
+        "goalId": "g_1784402169984",
+        "completed": false,
+        "icon": "briefcase",
+        "energyLevel": "moderate",
+        "notes": "Auto-scheduled session for Job Search (evening preference)"
       }
     ],
     "availability": [
@@ -3510,6 +4102,214 @@
       }
     ],
     "notifications": [
+      {
+        "id": "n_1798137495607_vhi2y",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T18:38:15.607Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798136127393_zxjhf",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T18:15:27.393Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798135847443_70ue2",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T18:10:47.443Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798135788290_mu5oj",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support (Studying Now — finishes ~07:09 PM)\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T18:09:48.290Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798135737206_xe4kr",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support (Studying Now — finishes ~07:08 PM)\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T18:08:57.206Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798135642411_cvlcx",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support (Studying Now — finishes ~07:07 PM)\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T18:07:22.411Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798135622403_qbxif",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T18:07:02.403Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798135494384_qmrdu",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T18:04:54.384Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798135420096_gfnlr",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T18:03:40.096Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798134441202_sellq",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T17:47:21.202Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798134374092_pyu24",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T17:46:14.092Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798134350589_hhfdk",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T17:45:50.589Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798134323584_beq8a",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T17:45:23.584Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798134292321_lskho",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T17:44:52.321Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798134263288_lei77",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T17:44:23.288Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798134260486_zbxeu",
+        "title": "🤖 AI Autopilot Self-Healed Schedule",
+        "message": "Auto-rescheduled 14 missed session(s) forward into open slots! Focus Incomplete is now 0.",
+        "timestamp": "2026-12-24T17:44:20.486Z",
+        "read": false,
+        "type": "success"
+      },
+      {
+        "id": "n_1798134208389_vqwg5",
+        "title": "🤖 AI Autopilot Self-Healed Schedule",
+        "message": "Auto-rescheduled 14 missed session(s) forward into open slots! Focus Incomplete is now 0.",
+        "timestamp": "2026-12-24T17:43:28.389Z",
+        "read": false,
+        "type": "success"
+      },
+      {
+        "id": "n_1798134206086_fvx4y",
+        "title": "🤖 AI Autopilot Self-Healed Schedule",
+        "message": "Auto-rescheduled 16 missed session(s) forward into open slots! Focus Incomplete is now 0.",
+        "timestamp": "2026-12-24T17:43:26.086Z",
+        "read": false,
+        "type": "success"
+      },
+      {
+        "id": "n_1798134203094_6vb5z",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T17:43:23.094Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798134201921_c62jp",
+        "title": "🤖 AI Autopilot Self-Healed Schedule",
+        "message": "Auto-rescheduled 17 missed session(s) forward into open slots! Focus Incomplete is now 0.",
+        "timestamp": "2026-12-24T17:43:21.921Z",
+        "read": false,
+        "type": "success"
+      },
+      {
+        "id": "n_1798134184427_wuj7d",
+        "title": "🤖 AI Autopilot Self-Healed Schedule",
+        "message": "Auto-rescheduled 17 missed session(s) forward into open slots! Focus Incomplete is now 0.",
+        "timestamp": "2026-12-24T17:43:04.427Z",
+        "read": false,
+        "type": "success"
+      },
+      {
+        "id": "n_1798134181395_ga7gu",
+        "title": "🌅 Morning Daily Digest - 8:00 AM",
+        "message": "📋 TODAY'S SCHEDULED BLOCKS:\n• IT Support at 06:00 PM\n• Cybersecurity  at 07:15 PM\n• React at 08:15 PM\n• Python  at 09:00 PM\n\n🎯 HIGH PRIORITY FOCUS:\n• IT Support: 21/7 weekly sessions done (1 pending milestones)\n• Cybersecurity : 27/7 weekly sessions done (1 pending milestones)",
+        "timestamp": "2026-12-24T17:43:01.395Z",
+        "read": false,
+        "type": "sync"
+      },
+      {
+        "id": "n_1798134181298_w14k4",
+        "title": "🤖 AI Autopilot Self-Healed Schedule",
+        "message": "Auto-rescheduled 17 missed session(s) forward into open slots! Focus Incomplete is now 0.",
+        "timestamp": "2026-12-24T17:43:01.299Z",
+        "read": false,
+        "type": "success"
+      },
+      {
+        "id": "n_1798134177202_fz791",
+        "title": "Auto-Scheduler Sync",
+        "message": "⚡ Schedule optimized with steady energy & buffer guardrails (115 placed, 20 recovery buffers, 14 flexed).",
+        "timestamp": "2026-12-24T17:42:57.202Z",
+        "read": false,
+        "type": "success"
+      },
+      {
+        "id": "n_1798134175500_2gtvr",
+        "title": "Goal Hold Period Ended!",
+        "message": "🎉 Your hold period for \"Python \" has completed! Goal is active again and auto-scheduler will place focus blocks.",
+        "timestamp": "2026-12-24T17:42:55.500Z",
+        "read": false,
+        "type": "success"
+      },
+      {
+        "id": "n_1798134175480_86jgj",
+        "title": "Goal Hold Period Ended!",
+        "message": "🎉 Your hold period for \"React\" has completed! Goal is active again and auto-scheduler will place focus blocks.",
+        "timestamp": "2026-12-24T17:42:55.480Z",
+        "read": false,
+        "type": "success"
+      },
       {
         "id": "n_1795368608760_3qm5x",
         "title": "Auto-Scheduler Sync",
@@ -5360,7 +6160,7 @@
       }
     ],
     "coachPersona": "mentor",
-    "lastSyncedAt": "2026-11-22T17:41:22.372Z",
+    "lastSyncedAt": "2026-12-24T18:38:15.817Z",
     "userEmail": "rounigorgees@gmail.com",
     "customTemplates": [
       {
@@ -5477,6 +6277,7 @@
         ]
       }
     ],
-    "activeCoachChatId": "chat_1794681023307"
+    "activeCoachChatId": "chat_1794681023307",
+    "aiCoachExclusiveGoals": false
   }
 }

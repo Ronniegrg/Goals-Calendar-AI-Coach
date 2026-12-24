@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { StudyArtifactNote } from "../types";
 import { FormattedStudyText } from "./StudyNoteTextEditor";
+import { extractRetryAfterSeconds } from "../lib/localSmartPasteParser";
 
 export interface StudyNoteAiTurn {
   id: string;
@@ -124,9 +125,18 @@ export const StudyNoteAskAIPanel: React.FC<StudyNoteAskAIPanelProps> = ({
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownSeconds]);
 
   // Sync turns if note.id changes
   useEffect(() => {
@@ -168,6 +178,10 @@ export const StudyNoteAskAIPanel: React.FC<StudyNoteAskAIPanelProps> = ({
   const sendQuestion = async (questionText?: string) => {
     const trimmed = (questionText ?? input).trim();
     if (trimmed.length < 2 || isLoading) return;
+    if (cooldownSeconds > 0) {
+      setErrorMsg(`Gemini rate limit active. Please wait ${cooldownSeconds}s before asking again.`);
+      return;
+    }
 
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -218,7 +232,11 @@ export const StudyNoteAskAIPanel: React.FC<StudyNoteAskAIPanelProps> = ({
       if (controller.signal.aborted) return;
 
       if (!res.ok || !data?.answer) {
-        setErrorMsg(data?.error || "Could not get an AI response. Please try again.");
+        const msg = data?.error || "Could not get an AI response. Please try again.";
+        if (res.status === 429 || /rate\s*limit|quota|resource_exhausted|429/i.test(msg)) {
+          setCooldownSeconds(extractRetryAfterSeconds(msg, 45));
+        }
+        setErrorMsg(msg);
         return;
       }
 
@@ -341,7 +359,7 @@ export const StudyNoteAskAIPanel: React.FC<StudyNoteAskAIPanelProps> = ({
             <button
               key={chip}
               type="button"
-              disabled={isLoading}
+              disabled={isLoading || cooldownSeconds > 0}
               onClick={() => void sendQuestion(chip)}
               className="px-2.5 py-1 rounded-lg bg-white hover:bg-violet-100/80 dark:bg-slate-900/80 dark:hover:bg-violet-900/40 border border-violet-200 dark:border-violet-500/30 text-[11px] font-medium text-violet-800 dark:text-violet-200 transition-colors cursor-pointer disabled:opacity-50"
             >
@@ -443,8 +461,9 @@ export const StudyNoteAskAIPanel: React.FC<StudyNoteAskAIPanelProps> = ({
             <button
               key={chip}
               type="button"
+              disabled={cooldownSeconds > 0}
               onClick={() => void sendQuestion(chip)}
-              className="px-2 py-0.5 rounded-md bg-white/90 hover:bg-violet-100/80 dark:bg-slate-900/70 dark:hover:bg-violet-900/40 border border-slate-200 dark:border-violet-500/25 text-[10.5px] font-medium text-slate-700 dark:text-violet-200 transition-colors cursor-pointer"
+              className="px-2 py-0.5 rounded-md bg-white/90 hover:bg-violet-100/80 dark:bg-slate-900/70 dark:hover:bg-violet-900/40 border border-slate-200 dark:border-violet-500/25 text-[10.5px] font-medium text-slate-700 dark:text-violet-200 transition-colors cursor-pointer disabled:opacity-50"
             >
               {chip}
             </button>
@@ -486,12 +505,18 @@ export const StudyNoteAskAIPanel: React.FC<StudyNoteAskAIPanelProps> = ({
         <button
           type="button"
           onClick={() => void sendQuestion()}
-          disabled={isLoading || input.trim().length < 2}
+          disabled={isLoading || input.trim().length < 2 || cooldownSeconds > 0}
           className="keep-white h-[34px] px-3 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-45 !text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
           title="Send question (Enter)"
         >
-          {isLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-          <span className="hidden sm:inline">{turns.length > 0 ? "Ask Follow-Up" : "Ask"}</span>
+          {cooldownSeconds > 0 ? (
+            <span className="tabular-nums">{cooldownSeconds}s</span>
+          ) : (
+            <>
+              {isLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{turns.length > 0 ? "Ask Follow-Up" : "Ask"}</span>
+            </>
+          )}
         </button>
       </div>
     </div>
