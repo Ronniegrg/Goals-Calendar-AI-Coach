@@ -85,14 +85,55 @@ function formatCountdown(totalSeconds: number): string {
 }
 
 export default function ActiveExecutionHUD({
-  events,
-  goals,
+  events: rawEvents,
+  goals: rawGoals,
   onToggleCompleteEvent,
   onCompleteSession,
   onEditEvent,
   onEditGoal,
   onNavigateToCalendar
 }: ActiveExecutionHUDProps) {
+  // Match CalendarView's on-hold filtering so paused goals (and their uncompleted events)
+  // never appear in Study Ahead, Today's queue, or the Other Goals picker.
+  const { goals, events } = useMemo(() => {
+    const nowMs = Date.now();
+    const isOnHold = (g: Goal) => {
+      if (!g.isPaused) return false;
+      if (!g.pauseUntil) return true;
+      const untilMs = new Date(g.pauseUntil).getTime();
+      return Number.isNaN(untilMs) ? true : untilMs > nowMs;
+    };
+    const active = rawGoals.filter(g => !isOnHold(g));
+    const paused = rawGoals.filter(g => isOnHold(g));
+    if (paused.length === 0) {
+      return { goals: active, events: rawEvents };
+    }
+    const pausedIds = new Set(paused.map(g => g.id));
+    const activeIds = new Set(active.map(g => g.id));
+    const pausedNames = paused
+      .map(g => (g.name || "").trim().toLowerCase())
+      .filter(n => n.length >= 2);
+    const activeExactNames = new Set(
+      active.map(g => (g.name || "").trim().toLowerCase()).filter(Boolean)
+    );
+    const filteredEvents = rawEvents.filter(evt => {
+      if (evt.completed) return true; // Keep completed history & streak intact
+      if (evt.type === "external") return true;
+      if (evt.goalId) {
+        if (pausedIds.has(evt.goalId)) return false;
+        if (activeIds.has(evt.goalId)) return true;
+      }
+      const titleLower = (evt.title || "").trim().toLowerCase();
+      if (titleLower && !activeExactNames.has(titleLower)) {
+        if (pausedNames.some(name => titleLower === name || titleLower.includes(name))) {
+          return false;
+        }
+      }
+      return true;
+    });
+    return { goals: active, events: filteredEvents };
+  }, [rawGoals, rawEvents]);
+
   // 1. Live Active Timer State (tracks actual start, pause, finish time)
   const [activeTimer, setActiveTimer] = useState<ActiveTimerData | null>(() => getActiveTimerSnapshot());
   
@@ -288,11 +329,11 @@ export default function ActiveExecutionHUD({
     return () => clearInterval(interval);
   }, []);
 
-  // Find corresponding goal if active timer has goalId
+  // Find corresponding goal if active timer has goalId (check rawGoals so an already-running session still resolves)
   const activeGoal = useMemo(() => {
     if (!activeTimer?.goalId) return undefined;
-    return goals.find(g => g.id === activeTimer.goalId);
-  }, [activeTimer?.goalId, goals]);
+    return rawGoals.find(g => g.id === activeTimer.goalId);
+  }, [activeTimer?.goalId, rawGoals]);
 
   // If no timer running, inspect today's scheduled events to know what's ready to study
   const { currentEvent, matchedGoal, nextEvent } = useMemo(() => {
@@ -1609,7 +1650,7 @@ export default function ActiveExecutionHUD({
               setSelectedGoalId(null);
             }}
             onUpdateStepNote={(goalId, stepId, stepTitle, updatedNote) => {
-              const gObj = goals.find(item => item.id === goalId);
+              const gObj = rawGoals.find(item => item.id === goalId);
               if (!gObj || !onEditGoal) return;
               const trimmed = updatedNote.trim();
               recordStepNoteSavedForSession(goalId, stepId, stepTitle, Boolean(trimmed));
@@ -2110,7 +2151,7 @@ export default function ActiveExecutionHUD({
                         />
                         <div className="absolute right-0 top-full mt-2 w-72 p-2 bg-white dark:bg-[#121624] border border-slate-200 dark:border-slate-700/80 rounded-xl shadow-2xl z-50 space-y-1 backdrop-blur-md">
                           <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-2 py-1 block border-b border-slate-100 dark:border-slate-800/80 pb-1.5 mb-1">
-                            Tomorrow's Sessions ({tomorrowEvents.length}):
+                            {isNextDayTomorrow ? "Tomorrow's Sessions" : `${nextUpcomingDateLabel} Sessions`} ({tomorrowEvents.length}):
                           </span>
                           <div className="max-h-60 overflow-y-auto space-y-1 pr-0.5">
                             {tomorrowEvents.map(evt => {
@@ -3326,7 +3367,7 @@ export default function ActiveExecutionHUD({
             setSelectedGoalId(null);
           }}
           onUpdateStepNote={(goalId, stepId, stepTitle, updatedNote) => {
-            const gObj = goals.find(item => item.id === goalId);
+            const gObj = rawGoals.find(item => item.id === goalId);
             if (!gObj || !onEditGoal) return;
             const trimmed = updatedNote.trim();
             recordStepNoteSavedForSession(goalId, stepId, stepTitle, Boolean(trimmed));
