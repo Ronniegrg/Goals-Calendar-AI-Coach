@@ -939,16 +939,21 @@ export default function CalendarView({
     };
   };
 
-  // Count uncompleted overlapping event collisions in the schedule
+  // Count upcoming uncompleted overlapping collisions involving at least one goal session
   const detectedConflictsCount = useMemo(() => {
+    const nowMs = now.getTime();
     let count = 0;
-    const uncompleted = events.filter(e => !e.completed);
-    for (let i = 0; i < uncompleted.length; i++) {
-      const a = uncompleted[i];
+    const upcomingUncompleted = events.filter(
+      e => !e.completed && new Date(e.end).getTime() > nowMs
+    );
+    for (let i = 0; i < upcomingUncompleted.length; i++) {
+      const a = upcomingUncompleted[i];
       const aStart = new Date(a.start).getTime();
       const aEnd = new Date(a.end).getTime();
-      for (let j = i + 1; j < uncompleted.length; j++) {
-        const b = uncompleted[j];
+      for (let j = i + 1; j < upcomingUncompleted.length; j++) {
+        const b = upcomingUncompleted[j];
+        // Two external calendar events overlapping each other are not goal conflicts Autopilot can resolve
+        if (a.type === "external" && b.type === "external") continue;
         const bStart = new Date(b.start).getTime();
         const bEnd = new Date(b.end).getTime();
         if (aStart < bEnd && aEnd > bStart) {
@@ -957,7 +962,7 @@ export default function CalendarView({
       }
     }
     return count;
-  }, [events]);
+  }, [events, now]);
 
   const [spotlightBannerInfo, setSpotlightBannerInfo] = useState<{
     goal: Goal;
@@ -2490,7 +2495,8 @@ export default function CalendarView({
       external: "#64748b"
     };
 
-    const hex = baseColor || fallbackHex[evt.type] || "#6366f1";
+    const isGoogleExternal = evt.type === "external" && String(evt.id || "").startsWith("gcal_");
+    const hex = isGoogleExternal ? "#0ea5e9" : (baseColor || fallbackHex[evt.type] || "#6366f1");
 
     return {
       borderLeftColor: hex,
@@ -4283,6 +4289,32 @@ export default function CalendarView({
               <RefreshCw className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
               <span>Regenerate</span>
             </button>
+
+            {/* 1-Click Google Calendar Connect / Live Status Button */}
+            {googleAccessToken ? (
+              <button
+                id="toolbar_gcal_live_btn"
+                type="button"
+                onClick={handleImportGoogleCalendar}
+                disabled={importingGcal}
+                className="p-1.5 sm:px-2.5 sm:py-1.5 border border-emerald-300 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 text-emerald-900 dark:text-emerald-300 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 text-xs font-bold min-h-[32px] whitespace-nowrap shrink-0 disabled:opacity-60"
+                title={`Google Calendar connected (${googleEmail || userEmail}). Click to refresh now.`}
+              >
+                <span className={`w-2 h-2 rounded-full bg-emerald-500 ${importingGcal ? "animate-ping" : ""}`} />
+                <span>{importingGcal ? "Syncing..." : "GCal Live"}</span>
+              </button>
+            ) : (
+              <button
+                id="toolbar_gcal_reconnect_btn"
+                type="button"
+                onClick={handleLaunchGoogleOAuth}
+                className="p-1.5 sm:px-2.5 sm:py-1.5 border border-sky-300 dark:border-sky-500/35 bg-sky-50 dark:bg-sky-500/15 hover:bg-sky-100 dark:hover:bg-sky-500/25 text-sky-900 dark:text-sky-300 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 text-xs font-bold min-h-[32px] whitespace-nowrap shrink-0"
+                title={googleEmail ? `Reconnect Google Calendar (${googleEmail})` : "Connect Google Calendar"}
+              >
+                <Globe className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                <span>{googleEmail ? "Reconnect GCal" : "Connect GCal"}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -5151,36 +5183,45 @@ export default function CalendarView({
                           
                           {/* Primary Action Buttons: Start Timer & Done */}
                           <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              id={`timer_event_btn_week_${evt.id}`}
-                              onClick={(e) => handleOpenTimerForEvent(evt, e)}
-                              className="cal-timer-btn flex-1 py-1 px-2 rounded-lg font-extrabold text-[9.5px] flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
-                              title="Start Focus Timer for this session"
-                            >
-                              <Play className="w-3 h-3 fill-current" />
-                              <span>Start Timer</span>
-                            </button>
+                            {evt.type === "external" ? (
+                              <span className="flex-1 py-1 px-2 rounded-lg text-[9.5px] font-bold flex items-center gap-1 text-sky-700 dark:text-sky-300 bg-sky-500/10 border border-sky-500/25">
+                                <Globe className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{String(evt.id || "").startsWith("gcal_") ? "Google Calendar" : "External Busy"}</span>
+                              </span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  id={`timer_event_btn_week_${evt.id}`}
+                                  onClick={(e) => handleOpenTimerForEvent(evt, e)}
+                                  className="cal-timer-btn flex-1 py-1 px-2 rounded-lg font-extrabold text-[9.5px] flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                                  title="Start Focus Timer for this session"
+                                >
+                                  <Play className="w-3 h-3 fill-current" />
+                                  <span>Start Timer</span>
+                                </button>
 
-                            <button
-                              type="button"
-                              id={`complete_event_btn_week_${evt.id}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onToggleCompleteEvent(evt.id);
-                              }}
-                              className={`py-1 px-2 rounded-lg font-bold text-[9.5px] flex items-center justify-center gap-1 transition active:scale-95 cursor-pointer shrink-0 ${
-                                evt.completed 
-                                  ? "bg-emerald-700 text-white" 
-                                  : isLightMode
-                                  ? "bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 shadow-2xs"
-                                  : "bg-white/10 hover:bg-white/20 text-white border border-white/15"
-                              }`}
-                              title={evt.completed ? "Mark Uncompleted" : "Mark as Done"}
-                            >
-                              <Check className="w-3 h-3 font-bold" />
-                              <span>{evt.completed ? "Done" : "Mark"}</span>
-                            </button>
+                                <button
+                                  type="button"
+                                  id={`complete_event_btn_week_${evt.id}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onToggleCompleteEvent(evt.id);
+                                  }}
+                                  className={`py-1 px-2 rounded-lg font-bold text-[9.5px] flex items-center justify-center gap-1 transition active:scale-95 cursor-pointer shrink-0 ${
+                                    evt.completed 
+                                      ? "bg-emerald-700 text-white" 
+                                      : isLightMode
+                                      ? "bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 shadow-2xs"
+                                      : "bg-white/10 hover:bg-white/20 text-white border border-white/15"
+                                  }`}
+                                  title={evt.completed ? "Mark Uncompleted" : "Mark as Done"}
+                                >
+                                  <Check className="w-3 h-3 font-bold" />
+                                  <span>{evt.completed ? "Done" : "Mark"}</span>
+                                </button>
+                              </>
+                            )}
 
                             {evt.type !== "external" && (
                               <button
@@ -5642,36 +5683,45 @@ export default function CalendarView({
                                 )}
                               </div>
                               <div className="flex items-center justify-between mt-1 pt-1.5 border-t border-black/10 dark:border-white/10 gap-1.5">
-                                <button
-                                  type="button"
-                                  id={`timer_event_btn_day_${evt.id}`}
-                                  onClick={(e) => handleOpenTimerForEvent(evt, e)}
-                                  className="cal-timer-btn text-[10px] px-3 py-1.5 rounded-lg font-extrabold transition active:scale-95 flex items-center gap-1.5 cursor-pointer shadow-xs"
-                                  title="Start Focus Timer"
-                                >
-                                  <Play className="w-3 h-3 fill-current" />
-                                  <span>Start Timer</span>
-                                </button>
+                                {evt.type === "external" ? (
+                                  <span className="text-[10px] px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 text-sky-700 dark:text-sky-300 bg-sky-500/10 border border-sky-500/25">
+                                    <Globe className="w-3 h-3 shrink-0" />
+                                    <span>{String(evt.id || "").startsWith("gcal_") ? "Google Calendar" : "External Busy"}</span>
+                                  </span>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      id={`timer_event_btn_day_${evt.id}`}
+                                      onClick={(e) => handleOpenTimerForEvent(evt, e)}
+                                      className="cal-timer-btn text-[10px] px-3 py-1.5 rounded-lg font-extrabold transition active:scale-95 flex items-center gap-1.5 cursor-pointer shadow-xs"
+                                      title="Start Focus Timer"
+                                    >
+                                      <Play className="w-3 h-3 fill-current" />
+                                      <span>Start Timer</span>
+                                    </button>
 
-                                <button
-                                  type="button"
-                                  id={`complete_event_btn_day_${evt.id}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onToggleCompleteEvent(evt.id);
-                                  }}
-                                  className={`text-[10px] px-2.5 py-1.5 rounded-lg font-bold transition active:scale-95 flex items-center gap-1 cursor-pointer ${
-                                    evt.completed 
-                                      ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs" 
-                                      : isLightMode
-                                      ? "bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 shadow-2xs"
-                                      : "bg-white/10 hover:bg-white/20 text-white border border-white/15"
-                                  }`}
-                                  title={evt.completed ? "Completed! Click to mark uncompleted" : "Mark as Done"}
-                                >
-                                  <Check className="w-3 h-3 stroke-[3]" />
-                                  <span>{evt.completed ? "Done" : "Mark Done"}</span>
-                                </button>
+                                    <button
+                                      type="button"
+                                      id={`complete_event_btn_day_${evt.id}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onToggleCompleteEvent(evt.id);
+                                      }}
+                                      className={`text-[10px] px-2.5 py-1.5 rounded-lg font-bold transition active:scale-95 flex items-center gap-1 cursor-pointer ${
+                                        evt.completed 
+                                          ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs" 
+                                          : isLightMode
+                                          ? "bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 shadow-2xs"
+                                          : "bg-white/10 hover:bg-white/20 text-white border border-white/15"
+                                      }`}
+                                      title={evt.completed ? "Completed! Click to mark uncompleted" : "Mark as Done"}
+                                    >
+                                      <Check className="w-3 h-3 stroke-[3]" />
+                                      <span>{evt.completed ? "Done" : "Mark Done"}</span>
+                                    </button>
+                                  </>
+                                )}
 
                                 {evt.type !== "external" && (
                                   <button

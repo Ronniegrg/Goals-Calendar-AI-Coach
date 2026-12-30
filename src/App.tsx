@@ -2684,8 +2684,8 @@ export default function App() {
           return;
         }
 
+        if (fetched.failed) return;
         const existingGoogleEvents = fetched.items;
-        if (existingGoogleEvents.length === 0) return;
 
         // 1. Detect DONE markers (e.g. "Cybersecurity done", "✅", gray color) and checked [x] steps
         const pulled = detectCompletionsFromGoogleCalendar(existingGoogleEvents, activeGoalEvents, currentGoals);

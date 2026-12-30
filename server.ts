@@ -4364,19 +4364,32 @@ app.post("/api/coach/parse-question", async (req, res) => {
     return res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server." });
   }
 
-  const systemPrompt = `Parse raw pasted study text into ONE structured JSON study item. Be concise and accurate.
+  const systemPrompt = `You classify and parse raw pasted study text into ONE structured JSON study item.
 
-Supported questionType values:
-1. "true_false": A True/False statement or question. Set options to ["True", "False"] and trueFalseAnswer to "true" or "false".
-2. "multiple_select": A question requiring 2+ answers ("Select all", "Choose two", etc.) OR 2+ marked-correct options, with 2–6 clean choices in options and ALL 0-based indices in correctOptionIndices.
-3. "multiple_choice": A question with 2–6 answer choices (1 correct) in options and 0-based correctOptionIndex. Note: web-copied quizzes often list choices on separate lines/paragraphs WITHOUT A/B/C/1/2/3 labels — extract those plain-line choices into options.
-4. "qa": An open-ended Question & Answer without multiple-choice options, OR a standalone question without choices (provide a clear, accurate "answer").
-5. "definition": A term + definition (e.g. "DNS: ..."), "What is X?" / "Define X", or a short standalone term/acronym. Set "term" and a clear 1–3 sentence "definition".
-6. "concept": A multi-point note, paragraph, explanation, comparison, or topic summary without quiz choices. Set a concise "title" and clean markdown "content" (bullets/key points).
+STRICT CLASSIFICATION DECISION TREE (evaluate in exact order — pick the FIRST rule that matches):
+1. "true_false": A single statement or question evaluated as True or False (including text with "True"/"False" options, "T/F", or an explicit True/False answer). Set options to ["True", "False"] and trueFalseAnswer to "true" or "false".
+2. "multiple_select": Text with 2–6 answer choices (labeled A/B/C/1/2/3 OR plain unlabeled lines from a web quiz) AND either the prompt asks for 2+ answers ("Select all", "Choose two", "Which TWO", etc.) OR 2+ choices are marked correct. Set ALL 0-based indices in correctOptionIndices.
+3. "multiple_choice": Text with 2–6 answer choices (labeled OR plain unlabeled lines) with 1 correct answer. Set options and 0-based correctOptionIndex. Note: web-copied quizzes often list choices on separate lines WITHOUT A/B/C labels — extract them into options.
+4. "definition": A vocabulary term or acronym definition. Choose "definition" when the text is:
+   - A standalone term/acronym (e.g. "Zero Trust Architecture", "DHCP")
+   - A "Term: definition" or "Term — definition" pair (e.g. "DNS: Translates domain names to IP addresses")
+   - A direct meaning question ("What is X?", "Define X", "What does X stand for?") with no choices
+   Set "term" (concise term/acronym) and "definition" (clear 1–3 sentence meaning).
+5. "qa": A single open-ended question asking HOW, WHY, WHEN, WHERE, WHICH, difference between, troubleshooting, or scenario — OR an explicit "Q: ... A: ..." pair — with NO multiple-choice options and NOT merely defining a single vocabulary term. Set "question" and a concise, accurate "answer".
+6. "concept": Multi-sentence study notes, bulleted summaries, comparisons, steps, or topic explanations that are NOT a single quiz question, NOT a single Q&A pair, and NOT a single term definition. Set a concise "title" and clean markdown "content".
+
+DISAMBIGUATION EXAMPLES:
+- "Which port does HTTPS use?\n80\n443\n22\n25" -> "multiple_choice" (plain-line choices!)
+- "Question 1: What does DNS do?\nA) Translates names to IPs\nB) Assigns IPs\nAnswer: A" -> "multiple_choice" (NOT qa!)
+- "What is Zero Trust?" -> "definition" (term: "Zero Trust")
+- "Why should you use MFA even with strong passwords?" -> "qa" (asks WHY/reasoning, not a term definition)
+- "Q: How does TCP ensure reliability? A: Through sequence numbers and ACKs." -> "qa"
+- "DNS - Resolves domain names into IP addresses." -> "definition"
+- "Three-way handshake steps: 1) SYN 2) SYN-ACK 3) ACK..." -> "concept"
 
 CRITICAL RULES:
-- NEVER return "multiple_choice" or "multiple_select" unless options has at least 2 distinct non-empty choices. If there are fewer than 2 choices, use "true_false", "qa", "definition", or "concept" instead.
-- Strip answer-key markers ("Answer: B", "[x]", "✓") and option prefixes ("A.", "B)", "1.") from options and question.
+- NEVER return "multiple_choice" or "multiple_select" unless options has at least 2 distinct non-empty choices.
+- Strip answer-key markers ("Answer: B", "[x]", "✓", "(correct)") and option prefixes ("A.", "B)", "1.") from options and question.
 - Provide a brief 1-sentence "explanation".
 - "answerSource": "explicit_in_text" if the answer/definition/content was already in the pasted text; "ai_inferred" if you solved/generated it.
 - "confidence": "high", "medium", or "low".`;
@@ -4386,7 +4399,19 @@ CRITICAL RULES:
 You MUST set "questionType" to "${explicitType}" and extract/structure the fields specifically for "${explicitType}" instead of choosing another type.`
     : "";
 
-  const userPrompt = `Goal: "${String(goalTitle || "Study Goal").slice(0, 100)}" (${String(goalCategory || "General").slice(0, 60)})${userTypeDirective}
+  const rawLines = trimmedRaw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  const hasMultipleShortFollowingLines =
+    rawLines.length >= 3 &&
+    rawLines.length <= 8 &&
+    rawLines.slice(1).filter((l) => l.length <= 120 && !/^((?:a(?:nswer)?|ans|explanation|rationale|why)\s*[:\-=])/i.test(l)).length >= 2;
+  const structureHint = hasMultipleShortFollowingLines
+    ? `\nDetected structure hint: ${rawLines.length} non-empty lines (line 1 followed by ${rawLines.length - 1} short candidate option lines — check carefully if lines 2+ are unlabeled quiz choices!).`
+    : `\nDetected structure hint: ${rawLines.length} non-empty line(s).`;
+
+  const userPrompt = `Goal: "${String(goalTitle || "Study Goal").slice(0, 100)}" (${String(goalCategory || "General").slice(0, 60)})${userTypeDirective}${structureHint}
 
 Text:
 """
@@ -4400,21 +4425,23 @@ ${trimmedRaw}
       timeoutMs: 12000,
       config: {
         systemInstruction: systemPrompt,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
           properties: {
+            options: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: "Extract ALL answer choices (labeled OR plain unlabeled lines, or ['True','False'] for T/F) FIRST. Empty array [] ONLY if there are truly no choices."
+            },
             questionType: {
               type: Type.STRING,
-              description: 'Must be "multiple_choice", "multiple_select", "true_false", "qa", "definition", or "concept".'
+              enum: ["multiple_choice", "multiple_select", "true_false", "qa", "definition", "concept"],
+              description: 'Exact note type matching the classification decision tree. If options has >= 2 quiz choices, MUST be multiple_choice, multiple_select, or true_false.'
             },
             question: { type: Type.STRING },
             answer: { type: Type.STRING },
-            options: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING }
-            },
             correctOptionIndex: { type: Type.INTEGER },
             correctOptionIndices: {
               type: Type.ARRAY,
@@ -4422,6 +4449,7 @@ ${trimmedRaw}
             },
             trueFalseAnswer: {
               type: Type.STRING,
+              enum: ["true", "false"],
               description: 'Must be "true" or "false".'
             },
             term: { type: Type.STRING },
@@ -4431,14 +4459,16 @@ ${trimmedRaw}
             explanation: { type: Type.STRING },
             answerSource: {
               type: Type.STRING,
+              enum: ["explicit_in_text", "ai_inferred"],
               description: 'Must be "explicit_in_text" or "ai_inferred".'
             },
             confidence: {
               type: Type.STRING,
+              enum: ["high", "medium", "low"],
               description: 'Must be "high", "medium", or "low".'
             }
           },
-          required: ["questionType", "explanation", "answerSource", "confidence"]
+          required: ["options", "questionType", "explanation", "answerSource", "confidence"]
         }
       }
     });
@@ -4450,19 +4480,16 @@ ${trimmedRaw}
 
     const rawParsed = JSON.parse(responseText);
 
-    let detectedType: "multiple_choice" | "multiple_select" | "true_false" | "qa" | "definition" | "concept" =
-      explicitType ??
-      (rawParsed?.questionType === "true_false"
-        ? "true_false"
-        : rawParsed?.questionType === "multiple_select"
-        ? "multiple_select"
-        : rawParsed?.questionType === "qa"
-        ? "qa"
-        : rawParsed?.questionType === "definition"
-        ? "definition"
-        : rawParsed?.questionType === "concept"
-        ? "concept"
-        : "multiple_choice");
+    const normalizeModelType = (rawType: unknown): AllowedParseType | null => {
+      const s = String(rawType || "").trim().toLowerCase();
+      if (s === "multiple_choice" || s === "mcq" || s === "quiz" || s === "single_choice") return "multiple_choice";
+      if (s === "multiple_select" || s === "multi_select" || s === "multi" || s === "checkbox") return "multiple_select";
+      if (s === "true_false" || s === "t/f" || s === "tf" || s === "boolean") return "true_false";
+      if (s === "qa" || s === "q&a" || s === "q_a" || s === "question_answer" || s === "question") return "qa";
+      if (s === "definition" || s === "def" || s === "term" || s === "vocab" || s === "flashcard") return "definition";
+      if (s === "concept" || s === "note" || s === "summary" || s === "notes") return "concept";
+      return null;
+    };
 
     const answerSource: "explicit_in_text" | "ai_inferred" =
       rawParsed?.answerSource === "explicit_in_text" ? "explicit_in_text" : "ai_inferred";
@@ -4485,6 +4512,28 @@ ${trimmedRaw}
     const cleanedQuestion = String(rawParsed?.question || "").trim();
     const cleanedAnswer = String(rawParsed?.answer || "").trim();
 
+    let detectedType: AllowedParseType =
+      explicitType ??
+      normalizeModelType(rawParsed?.questionType) ??
+      (options.length >= 2
+        ? "multiple_choice"
+        : rawParsed?.term && rawParsed?.definition
+        ? "definition"
+        : cleanedQuestion
+        ? "qa"
+        : "concept");
+
+    // In Auto mode, if Gemini extracted 2+ real quiz choices, never leave the item labeled as qa/definition/concept
+    if (!explicitType && options.length >= 2 && (detectedType === "qa" || detectedType === "definition" || detectedType === "concept")) {
+      const lowerOpts = options.map((o) => o.toLowerCase());
+      const isTfOptions = lowerOpts.length === 2 && lowerOpts.includes("true") && lowerOpts.includes("false");
+      const rawIdxList = Array.isArray(rawParsed?.correctOptionIndices) ? rawParsed.correctOptionIndices : [];
+      const isMultiHint =
+        rawIdxList.length > 1 ||
+        /select\s+(?:all|two|three|multiple|\d+)|choose\s+(?:all|two|three|multiple|\d+)/i.test(cleanedQuestion);
+      detectedType = isTfOptions ? "true_false" : isMultiHint ? "multiple_select" : "multiple_choice";
+    }
+
     // If user explicitly chose MCQ/Multi-Select but text lacks >= 2 options, tell them clearly
     if ((detectedType === "multiple_choice" || detectedType === "multiple_select") && options.length < 2) {
       if (explicitType === "multiple_choice" || explicitType === "multiple_select") {
@@ -4494,7 +4543,9 @@ ${trimmedRaw}
         });
       }
       // Graceful fallback only in Auto mode
-      if (cleanedQuestion && (options.length === 1 || cleanedAnswer || /\?$/.test(cleanedQuestion) || /^(what|which|who|where|when|why|how|name|list|explain|describe)\b/i.test(cleanedQuestion))) {
+      if (rawParsed?.term && rawParsed?.definition && !cleanedQuestion) {
+        detectedType = "definition";
+      } else if (cleanedQuestion && (options.length === 1 || cleanedAnswer || /\?$/.test(cleanedQuestion) || /^(what|which|who|where|when|why|how|name|list|explain|describe)\b/i.test(cleanedQuestion))) {
         detectedType = "qa";
       } else if (rawParsed?.term || rawParsed?.definition) {
         detectedType = "definition";

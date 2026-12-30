@@ -527,7 +527,7 @@ export function buildGoogleCalendarEventPayload(
 export async function fetchExistingGoogleCalendarEvents(
   accessToken: string,
   eventsToSync: Array<{ start: string; end: string }> = []
-): Promise<{ items: any[]; unauthorized: boolean }> {
+): Promise<{ items: any[]; unauthorized: boolean; failed?: boolean }> {
   const dayMs = 24 * 60 * 60 * 1000;
   const timestamps = eventsToSync
     .flatMap((e) => [new Date(e.start).getTime(), new Date(e.end).getTime()])
@@ -562,10 +562,10 @@ export async function fetchExistingGoogleCalendarEvents(
     );
 
     if (res.status === 401) {
-      return { items: [], unauthorized: true };
+      return { items: [], unauthorized: true, failed: true };
     }
     if (!res.ok) {
-      break;
+      return { items, unauthorized: false, failed: true };
     }
 
     const data = await res.json();
@@ -576,7 +576,7 @@ export async function fetchExistingGoogleCalendarEvents(
     if (!pageToken) break;
   }
 
-  return { items, unauthorized: false };
+  return { items, unauthorized: false, failed: false };
 }
 
 export async function deleteGoogleCalendarEvent(
@@ -773,24 +773,35 @@ export function extractExternalBusyEventsFromGoogle(
     if (item?.extendedProperties?.private?.goalCoachEventId) continue; // App-owned goal session
     if (ownedGoogleIds.has(item.id)) continue; // Legacy app-owned goal session
 
-    // Only treat timed events (dateTime) as hard busy blocks; skip all-day holidays/banners
+    // Skip non-schedule Google auto-events (birthdays, working locations)
+    const eventType = String(item.eventType || "").toLowerCase();
+    if (eventType === "birthday" || eventType === "workinglocation") continue;
+
+    // Skip events originating from Google holiday or birthday/contacts feeds
+    const orgEmail = String(item.organizer?.email || item.creator?.email || "").toLowerCase();
+    if (orgEmail.includes("#holiday@") || orgEmail.includes("#contacts@")) continue;
+
+    // Only treat timed events (dateTime) as personal schedule events; skip all-day holidays/banners
     const startRaw = item.start?.dateTime;
     const endRaw = item.end?.dateTime;
     if (!startRaw || !endRaw) continue;
 
     const startDate = new Date(startRaw);
     const endDate = new Date(endRaw);
+    const durationMs = endDate.getTime() - startDate.getTime();
     if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime())) continue;
-    if (endDate.getTime() <= startDate.getTime()) continue;
+    if (durationMs <= 0) continue;
+    // Skip full-day holiday/banner events encoded as ~24h timed blocks
+    if (durationMs >= 23.5 * 60 * 60 * 1000) continue;
 
     busyEvents.push({
       id: `gcal_${item.id}`,
-      title: String(item.summary || "Google Calendar Busy").trim() || "Google Calendar Busy",
+      title: String(item.summary || "Google Calendar Event").trim() || "Google Calendar Event",
       type: "external",
       start: startDate.toISOString(),
       end: endDate.toISOString(),
       completed: false,
-      notes: item.description ? String(item.description).slice(0, 1000) : "Synced busy block from Google Calendar."
+      notes: item.description ? String(item.description).slice(0, 1000) : "Synced from your Google Calendar."
     });
   }
 

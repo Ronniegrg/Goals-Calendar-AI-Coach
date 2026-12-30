@@ -227,15 +227,12 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
   onClose
 }) => {
   const [rawText, setRawText] = useState("");
-  const [preferredType, setPreferredType] = useState<SmartPasteNoteType>(() => {
+  const [preferredType, setPreferredType] = useState<SmartPasteNoteType>("auto");
+  useEffect(() => {
     try {
-      const saved = localStorage.getItem(PREFERRED_TYPE_STORAGE_KEY);
-      if (saved && NOTE_TYPE_OPTIONS.some((o) => o.id === saved)) {
-        return saved as SmartPasteNoteType;
-      }
+      localStorage.removeItem(PREFERRED_TYPE_STORAGE_KEY);
     } catch {}
-    return "auto";
-  });
+  }, []);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -343,11 +340,12 @@ export const SmartQuestionPastePanel: React.FC<SmartQuestionPastePanelProps> = (
 
   const handleSelectPreferredType = (nextType: SmartPasteNoteType) => {
     setPreferredType(nextType);
-    try {
-      localStorage.setItem(PREFERRED_TYPE_STORAGE_KEY, nextType);
-    } catch {}
     if (errorMsg) setErrorMsg(null);
     if (savedBanner) setSavedBanner(null);
+    if (rawText.trim().length >= 2 && preview) {
+      void analyzeQuestionText(rawText, nextType);
+      return;
+    }
     requestAnimationFrame(() => {
       pasteTextareaRef.current?.focus();
     });
