@@ -1,4 +1,10 @@
 import { CalendarEvent, Goal } from "../types";
+import {
+  formatExportEventSummary,
+  getNormalizedExportHex,
+  filterOutOnHoldEvents,
+  formatGoogleEventDescriptionPlain
+} from "./calendarExportFormat";
 
 /**
  * Parses an iCalendar date/time string into an ISO 8601 string.
@@ -239,7 +245,8 @@ export function generateIcsCalendar(
   const calName = options?.calendarName || "Calendar Goals & Routines";
   const nowUtc = formatIcsDateUtc(new Date());
 
-  const validEvents = events.filter(e => {
+  const { activeEvents } = filterOutOnHoldEvents(events, goals);
+  const validEvents = activeEvents.filter(e => {
     if (!options?.includeExternal && e.type === "external") return false;
     return Boolean(e.start && e.end);
   });
@@ -260,19 +267,9 @@ export function generateIcsCalendar(
     const startUtc = formatIcsDateUtc(evt.start);
     const endUtc = formatIcsDateUtc(evt.end);
     const tiedGoal = goals.find(g => g.id === evt.goalId);
-    const iconPrefix = evt.icon || tiedGoal?.icon || (evt.type === "workout" ? "🏋️" : evt.type === "study" ? "📚" : "🎯");
-    const summary = `${iconPrefix} ${evt.title}`;
-
-    let desc = evt.notes || "Scheduled with energy-aware AI Coach.";
-    if (evt.energyLevel) {
-      desc += `\n• Energy Level: ${evt.energyLevel.replace("_", " ").toUpperCase()}`;
-    }
-    if (tiedGoal) {
-      desc += `\n• Goal: ${tiedGoal.name} (${tiedGoal.completedCount}/${tiedGoal.weeklyTarget} weekly sessions)`;
-    }
-    if (evt.subSteps && evt.subSteps.length > 0) {
-      desc += `\n• Session Steps:\n${evt.subSteps.map(s => `  - ${s.title} (${s.durationMinutes}m)`).join("\n")}`;
-    }
+    const summary = formatExportEventSummary(evt.title, evt.icon || tiedGoal?.icon, evt.type, evt.completed);
+    const eventColor = evt.completed ? "#616161" : getNormalizedExportHex(tiedGoal?.color);
+    const desc = formatGoogleEventDescriptionPlain(evt, tiedGoal);
 
     lines.push("BEGIN:VEVENT");
     lines.push(`UID:${evt.id}@calendargoals.app`);
@@ -281,8 +278,18 @@ export function generateIcsCalendar(
     lines.push(`DTEND:${endUtc}`);
     lines.push(`SUMMARY:${escapeIcsText(summary)}`);
     lines.push(`DESCRIPTION:${escapeIcsText(desc)}`);
+    if (eventColor) {
+      lines.push(`COLOR:${eventColor}`);
+    }
     lines.push(`CATEGORIES:${(evt.type || "goal").toUpperCase()}`);
     lines.push(`STATUS:${evt.completed ? "COMPLETED" : "CONFIRMED"}`);
+    if (!evt.completed) {
+      lines.push("BEGIN:VALARM");
+      lines.push("ACTION:DISPLAY");
+      lines.push(`DESCRIPTION:${escapeIcsText(`Starting soon: ${evt.title}`)}`);
+      lines.push("TRIGGER:-PT10M");
+      lines.push("END:VALARM");
+    }
     lines.push("END:VEVENT");
   }
 
@@ -311,8 +318,7 @@ export function downloadIcsFile(filename: string, icsContent: string): void {
 export function getGoogleCalendarEventUrl(evt: CalendarEvent, goal?: Goal): string {
   const startUtc = formatIcsDateUtc(evt.start);
   const endUtc = formatIcsDateUtc(evt.end);
-  const icon = evt.icon || goal?.icon || (evt.type === "workout" ? "🏋️" : "📚");
-  const title = encodeURIComponent(`${icon} ${evt.title}`);
+  const title = encodeURIComponent(formatExportEventSummary(evt.title, evt.icon || goal?.icon, evt.type));
 
   let details = evt.notes || "Scheduled via Calendar Goals & AI Coach";
   if (goal) {
@@ -332,8 +338,7 @@ export function getGoogleCalendarEventUrl(evt: CalendarEvent, goal?: Goal): stri
 export function getOutlookCalendarEventUrl(evt: CalendarEvent, goal?: Goal): string {
   const startIso = new Date(evt.start).toISOString();
   const endIso = new Date(evt.end).toISOString();
-  const icon = evt.icon || goal?.icon || (evt.type === "workout" ? "🏋️" : "📚");
-  const subject = encodeURIComponent(`${icon} ${evt.title}`);
+  const subject = encodeURIComponent(formatExportEventSummary(evt.title, evt.icon || goal?.icon, evt.type));
 
   let body = evt.notes || "Scheduled via Calendar Goals & AI Coach";
   if (goal) {

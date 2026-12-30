@@ -1,5 +1,5 @@
 import { initializeApp, getApps } from "firebase/app";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+import { getAuth, GoogleAuthProvider, setPersistence, browserLocalPersistence } from "firebase/auth";
 import { getFirestore, doc, getDocFromServer } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
 
@@ -8,6 +8,11 @@ export const firebaseApp =
 
 export const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(firebaseApp);
+
+// Keep app sign-in persistent across page reloads and updates
+setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Ignore persistence errors in restricted private browsing modes
+});
 
 export const basicGoogleProvider = new GoogleAuthProvider();
 basicGoogleProvider.setCustomParameters({ prompt: "select_account" });

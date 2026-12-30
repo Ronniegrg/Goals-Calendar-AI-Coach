@@ -52,6 +52,16 @@ import {
   subscribeToWorkspaceUpdates,
   syncWorkspaceToFirestore
 } from "./lib/firestoreSync";
+import { getCachedAccessToken, setCachedAccessToken } from "./lib/googleAuth";
+import {
+  fetchExistingGoogleCalendarEvents,
+  detectCompletionsFromGoogleCalendar,
+  upsertGoogleCalendarEvent,
+  filterOutOnHoldEvents,
+  removePausedGoogleCalendarEvents,
+  extractExternalBusyEventsFromGoogle,
+  mergeExternalGoogleBusyEvents
+} from "./lib/calendarExportFormat";
 
 export default function App() {
   // Navigation State with persistent last-selected tab memory
@@ -2504,7 +2514,7 @@ export default function App() {
   };
 
   // B. Toggle complete state on events
-  const handleToggleEventComplete = (id: string) => {
+  const handleToggleEventComplete = (id: string, options?: { skipGooglePush?: boolean }) => {
     const prevEvents = eventsRef.current;
     const prevGoals = goalsRef.current;
     const targetEvt = prevEvents.find(e => e.id === id);
@@ -2611,7 +2621,187 @@ export default function App() {
     setTimeout(() => {
       syncToCloud(goalsRef.current, eventsRef.current, availability, notificationsRef.current, coachMessages);
     }, 50);
+
+    // Silently mirror completion toggle back to Google Calendar if signed in
+    if (!options?.skipGooglePush) {
+      const token = getCachedAccessToken();
+      if (token && targetEvt.type !== "external") {
+        const updatedEvt: CalendarEvent = {
+          ...targetEvt,
+          completed: toggleVal,
+          completedAt: toggleVal ? new Date().toISOString() : undefined,
+          goalId: targetGoal ? targetGoal.id : targetEvt.goalId
+        };
+        void (async () => {
+          try {
+            const fetched = await fetchExistingGoogleCalendarEvents(token, [updatedEvt]);
+            if (fetched.unauthorized) {
+              setCachedAccessToken(null);
+              return;
+            }
+            const res = await upsertGoogleCalendarEvent(token, fetched.items, updatedEvt, targetGoal);
+            if (res.status === 401) {
+              setCachedAccessToken(null);
+            }
+          } catch {
+            // Silent background sync: ignore transient network errors
+          }
+        })();
+      }
+    }
   };
+
+  // Automatic silent two-way Google Calendar sync (no manual Sync click required while signed in)
+  const gcalAutoSyncInFlightRef = useRef(false);
+  const lastGcalAutoSyncMsRef = useRef(0);
+
+  useEffect(() => {
+    const runSilentGoogleTwoWaySync = async (force = false) => {
+      if (gcalAutoSyncInFlightRef.current) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+
+      const token = getCachedAccessToken();
+      if (!token) return;
+
+      const now = Date.now();
+      if (!force && now - lastGcalAutoSyncMsRef.current < 12_000) return;
+
+      const currentEvents = eventsRef.current;
+      const currentGoals = goalsRef.current;
+      if (!currentEvents || currentEvents.length === 0) return;
+
+      const { activeEvents, pausedEvents } = filterOutOnHoldEvents(currentEvents, currentGoals);
+      const activeGoalEvents = activeEvents.filter(e => e.type !== "external");
+      if (activeGoalEvents.length === 0 && pausedEvents.length === 0) return;
+
+      gcalAutoSyncInFlightRef.current = true;
+      lastGcalAutoSyncMsRef.current = now;
+
+      try {
+        const fetched = await fetchExistingGoogleCalendarEvents(token, [...activeGoalEvents, ...pausedEvents]);
+        if (fetched.unauthorized) {
+          setCachedAccessToken(null);
+          return;
+        }
+
+        const existingGoogleEvents = fetched.items;
+        if (existingGoogleEvents.length === 0) return;
+
+        // 1. Detect DONE markers (e.g. "Cybersecurity done", "✅", gray color) and checked [x] steps
+        const pulled = detectCompletionsFromGoogleCalendar(existingGoogleEvents, activeGoalEvents, currentGoals);
+        const completedIds = pulled.completedEventIds;
+        const completedSet = new Set(completedIds);
+        const updatedStepMap = new Map(
+          pulled.updatedSubStepsEvents.map((u) => [u.event.id, u.nextSubSteps])
+        );
+
+        let markedCount = 0;
+        const markedTitles: string[] = [];
+
+        for (const doneId of completedIds) {
+          const evt = currentEvents.find(e => e.id === doneId);
+          if (!evt || evt.completed) continue;
+          handleToggleEventComplete(doneId, { skipGooglePush: true });
+          markedCount++;
+          markedTitles.push(evt.title);
+
+          // Update the Google Calendar event right away to ✅ + Graphite gray
+          const tiedGoal = currentGoals.find(g => g.id === evt.goalId);
+          const effectiveEvt: CalendarEvent = {
+            ...evt,
+            completed: true,
+            subSteps: (updatedStepMap.get(evt.id) as any) || evt.subSteps
+          };
+          const patchRes = await upsertGoogleCalendarEvent(token, existingGoogleEvents, effectiveEvt, tiedGoal);
+          if (patchRes.status === 401) {
+            setCachedAccessToken(null);
+            return;
+          }
+        }
+
+        for (const u of pulled.updatedSubStepsEvents) {
+          handleEditEvent(u.event.id, { subSteps: u.nextSubSteps as any });
+          if (!completedSet.has(u.event.id)) {
+            const tiedGoal = currentGoals.find(g => g.id === u.event.goalId);
+            await upsertGoogleCalendarEvent(
+              token,
+              existingGoogleEvents,
+              { ...u.event, subSteps: u.nextSubSteps as any },
+              tiedGoal
+            );
+          }
+        }
+
+        // 2. Clean up any lingering incomplete paused/on-hold events (e.g. Job Search)
+        if (pausedEvents.length > 0) {
+          const removed = await removePausedGoogleCalendarEvents(token, existingGoogleEvents, pausedEvents, currentGoals);
+          if (removed.unauthorized) {
+            setCachedAccessToken(null);
+            return;
+          }
+        }
+
+        // 3. Sync real timed Google Calendar busy blocks so schedulers avoid conflicts automatically
+        const latestLocalEvents = eventsRef.current;
+        const externalBusy = extractExternalBusyEventsFromGoogle(
+          existingGoogleEvents,
+          latestLocalEvents.filter(e => e.type !== "external"),
+          currentGoals
+        );
+        const merged = mergeExternalGoogleBusyEvents(latestLocalEvents, externalBusy);
+        if (merged.changed) {
+          eventsRef.current = merged.nextEvents;
+          setEvents(merged.nextEvents);
+          syncToCloud(goalsRef.current, merged.nextEvents, availability, notificationsRef.current, coachMessages);
+        }
+
+        if (markedCount > 0) {
+          const label = markedCount === 1
+            ? `Marked "${markedTitles[0]}" as done from Google Calendar.`
+            : `Marked ${markedCount} sessions as done from Google Calendar.`;
+          triggerSystemNotification("Synced from Google Calendar", label, "success");
+        }
+      } catch {
+        // Silent background check: ignore transient errors
+      } finally {
+        gcalAutoSyncInFlightRef.current = false;
+      }
+    };
+
+    const handleFocus = () => {
+      void runSilentGoogleTwoWaySync(false);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void runSilentGoogleTwoWaySync(false);
+      }
+    };
+    const handleTokenConnected = (e: Event) => {
+      const nextToken = (e as CustomEvent<{ token: string | null }>).detail?.token;
+      if (nextToken) {
+        void runSilentGoogleTwoWaySync(true);
+      }
+    };
+
+    const initialTimer = window.setTimeout(() => {
+      void runSilentGoogleTwoWaySync(true);
+    }, 3000);
+    const intervalId = window.setInterval(() => {
+      void runSilentGoogleTwoWaySync(false);
+    }, 60_000);
+
+    window.addEventListener("focus", handleFocus);
+    window.addEventListener("gcal_token_changed", handleTokenConnected);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("gcal_token_changed", handleTokenConnected);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, []);
 
   // C. Delete existing event
   const handleDeleteEvent = (id: string) => {
@@ -3876,14 +4066,18 @@ export default function App() {
   const handleImportCalendar = (name: string, dataString: string, realEvents?: CalendarEvent[]) => {
     let nextEvents = [...events];
     if (realEvents && realEvents.length > 0) {
-      // Remove any previously imported gcal events of same id to avoid duplicate items
-      const importedIds = new Set(realEvents.map(re => re.id));
-      nextEvents = nextEvents.filter(e => !importedIds.has(e.id));
-      nextEvents = [...realEvents, ...nextEvents];
+      if (name === "Google Calendar") {
+        const merged = mergeExternalGoogleBusyEvents(events, realEvents as any);
+        nextEvents = merged.nextEvents;
+      } else {
+        const importedIds = new Set(realEvents.map(re => re.id));
+        nextEvents = nextEvents.filter(e => !importedIds.has(e.id));
+        nextEvents = [...realEvents, ...nextEvents];
+      }
       
       triggerSystemNotification(
         "Google Calendar Synced Successfully",
-        `Successfully imported ${realEvents.length} events from Google Calendar. These slots are now blocked as busy conflict exclusions!`,
+        `Successfully imported ${realEvents.length} events from Google Calendar. Goal schedulers will now avoid these busy slots!`,
         "sync"
       );
     } else {
@@ -4682,6 +4876,8 @@ export default function App() {
             onImportCalendar={handleImportCalendar}
             onResetAndRegenerateCalendar={handleResetAndRegenerateCalendar}
             onImportData={handleImportDataBackup}
+            onToggleCompleteEvent={handleToggleEventComplete}
+            onEditEvent={handleEditEvent}
             onNotify={triggerSystemNotification}
             onNavigateToCalendar={() => handleNavigateToCalendar()}
             onNavigateToGoals={() => setActiveTab("goals")}

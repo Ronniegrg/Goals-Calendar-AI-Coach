@@ -49,6 +49,14 @@ import {
   DEFAULT_USER_ENERGY_PROFILE 
 } from "../lib/energyProfile";
 import { generateIcsCalendar, downloadIcsFile } from "../lib/icalParser";
+import { googleSignIn, disconnectGoogleCalendar, getCachedAccessToken, setCachedAccessToken } from "../lib/googleAuth";
+import {
+  fetchExistingGoogleCalendarEvents,
+  upsertGoogleCalendarEvent,
+  filterOutOnHoldEvents,
+  removePausedGoogleCalendarEvents,
+  detectCompletionsFromGoogleCalendar
+} from "../lib/calendarExportFormat";
 import CalendarSyncModal from "./CalendarSyncModal";
 import BackupRestoreCard, { FullWorkspaceBackup } from "./BackupRestoreCard";
 
@@ -85,6 +93,8 @@ export interface SettingsViewProps {
   onImportCalendar?: (name: string, dataString: string, realEvents?: CalendarEvent[]) => void;
   onResetAndRegenerateCalendar?: (options?: { clearMode?: "uncompleted_goals" | "all_events"; keepExternal?: boolean }) => void;
   onImportData?: (data: FullWorkspaceBackup) => void;
+  onToggleCompleteEvent?: (id: string) => void;
+  onEditEvent?: (id: string, updatedFields: Partial<Omit<CalendarEvent, "id">>) => void;
   onNotify?: (title: string, message: string, type: any) => void;
   onNavigateToCalendar?: () => void;
   onNavigateToGoals?: () => void;
@@ -132,6 +142,8 @@ export default function SettingsView({
   onImportCalendar,
   onResetAndRegenerateCalendar,
   onImportData,
+  onToggleCompleteEvent,
+  onEditEvent,
   onNotify,
   onNavigateToCalendar,
   onNavigateToGoals
@@ -184,8 +196,183 @@ export default function SettingsView({
     return localStorage.getItem("auto_gcal_export") === "true";
   });
 
+  // Google Calendar Direct API state (in-memory token via googleAuth helper)
+  const [googleAccessToken, setGoogleAccessToken] = useState<string>(() => getCachedAccessToken() || "");
+  const [googleEmail, setGoogleEmail] = useState<string>(() => localStorage.getItem("gcal_email") || "");
+  const [googleAuthError, setGoogleAuthError] = useState<string>("");
+  const [exportingGcalAll, setExportingGcalAll] = useState<boolean>(false);
+  const [pendingBulkExport, setPendingBulkExport] = useState<CalendarEvent[] | null>(null);
+
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
   const [resetKeepExternal, setResetKeepExternal] = useState(true);
+
+  useEffect(() => {
+    const handleTokenChanged = (e: Event) => {
+      const nextToken = (e as CustomEvent<{ token: string | null }>).detail?.token || "";
+      setGoogleAccessToken(nextToken);
+    };
+    window.addEventListener("gcal_token_changed", handleTokenChanged);
+    return () => window.removeEventListener("gcal_token_changed", handleTokenChanged);
+  }, []);
+
+  const handleConnectGoogleOAuth = async () => {
+    setGoogleAuthError("");
+    try {
+      const result = await googleSignIn(googleEmail || userEmail);
+      if (result?.accessToken) {
+        setGoogleAccessToken(result.accessToken);
+        setCachedAccessToken(result.accessToken);
+        if (result.user.email) {
+          setGoogleEmail(result.user.email);
+          localStorage.setItem("gcal_email", result.user.email);
+        }
+        onNotify?.("Google Calendar Connected", `Signed in as ${result.user.email || "Google User"}.`, "success");
+      }
+    } catch (err: any) {
+      if (err?.code === "auth/popup-blocked") {
+        const msg = "Browser blocked the Google sign-in popup. Please allow pop-ups for this site and try again.";
+        setGoogleAuthError(msg);
+        onNotify?.("Popup Blocked", msg, "warning");
+      } else if (err?.code !== "auth/popup-closed-by-user") {
+        const msg = err?.message || "Failed to sign in with Google Calendar.";
+        setGoogleAuthError(msg);
+        onNotify?.("Google Sign-In Error", msg, "error");
+      }
+    }
+  };
+
+  const handleDisconnectGoogleOAuth = async () => {
+    disconnectGoogleCalendar();
+    setGoogleAccessToken("");
+    setGoogleAuthError("");
+    onNotify?.("Google Calendar Disconnected", "Google Calendar disconnected. You remain signed in to the app.", "info");
+  };
+
+  const handleRequestBulkExportGoogle = () => {
+    if (!googleAccessToken) return;
+    const { activeEvents, pausedEvents } = filterOutOnHoldEvents(events, goals);
+    const activeGoalEvents = activeEvents.filter(e => e.type !== "external");
+    if (activeGoalEvents.length === 0 && pausedEvents.length === 0) {
+      onNotify?.("Nothing to Sync", "No scheduled active goal sessions found to sync.", "info");
+      return;
+    }
+    setPendingBulkExport(activeGoalEvents);
+  };
+
+  const handleConfirmBulkExportGoogle = async () => {
+    const toExport = pendingBulkExport;
+    setPendingBulkExport(null);
+    if (!toExport || !googleAccessToken) return;
+
+    setExportingGcalAll(true);
+    setGoogleAuthError("");
+    let createdCount = 0;
+    let updatedCount = 0;
+    let markedDoneCount = 0;
+    let removedPausedCount = 0;
+    let failCount = 0;
+
+    const { activeEvents, pausedEvents } = filterOutOnHoldEvents(events, goals);
+    const activeGoalEvents = activeEvents.filter(e => e.type !== "external");
+
+    let existingGoogleEvents: any[] = [];
+    try {
+      const fetched = await fetchExistingGoogleCalendarEvents(googleAccessToken, [...activeGoalEvents, ...pausedEvents]);
+      if (fetched.unauthorized) {
+        await handleDisconnectGoogleOAuth();
+        setExportingGcalAll(false);
+        setGoogleAuthError("Your Google Calendar session expired. Please sign in again.");
+        return;
+      }
+      existingGoogleEvents = fetched.items;
+    } catch {
+      // Proceed even if lookup fails transiently
+    }
+
+    // 1. Pull DONE markers and checked [x] steps directly from Google Calendar before pushing
+    const pulled = detectCompletionsFromGoogleCalendar(existingGoogleEvents, activeGoalEvents, goals);
+    const newlyCompletedSet = new Set<string>(pulled.completedEventIds);
+    const updatedSubStepsMap = new Map(
+      pulled.updatedSubStepsEvents.map((u) => [u.event.id, u.nextSubSteps])
+    );
+
+    if (pulled.completedEventIds.length > 0 && onToggleCompleteEvent) {
+      for (const doneId of pulled.completedEventIds) {
+        onToggleCompleteEvent(doneId);
+        markedDoneCount++;
+      }
+    }
+    if (pulled.updatedSubStepsEvents.length > 0 && onEditEvent) {
+      for (const u of pulled.updatedSubStepsEvents) {
+        onEditEvent(u.event.id, { subSteps: u.nextSubSteps as any });
+      }
+    }
+
+    // 2. Remove stale incomplete events belonging to on-hold/paused goals (e.g. Job Search)
+    if (pausedEvents.length > 0 && existingGoogleEvents.length > 0) {
+      const removed = await removePausedGoogleCalendarEvents(
+        googleAccessToken,
+        existingGoogleEvents,
+        pausedEvents,
+        goals
+      );
+      if (removed.unauthorized) {
+        await handleDisconnectGoogleOAuth();
+        setExportingGcalAll(false);
+        setGoogleAuthError("Your Google Calendar session expired. Please sign in again.");
+        return;
+      }
+      removedPausedCount = removed.removedCount;
+    }
+
+    // 3. Upsert active goal events (preserving any session just marked DONE from Google Calendar)
+    for (const evt of activeGoalEvents) {
+      try {
+        const tiedGoal = goals.find(g => g.id === evt.goalId);
+        const effectiveEvt = {
+          ...evt,
+          completed: evt.completed || newlyCompletedSet.has(evt.id),
+          subSteps: (updatedSubStepsMap.get(evt.id) as any) || evt.subSteps
+        };
+        const result = await upsertGoogleCalendarEvent(
+          googleAccessToken,
+          existingGoogleEvents,
+          effectiveEvt,
+          tiedGoal
+        );
+        if (result.ok) {
+          if (result.mode === "updated") {
+            updatedCount++;
+          } else {
+            createdCount++;
+          }
+        } else if (result.status === 401) {
+          await handleDisconnectGoogleOAuth();
+          setGoogleAuthError("Your Google Calendar session expired. Please sign in again.");
+          failCount += activeGoalEvents.length - (createdCount + updatedCount);
+          break;
+        } else {
+          failCount++;
+        }
+      } catch {
+        failCount++;
+      }
+    }
+
+    setExportingGcalAll(false);
+    const totalSynced = createdCount + updatedCount;
+    const parts: string[] = [];
+    if (updatedCount > 0) parts.push(`${updatedCount} updated`);
+    if (createdCount > 0) parts.push(`${createdCount} added`);
+    if (markedDoneCount > 0) parts.push(`${markedDoneCount} marked done`);
+    if (removedPausedCount > 0) parts.push(`${removedPausedCount} on-hold removed`);
+    const summaryDetail = parts.length > 0 ? parts.join(", ") : "up to date";
+    if (failCount > 0) {
+      onNotify?.("Sync Completed with Errors", `Synced ${totalSynced} active session(s) (${summaryDetail}); ${failCount} failed.`, "warning");
+    } else {
+      onNotify?.("Google Calendar Synced", `Done! ${summaryDetail}.`, "success");
+    }
+  };
 
   // Sync settings helpers
   const handleToggleSound = (enabled: boolean) => {
@@ -1504,9 +1691,52 @@ export default function SettingsView({
         userEmail={userEmail || "rounigorgees@gmail.com"}
         onImportCalendar={onImportCalendar || (() => {})}
         onClearExternalEvents={onClearExternalEvents}
+        googleAccessToken={googleAccessToken}
+        googleEmail={googleEmail}
+        googleAuthError={googleAuthError}
+        onConnectGoogleOAuth={handleConnectGoogleOAuth}
+        onDisconnectGoogleOAuth={handleDisconnectGoogleOAuth}
+        onBulkExportGoogle={handleRequestBulkExportGoogle}
+        exportingAll={exportingGcalAll}
         autoGcalExport={autoGcalExport}
         onToggleAutoGcalExport={handleToggleAutoGcal}
       />
+
+      {/* Confirmation dialog before pushing sessions to Google Calendar */}
+      {pendingBulkExport && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm"
+          onClick={() => setPendingBulkExport(null)}
+        >
+          <div
+            className="bg-white dark:bg-[#121624] border border-slate-200 dark:border-white/15 rounded-2xl p-5 max-w-md w-full shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Sync {pendingBulkExport.length} session{pendingBulkExport.length === 1 ? "" : "s"} to Google Calendar?
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              This will create {pendingBulkExport.length} event{pendingBulkExport.length === 1 ? "" : "s"} in your primary Google Calendar ({googleEmail || userEmail}).
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingBulkExport(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-white/15 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmBulkExportGoogle}
+                className="keep-white px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 !text-white text-xs font-bold transition cursor-pointer"
+              >
+                Confirm Sync
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

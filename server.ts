@@ -13,6 +13,12 @@ import {
   buildUnifiedScheduleProposal,
   validateAndRepairScheduleProposal
 } from "./src/lib/scheduleOptimizer";
+import {
+  formatExportEventSummary,
+  getNormalizedExportHex,
+  filterOutOnHoldEvents,
+  formatGoogleEventDescriptionPlain
+} from "./src/lib/calendarExportFormat";
 
 dotenv.config();
 
@@ -697,22 +703,16 @@ function buildIcsFeedString(events: any[], goals: any[] = []): string {
     "X-PUBLISHED-TTL:PT15M"
   ];
 
-  const validEvents = (events || []).filter(e => e && e.start && e.end && e.type !== "external");
+  const { activeEvents } = filterOutOnHoldEvents(events || [], goals || []);
+  const validEvents = activeEvents.filter(e => e && e.start && e.end && e.type !== "external");
 
   for (const evt of validEvents) {
     const startUtc = formatUtc(evt.start);
     const endUtc = formatUtc(evt.end);
     const tiedGoal = (goals || []).find(g => g.id === evt.goalId);
-    const icon = evt.icon || tiedGoal?.icon || (evt.type === "workout" ? "🏋️" : evt.type === "study" ? "📚" : "🎯");
-    const summary = `${icon} ${evt.title}`;
-
-    let desc = evt.notes || "Scheduled via Calendar Goals & AI Coach";
-    if (evt.energyLevel) {
-      desc += `\\n• Energy: ${evt.energyLevel.replace("_", " ").toUpperCase()}`;
-    }
-    if (tiedGoal) {
-      desc += `\\n• Goal: ${tiedGoal.name} (${tiedGoal.completedCount}/${tiedGoal.weeklyTarget} weekly)`;
-    }
+    const summary = formatExportEventSummary(evt.title, evt.icon || tiedGoal?.icon, evt.type, evt.completed);
+    const eventColor = evt.completed ? "#616161" : getNormalizedExportHex(tiedGoal?.color, evt.color);
+    const desc = formatGoogleEventDescriptionPlain(evt, tiedGoal);
 
     lines.push("BEGIN:VEVENT");
     lines.push(`UID:${evt.id}@calendargoals.app`);
@@ -721,8 +721,18 @@ function buildIcsFeedString(events: any[], goals: any[] = []): string {
     lines.push(`DTEND:${endUtc}`);
     lines.push(`SUMMARY:${escapeIcs(summary)}`);
     lines.push(`DESCRIPTION:${escapeIcs(desc)}`);
+    if (eventColor) {
+      lines.push(`COLOR:${eventColor}`);
+    }
     lines.push(`CATEGORIES:${(evt.type || "goal").toUpperCase()}`);
     lines.push(`STATUS:${evt.completed ? "COMPLETED" : "CONFIRMED"}`);
+    if (!evt.completed) {
+      lines.push("BEGIN:VALARM");
+      lines.push("ACTION:DISPLAY");
+      lines.push(`DESCRIPTION:${escapeIcs(`Starting soon: ${evt.title}`)}`);
+      lines.push("TRIGGER:-PT10M");
+      lines.push("END:VALARM");
+    }
     lines.push("END:VEVENT");
   }
 

@@ -67,10 +67,20 @@ import {
   generateIcsCalendar, 
   downloadIcsFile 
 } from "../lib/icalParser";
+import {
+  fetchExistingGoogleCalendarEvents,
+  upsertGoogleCalendarEvent,
+  filterOutOnHoldEvents,
+  removePausedGoogleCalendarEvents,
+  detectCompletionsFromGoogleCalendar,
+  formatGoogleEventDescriptionPlain,
+  extractExternalBusyEventsFromGoogle
+} from "../lib/calendarExportFormat";
 import { 
   googleSignIn, 
-  googleLogout, 
+  disconnectGoogleCalendar, 
   initGoogleAuth, 
+  getCachedAccessToken,
   setCachedAccessToken 
 } from "../lib/googleAuth";
 import { 
@@ -714,7 +724,7 @@ export default function CalendarView({
   }, []);
 
   // Google Calendar Integration State
-  const [googleAccessToken, setGoogleAccessToken] = useState(() => localStorage.getItem("gcal_access_token") || "");
+  const [googleAccessToken, setGoogleAccessToken] = useState(() => getCachedAccessToken() || "");
   const [googleEmail, setGoogleEmail] = useState(() => localStorage.getItem("gcal_email") || "");
   const [gcalStatus, setGcalStatus] = useState<string>("");
   const [showTokenInput, setShowTokenInput] = useState(false);
@@ -2520,23 +2530,33 @@ export default function CalendarView({
 
   const unexportedCount = events.filter(e => e.type !== "external" && exportStatus[e.id] !== "success").length;
 
-  // Initialize Google Auth state listener
+  // Initialize Google Auth state listener & keep in-memory token synchronized across views
   useEffect(() => {
+    try {
+      localStorage.removeItem("gcal_access_token");
+    } catch {}
+    const handleTokenChanged = (e: Event) => {
+      const nextToken = (e as CustomEvent<{ token: string | null }>).detail?.token || "";
+      setGoogleAccessToken(nextToken);
+    };
+    window.addEventListener("gcal_token_changed", handleTokenChanged);
     const unsubscribe = initGoogleAuth(
       (user, token) => {
         setGoogleAccessToken(token);
-        setCachedAccessToken(token);
-        localStorage.setItem("gcal_access_token", token);
         if (user.email) {
           setGoogleEmail(user.email);
           localStorage.setItem("gcal_email", user.email);
         }
       },
       () => {
-        // Not logged in with Google or session expired
+        // Keep main app signed in; only clear Calendar token when Firebase user signs out
+        setGoogleAccessToken(getCachedAccessToken() || "");
       }
     );
-    return () => unsubscribe();
+    return () => {
+      window.removeEventListener("gcal_token_changed", handleTokenChanged);
+      unsubscribe();
+    };
   }, []);
 
   // Implicit flow parser and popup controller
@@ -2555,7 +2575,7 @@ export default function CalendarView({
           }
         }
         setGoogleAccessToken(token);
-        localStorage.setItem("gcal_access_token", token);
+        setCachedAccessToken(token);
         setGcalStatus("Successfully connected!");
         window.location.hash = ""; // Clear hash
         fetchGoogleProfile(token);
@@ -2575,7 +2595,7 @@ export default function CalendarView({
       if (e.data && e.data.type === "GOOGLE_OAUTH_TOKEN" && e.data.token) {
         const token = e.data.token;
         setGoogleAccessToken(token);
-        localStorage.setItem("gcal_access_token", token);
+        setCachedAccessToken(token);
         setGcalStatus("Successfully verified with Google Calendar via secure popup!");
         fetchGoogleProfile(token);
       }
@@ -2646,11 +2666,10 @@ export default function CalendarView({
   const handleLaunchGoogleOAuth = async () => {
     try {
       setGcalStatus("Signing in with Google Calendar...");
-      const result = await googleSignIn();
+      const result = await googleSignIn(googleEmail || userEmail);
       if (result && result.accessToken) {
         setGoogleAccessToken(result.accessToken);
         setCachedAccessToken(result.accessToken);
-        localStorage.setItem("gcal_access_token", result.accessToken);
         if (result.user.email) {
           setGoogleEmail(result.user.email);
           localStorage.setItem("gcal_email", result.user.email);
@@ -2675,7 +2694,6 @@ export default function CalendarView({
     if (token) {
       setGoogleAccessToken(token);
       setCachedAccessToken(token);
-      localStorage.setItem("gcal_access_token", token);
       setGcalStatus("Connected manually using custom Developer Token!");
       setManualTokenVal("");
       setShowTokenInput(false);
@@ -2684,17 +2702,9 @@ export default function CalendarView({
   };
 
   const handleDisconnectGoogle = async () => {
-    try {
-      await googleLogout();
-    } catch (e) {
-      console.warn("Logout warning:", e);
-    }
+    disconnectGoogleCalendar();
     setGoogleAccessToken("");
-    setGoogleEmail("");
-    setCachedAccessToken(null);
-    localStorage.removeItem("gcal_access_token");
-    localStorage.removeItem("gcal_email");
-    setGcalStatus("Disconnected Google Account.");
+    setGcalStatus("Google Calendar disconnected (you remain signed in to the app).");
   };
 
   // 📥 IMPORT: Fetch and import Google Calendar events within current week bounds
@@ -2729,23 +2739,28 @@ export default function CalendarView({
 
       const data = await res.json();
       const items = data.items || [];
-      
-      const normalizedEvents: CalendarEvent[] = items.map((item: any) => {
-        const startRaw = item.start?.dateTime || item.start?.date || new Date().toISOString();
-        const endRaw = item.end?.dateTime || item.end?.date || new Date(Date.now() + 1 * 3600 * 1000).toISOString();
-        return {
-          id: `gcal_${item.id}`,
-          title: item.summary || "Google Calendar Event (Busy)",
-          type: "external" as const,
-          start: new Date(startRaw).toISOString(),
-          end: new Date(endRaw).toISOString(),
-          completed: false,
-          notes: item.description || "Synced directly from your Google Calendar."
-        };
-      });
+
+      // 1. Detect DONE markers & checked [x] steps made directly in Google Calendar
+      const pulled = detectCompletionsFromGoogleCalendar(items, events, goals);
+      for (const doneId of pulled.completedEventIds) {
+        onToggleCompleteEvent(doneId);
+      }
+      for (const u of pulled.updatedSubStepsEvents) {
+        onEditEvent?.(u.event.id, { subSteps: u.nextSubSteps as any });
+      }
+
+      // 2. Extract only real timed external busy blocks (skip holidays, free events, and own goal sessions)
+      const normalizedEvents: CalendarEvent[] = extractExternalBusyEventsFromGoogle(
+        items,
+        events.filter(e => e.type !== "external"),
+        goals
+      );
 
       onImportCalendar("Google Calendar", "", normalizedEvents);
-      setGcalStatus(`Successfully synchronized ${normalizedEvents.length} events from your Google Calendar!`);
+      const doneNote = pulled.completedEventIds.length > 0
+        ? ` • Marked ${pulled.completedEventIds.length} session(s) DONE from Google Calendar`
+        : "";
+      setGcalStatus(`Synced ${normalizedEvents.length} busy block(s) from Google Calendar${doneNote}! Schedulers will avoid these times.`);
     } catch (err: any) {
       clearTimeout(timeoutId);
       console.error("Google Calendar import failed: ", err);
@@ -2771,56 +2786,10 @@ export default function CalendarView({
     });
   };
 
-  // Helper to format clean, professional event descriptions for Google Calendar
+  // Helper to format clean event descriptions with direct-in-Google-Calendar Done & step checklist instructions
   const formatGoogleEventDescription = (evt: CalendarEvent): string => {
     const tiedGoal = goals.find(g => g.id === evt.goalId);
-    const appUrl = typeof window !== "undefined" ? window.location.origin + window.location.pathname : "https://ai-studio.google";
-    const doneLink = `${appUrl}?action=complete_event&eventId=${evt.id}`;
-    const editGoalLink = evt.goalId ? `${appUrl}?action=edit_goal&goalId=${evt.goalId}` : "";
-    const openCalLink = appUrl;
-
-    const lines: string[] = [];
-
-    // 1. Primary summary
-    const sessionType = evt.type === "workout" ? "Workout Session" : evt.type === "study" ? "Study Block" : "Routine Session";
-    lines.push(`🎯 <b>${evt.title}</b> (${sessionType})`);
-
-    // 2. Goal context
-    if (tiedGoal) {
-      lines.push(`📌 <b>Goal:</b> ${tiedGoal.name} &bull; Target: ${tiedGoal.weeklyTarget} sessions/week`);
-    }
-
-    // 3. User notes / instructions
-    if (evt.notes && evt.notes.trim()) {
-      lines.push(`📝 <b>Notes:</b> ${evt.notes.trim()}`);
-    }
-
-    // 4. Energy level
-    if (evt.energyLevel) {
-      const formattedEnergy = evt.energyLevel.replace(/_/g, " ").toUpperCase();
-      lines.push(`⚡ <b>Energy Profile:</b> ${formattedEnergy}`);
-    }
-
-    // 5. Checklist sub-steps if present
-    if (evt.subSteps && evt.subSteps.length > 0) {
-      lines.push(`\n📋 <b>Plan for this session:</b>`);
-      evt.subSteps.forEach(s => {
-        lines.push(` &bull; ${s.title} (${s.durationMinutes} min)`);
-      });
-    }
-
-    // 6. Clean, concise HTML action links
-    lines.push(`\n<hr>`);
-    const actionLinks: string[] = [
-      `✅ <a href="${doneLink}"><b>Mark as Completed</b></a>`
-    ];
-    if (editGoalLink) {
-      actionLinks.push(`✏️ <a href="${editGoalLink}">Edit Goal</a>`);
-    }
-    actionLinks.push(`📅 <a href="${openCalLink}">Open Routine Planner</a>`);
-    lines.push(actionLinks.join(" &nbsp;|&nbsp; "));
-
-    return lines.join("\n");
+    return formatGoogleEventDescriptionPlain(evt, tiedGoal);
   };
 
   // 📤 EXPORT: Export custom workouts or study blocks to actual Google Calendar
@@ -2843,30 +2812,30 @@ export default function CalendarView({
     try {
       const desc = formatGoogleEventDescription(evt);
       const tiedGoal = goals.find(g => g.id === evt.goalId);
-      const icon = evt.icon || tiedGoal?.icon || (evt.type === "workout" ? "🏋️" : evt.type === "study" ? "📚" : "🎯");
 
-      const postBody = {
-        summary: `${icon} ${evt.title}`,
-        description: desc,
-        start: { dateTime: evt.start },
-        end: { dateTime: evt.end }
-      };
+      const { items: existingGoogleEvents, unauthorized } = await fetchExistingGoogleCalendarEvents(
+        googleAccessToken,
+        [evt]
+      );
+      if (unauthorized) {
+        handleDisconnectGoogle();
+        throw new Error("Invalid or expired OAuth Access Token. Your session has been safely reset; please click 'Connect Google Calendar' again to re-authenticate.");
+      }
 
-      const res = await fetch("https://www.googleapis.com/calendar/v3/calendars/primary/events", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${googleAccessToken}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(postBody)
-      });
+      const result = await upsertGoogleCalendarEvent(
+        googleAccessToken,
+        existingGoogleEvents,
+        evt,
+        tiedGoal,
+        desc
+      );
 
-      if (!res.ok) {
-        if (res.status === 401) {
+      if (!result.ok) {
+        if (result.status === 401) {
           handleDisconnectGoogle();
           throw new Error("Invalid or expired OAuth Access Token. Your session has been safely reset; please click 'Connect Google Calendar' again to re-authenticate.");
         }
-        throw new Error(`Google POST request failed with status: ${res.status}`);
+        throw new Error(`Google Calendar sync failed with status: ${result.status}`);
       }
 
       setExportStatus(prev => ({ ...prev, [evt.id]: "success" }));
@@ -2925,65 +2894,129 @@ export default function CalendarView({
   const triggerBulkExportExecution = async (unexported: CalendarEvent[]) => {
     setCustomDialog(prev => ({ ...prev, isOpen: false }));
     setExportingAll(true);
-    setGcalStatus(`Exporting ${unexported.length} scheduled slots to Google Calendar...`);
+    setGcalStatus(`Syncing ${unexported.length} scheduled slots to Google Calendar...`);
     
-    let successCount = 0;
+    let createdCount = 0;
+    let updatedCount = 0;
+    let markedDoneCount = 0;
+    let removedPausedCount = 0;
     let failCount = 0;
 
-    for (const evt of unexported) {
+    // Exclude any paused/on-hold goals passed accidentally
+    const { activeEvents: filteredToSync } = filterOutOnHoldEvents(unexported, goals);
+    const { pausedEvents: allPausedEvents } = filterOutOnHoldEvents(rawEvents, goals);
+
+    let existingGoogleEvents: any[] = [];
+    try {
+      const fetched = await fetchExistingGoogleCalendarEvents(googleAccessToken, [...filteredToSync, ...allPausedEvents]);
+      if (fetched.unauthorized) {
+        handleDisconnectGoogle();
+        setExportingAll(false);
+        setGcalStatus("Your Google Calendar connection has expired. Your session has been safely reset — please click 'Connect Google Calendar' again.");
+        showCustomAlert(
+          "Authentication Expired",
+          "Your Google Calendar session has expired or is invalid. Your session has been safely reset; please click 'Connect Google Calendar' again to renew access."
+        );
+        return;
+      }
+      existingGoogleEvents = fetched.items;
+    } catch (err) {
+      console.warn("Could not check existing Google Calendar events before sync; proceeding with export:", err);
+    }
+
+    // 1. Pull DONE markers & checked [x] steps directly from Google Calendar before overwriting
+    const pulled = detectCompletionsFromGoogleCalendar(existingGoogleEvents, filteredToSync, goals);
+    const newlyCompletedSet = new Set<string>(pulled.completedEventIds);
+    const updatedSubStepsMap = new Map(
+      pulled.updatedSubStepsEvents.map((u) => [u.event.id, u.nextSubSteps])
+    );
+
+    for (const doneId of pulled.completedEventIds) {
+      onToggleCompleteEvent(doneId);
+      markedDoneCount++;
+    }
+    for (const u of pulled.updatedSubStepsEvents) {
+      onEditEvent?.(u.event.id, { subSteps: u.nextSubSteps as any });
+    }
+
+    // 2. Delete stale incomplete Google Calendar events belonging to on-hold/paused goals (e.g. Job Search)
+    if (allPausedEvents.length > 0 && existingGoogleEvents.length > 0) {
+      const removed = await removePausedGoogleCalendarEvents(
+        googleAccessToken,
+        existingGoogleEvents,
+        allPausedEvents,
+        goals
+      );
+      if (removed.unauthorized) {
+        handleDisconnectGoogle();
+        setExportingAll(false);
+        setGcalStatus("Your Google Calendar connection has expired. Please click 'Connect Google Calendar' again.");
+        return;
+      }
+      removedPausedCount = removed.removedCount;
+    }
+
+    // 3. Upsert active goal events (preserving newly-detected DONE / checked steps)
+    for (const evt of filteredToSync) {
       setExportStatus(prev => ({ ...prev, [evt.id]: "syncing" }));
       try {
-        const desc = formatGoogleEventDescription(evt);
         const tiedGoal = goals.find(g => g.id === evt.goalId);
-        const icon = evt.icon || tiedGoal?.icon || (evt.type === "workout" ? "🏋️" : evt.type === "study" ? "📚" : "🎯");
-
-        const postBody = {
-          summary: `${icon} ${evt.title}`,
-          description: desc,
-          start: { dateTime: evt.start },
-          end: { dateTime: evt.end }
+        const effectiveEvt: CalendarEvent = {
+          ...evt,
+          completed: evt.completed || newlyCompletedSet.has(evt.id),
+          subSteps: (updatedSubStepsMap.get(evt.id) as any) || evt.subSteps
         };
+        const desc = formatGoogleEventDescription(effectiveEvt);
 
-        const res = await fetch("https://www.googleapis.com/calendar/v3/calendars/primary/events", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${googleAccessToken}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify(postBody)
-        });
+        const result = await upsertGoogleCalendarEvent(
+          googleAccessToken,
+          existingGoogleEvents,
+          effectiveEvt,
+          tiedGoal,
+          desc
+        );
 
-        if (res.ok) {
-          successCount++;
+        if (result.ok) {
+          if (result.mode === "updated") {
+            updatedCount++;
+          } else {
+            createdCount++;
+          }
           setExportStatus(prev => ({ ...prev, [evt.id]: "success" }));
         } else {
-          const errMsg = await res.text();
-          console.error(`Google Event POST failed for [${evt.title}]: `, errMsg);
-          if (res.status === 401) {
+          console.error(`Google Event sync failed for [${evt.title}]: `, result.errorText);
+          if (result.status === 401) {
             handleDisconnectGoogle();
             setGcalStatus("Your Google Calendar connection has expired. Your session has been safely reset — please click 'Connect Google Calendar' again.");
             showCustomAlert(
               "Authentication Expired",
               "Your Google Calendar session has expired or is invalid. Your session has been safely reset; please click 'Connect Google Calendar' again to renew access."
             );
-            failCount += unexported.length - successCount;
+            failCount += filteredToSync.length - (createdCount + updatedCount);
             break;
           }
           failCount++;
           setExportStatus(prev => ({ ...prev, [evt.id]: "error" }));
         }
       } catch (err) {
-        console.error(`Google Event POST failed for [${evt.title}] with network error: `, err);
+        console.error(`Google Event sync failed for [${evt.title}] with network error: `, err);
         failCount++;
         setExportStatus(prev => ({ ...prev, [evt.id]: "error" }));
       }
     }
 
     setExportingAll(false);
+    const totalSynced = createdCount + updatedCount;
+    const parts: string[] = [];
+    if (updatedCount > 0) parts.push(`${updatedCount} updated`);
+    if (createdCount > 0) parts.push(`${createdCount} added`);
+    if (markedDoneCount > 0) parts.push(`${markedDoneCount} marked done from Google Calendar`);
+    if (removedPausedCount > 0) parts.push(`${removedPausedCount} on-hold removed`);
+    const detail = parts.length > 0 ? `(${parts.join(", ")})` : "(all up to date)";
     if (failCount > 0) {
-      setGcalStatus(`Export processed with some errors. Connected but failed to write ${failCount} slots properly. Successfully wrote ${successCount} slots into your real Google Calendar.`);
+      setGcalStatus(`Sync processed with some errors. Failed: ${failCount}. Synced: ${totalSynced} ${detail}.`);
     } else {
-      setGcalStatus(`Export Finished! Successfully wrote ${successCount} slots into your real Google Calendar.`);
+      setGcalStatus(`Sync Finished! Synced ${totalSynced} active slots ${detail}.`);
     }
   };
 
@@ -4375,9 +4408,20 @@ export default function CalendarView({
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="text-2xl shrink-0">
-                  {eventSyncMenuEvt.icon || (eventSyncMenuEvt.type === "workout" ? "🏋️" : "📚")}
-                </span>
+                {(() => {
+                  const tiedGoal = goals.find(g => g.id === eventSyncMenuEvt.goalId);
+                  return (
+                    <span
+                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border border-white/15"
+                      style={{
+                        backgroundColor: tiedGoal?.color ? `${tiedGoal.color}25` : undefined,
+                        color: tiedGoal?.color || "#ffffff"
+                      }}
+                    >
+                      {renderGoalIcon(eventSyncMenuEvt.icon || tiedGoal?.icon, eventSyncMenuEvt.type, "w-5 h-5")}
+                    </span>
+                  );
+                })()}
                 <div className="min-w-0">
                   <h4 className="text-sm font-bold text-white truncate">{eventSyncMenuEvt.title}</h4>
                   <p className="text-[11px] text-slate-400">

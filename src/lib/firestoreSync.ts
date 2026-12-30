@@ -485,14 +485,38 @@ async function upsertDocDiffed(
       }
     }
 
-    await setDoc(ref, {
-      ...cleanImmutable,
-      ...cleanMutable,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    });
-    known.add(path);
-    hashes.set(path, hash);
+    try {
+      await setDoc(ref, {
+        ...cleanImmutable,
+        ...cleanMutable,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      known.add(path);
+      hashes.set(path, hash);
+    } catch (setErr: any) {
+      // If the document already exists in Firestore but wasn't in our local `known` cache
+      // (e.g. after a reload, sign-out/sign-in cycle, or another tab writing it), setDoc sends
+      // a fresh `createdAt`, which violates `incoming().createdAt == existing().createdAt`.
+      // Retrying as updateDoc preserves immutable createdAt/ownerUid/id without weakening rules.
+      if (setErr?.code === "permission-denied") {
+        try {
+          await updateDoc(ref, {
+            ...cleanMutable,
+            updatedAt: serverTimestamp()
+          });
+          known.add(path);
+          hashes.set(path, hash);
+          return;
+        } catch (updateErr: any) {
+          if (updateErr?.code === "not-found") {
+            throw setErr;
+          }
+          throw updateErr;
+        }
+      }
+      throw setErr;
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
