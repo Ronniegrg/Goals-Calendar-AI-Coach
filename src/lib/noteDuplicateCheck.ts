@@ -65,6 +65,8 @@ export function formatStudyNoteTypeLabel(category?: string): string {
       return "True / False";
     case "definition":
       return "Definition";
+    case "abbreviation":
+      return "Abbreviation";
     case "reading_passage":
       return "Reading Passage";
     case "url":
@@ -342,7 +344,7 @@ function scopeDraftToActiveCategory(draft: NoteDraftCheckInput): NoteDraftCheckI
       urlNotes: draft.urlNotes
     };
   }
-  if (cat === "definition") {
+  if (cat === "definition" || cat === "abbreviation") {
     return {
       category: cat,
       term: draft.term,

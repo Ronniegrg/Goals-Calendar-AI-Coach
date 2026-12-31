@@ -49,6 +49,7 @@ const CATEGORY_DISPLAY_NAMES: Record<StudyArtifactNote["category"], string> = {
   multiple_select: "Multiple Select",
   true_false: "True / False",
   definition: "Definition",
+  abbreviation: "Abbreviation",
   reading_passage: "Reading Passage",
   url: "Resource Link"
 };
@@ -117,7 +118,8 @@ export const ReadingPassageReaderModal: React.FC<ReadingPassageReaderModalProps>
   const isMultipleChoice = note.category === "multiple_choice";
   const isMultipleSelect = note.category === "multiple_select";
   const isTrueFalse = note.category === "true_false";
-  const isDefinition = note.category === "definition" || Boolean(!note.question && note.term && note.definition);
+  const isAbbreviation = note.category === "abbreviation";
+  const isDefinition = note.category === "definition" || isAbbreviation || Boolean(!note.question && note.term && note.definition);
   const isTable = note.category === "table";
   const isActiveRecallPrompt =
     isQa || isFillInBlank || isMultipleChoice || isMultipleSelect || isTrueFalse || isDefinition;
@@ -125,7 +127,7 @@ export const ReadingPassageReaderModal: React.FC<ReadingPassageReaderModalProps>
   const mcqOptions = Array.isArray(note.options) ? note.options : [];
   const tableData = isTable ? resolveNoteTableData(note) : null;
 
-  // For definitions, avoid giving away the term in the modal heading before it is revealed
+  // For definitions & abbreviations, avoid giving away the term in the modal heading before it is revealed
   const defTermText = (note.term || note.title || "").trim();
   const defBodyText = (note.definition || note.content || "").trim();
   const headerSpillsTerm =
@@ -135,7 +137,7 @@ export const ReadingPassageReaderModal: React.FC<ReadingPassageReaderModalProps>
     defTermText.length > 0 &&
     (note.title || "").trim().toLowerCase().includes(defTermText.toLowerCase());
   const modalHeading = headerSpillsTerm
-    ? "Definition Recall"
+    ? (isAbbreviation ? "Abbreviation Recall" : "Definition Recall")
     : note.title || categoryLabel;
 
   const handleCopyText = () => {
@@ -707,8 +709,8 @@ export const ReadingPassageReaderModal: React.FC<ReadingPassageReaderModalProps>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">
                   {defDirection === "def_to_term"
-                    ? "Definition · What term or concept is this?"
-                    : "Term · Recall the definition"}
+                    ? (isAbbreviation ? "Full Form · What abbreviation is this?" : "Definition · What term or concept is this?")
+                    : (isAbbreviation ? "Abbreviation · Recall the full form" : "Term · Recall the definition")}
                 </span>
                 <button
                   type="button"
@@ -722,7 +724,9 @@ export const ReadingPassageReaderModal: React.FC<ReadingPassageReaderModalProps>
                 >
                   <ArrowLeftRight className="w-3 h-3" />
                   <span>
-                    {defDirection === "def_to_term" ? "Ask Definition Instead" : "Ask Term Name Instead"}
+                    {defDirection === "def_to_term"
+                      ? (isAbbreviation ? "Ask Full Form Instead" : "Ask Definition Instead")
+                      : (isAbbreviation ? "Ask Abbreviation Instead" : "Ask Term Name Instead")}
                   </span>
                 </button>
               </div>

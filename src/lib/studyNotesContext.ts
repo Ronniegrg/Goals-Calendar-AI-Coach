@@ -126,6 +126,11 @@ export function formatStudyMaterialForPrompt(
           n.definition || n.content
         }`;
       }
+      if (n.category === "abbreviation") {
+        return `${idx + 1}. [Abbreviation] ${n.term || n.title}: ${
+          n.definition || n.content
+        }`;
+      }
       if (n.category === "table") {
         const headers = Array.isArray(n.tableHeaders) && n.tableHeaders.length > 0 ? n.tableHeaders : [];
         const rows = Array.isArray(n.tableRows) ? n.tableRows : [];
@@ -144,9 +149,13 @@ export function formatStudyMaterialForPrompt(
         return `${idx + 1}. [Reading Passage: ${n.title}] ${(n.content || "").slice(0, 1200)}`;
       }
       if (n.category === "url") {
-        return `${idx + 1}. [Resource: ${n.title}] ${
-          n.urlNotes || n.content || ""
-        }`.slice(0, 450);
+        const urlNotesText = (n.urlNotes || "").trim();
+        const contentText = (n.content || "").trim();
+        const combined =
+          urlNotesText && contentText && urlNotesText !== contentText
+            ? `${urlNotesText} | ${contentText}`
+            : urlNotesText || contentText;
+        return `${idx + 1}. [Resource: ${n.title}] ${combined}`.slice(0, 450);
       }
       return `${idx + 1}. [${n.category}] ${n.title}: ${(n.content || "").slice(
         0,
@@ -371,14 +380,25 @@ export function buildWeakDrillQuestions(
   };
 
   for (const n of hardRatingNotes) {
-    if (n.category !== "definition" && n.category !== "qa" && n.category !== "fill_in_blank") {
+    if (
+      n.category !== "definition" &&
+      n.category !== "abbreviation" &&
+      n.category !== "qa" &&
+      n.category !== "fill_in_blank"
+    ) {
       continue;
     }
     const promptText =
-      n.category === "definition"
+      n.category === "abbreviation"
+        ? `What does the abbreviation "${(n.term || n.title || "").trim()}" stand for?`
+        : n.category === "definition"
         ? `Which definition best matches "${(n.term || n.title || "").trim()}"?`
         : (n.question || n.title || "").trim();
-    const correctAns = (n.category === "definition" ? n.definition || n.content : n.answer || n.content || "").trim();
+    const correctAns = (
+      n.category === "definition" || n.category === "abbreviation"
+        ? n.definition || n.content
+        : n.answer || n.content || ""
+    ).trim();
     if (!promptText || !correctAns || correctAns.length > 200) continue;
 
     const distractors = pickDistractors(correctAns);

@@ -62,6 +62,7 @@ const VALID_NOTE_CATEGORIES = new Set([
   "multiple_select",
   "true_false",
   "definition",
+  "abbreviation",
   "reading_passage",
   "url"
 ]);

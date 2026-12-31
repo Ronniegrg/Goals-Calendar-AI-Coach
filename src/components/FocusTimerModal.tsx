@@ -695,6 +695,8 @@ interface FocusTimerModalProps {
     note: string,
     eventId?: string
   ) => void;
+  popoutMode?: "notes" | "queue" | "focus" | null;
+  popoutGoalId?: string | null;
 }
 
 function resolveAndBalanceSubSteps(
@@ -805,11 +807,16 @@ export default function FocusTimerModal({
   onCompleteSession,
   onExtendEventDuration,
   onUpdateGoalKnowledgeHub,
-  onSaveStepCarryoverNote
+  onSaveStepCarryoverNote,
+  popoutMode = null,
+  popoutGoalId = null
 }: FocusTimerModalProps) {
+  const isPanelOnlyPopout = popoutMode === "notes" || popoutMode === "queue";
   // Live Study Notes & Scratchpad State
-  const [showLiveNotes, setShowLiveNotes] = useState(false);
+  const [showLiveNotes, setShowLiveNotes] = useState(popoutMode === "notes");
+  const focusPopout = useDocumentPopout();
   const notesPopout = useDocumentPopout();
+  const queuePopout = useDocumentPopout();
   useEffect(() => {
     if (!showLiveNotes && notesPopout.isPoppedOut) {
       notesPopout.closePopout();
@@ -870,7 +877,12 @@ export default function FocusTimerModal({
   const [knowledgeHubInitialTab, setKnowledgeHubInitialTab] = useState<"notes" | "tester" | "flashcards" | "overview">("notes");
   const [knowledgeHubInitialNoteId, setKnowledgeHubInitialNoteId] = useState<string | null>(null);
   const [knowledgeHubInitialTestId, setKnowledgeHubInitialTestId] = useState<string | null>(null);
-  const [showAnkiQueue, setShowAnkiQueue] = useState(false);
+  const [showAnkiQueue, setShowAnkiQueue] = useState(popoutMode === "queue");
+  useEffect(() => {
+    if (!showAnkiQueue && queuePopout.isPoppedOut) {
+      queuePopout.closePopout();
+    }
+  }, [showAnkiQueue, queuePopout.isPoppedOut, queuePopout.closePopout]);
   const ankiQueueCardRef = useRef<HTMLDivElement>(null);
   const [activeReaderNoteId, setActiveReaderNoteId] = useState<string | null>(null);
   const [isGeneratingPassageTest, setIsGeneratingPassageTest] = useState(false);
@@ -920,6 +932,58 @@ export default function FocusTimerModal({
     } catch {}
     return null;
   });
+
+  // Keep timer state synced live across browser tabs / monitor windows
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY) return;
+      if (!e.newValue) {
+        if (!popoutMode) setTimerState(null);
+        return;
+      }
+      try {
+        const parsed: ActiveTimerData = JSON.parse(e.newValue);
+        setTimerState(parsed);
+      } catch {}
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [popoutMode]);
+
+  // Ensure ?popout=focus never renders a blank screen if localStorage has no active session
+  useEffect(() => {
+    if (popoutMode !== "focus") return;
+    if (timerState && timerState.isOpen && !timerState.isMinimized) return;
+    if (timerState && (!timerState.isOpen || timerState.isMinimized)) {
+      setTimerState({ ...timerState, isOpen: true, isMinimized: false });
+      return;
+    }
+    const targetGoal = (popoutGoalId ? goals?.find(g => g.id === popoutGoalId) : undefined) || goals?.[0];
+    if (!targetGoal) return;
+    const mins = Math.max(5, Number(targetGoal.durationMinutes) || 60);
+    setTimerState({
+      isOpen: true,
+      isMinimized: false,
+      title: targetGoal.name,
+      category: targetGoal.category || "Focus",
+      color: targetGoal.color || "#6366f1",
+      goalId: targetGoal.id,
+      totalSec: mins * 60,
+      timeRemaining: mins * 60,
+      isRunning: false,
+      isCompleted: false,
+      targetEndTime: null,
+      sessionTakeawayNote: "",
+      subSteps: resolveAndBalanceSubSteps(undefined, targetGoal.id, targetGoal.name, mins, goals)
+    });
+  }, [popoutMode, popoutGoalId, goals, timerState]);
+
+  // Close OS floating window if main timer is closed or minimized
+  useEffect(() => {
+    if (focusPopout.isPoppedOut && (!timerState || !timerState.isOpen || timerState.isMinimized)) {
+      focusPopout.closePopout();
+    }
+  }, [focusPopout.isPoppedOut, focusPopout.closePopout, timerState?.isOpen, timerState?.isMinimized]);
 
   const timerWindow = useFloatingWindow({
     id: "focus-timer",
@@ -1162,14 +1226,21 @@ export default function FocusTimerModal({
   }, [phaseSoundEnabled]);
 
   const activeGoal = useMemo(() => {
-    if (!goals || goals.length === 0 || !timerState) return null;
+    if (!goals || goals.length === 0) return null;
+    if (popoutMode && popoutGoalId) {
+      const byPopoutId = goals.find(g => g.id === popoutGoalId);
+      if (byPopoutId) return byPopoutId;
+    }
+    if (!timerState) {
+      return isPanelOnlyPopout ? goals[0] || null : null;
+    }
     if (timerState.goalId) {
       const byId = goals.find(g => g.id === timerState.goalId);
       if (byId) return byId;
     }
     const normTitle = timerState.title.trim().toLowerCase();
     return goals.find(g => g.name.trim().toLowerCase() === normTitle) || null;
-  }, [goals, timerState?.goalId, timerState?.title]);
+  }, [goals, timerState?.goalId, timerState?.title, popoutMode, popoutGoalId, isPanelOnlyPopout]);
 
   // Keep open/paused timer subSteps synchronized with latest activeGoal step carryover notes
   useEffect(() => {
@@ -1898,7 +1969,7 @@ export default function FocusTimerModal({
         category === "true_false"
       ) {
         liveNoteQuestionRef.current?.focus();
-      } else if (category === "definition") {
+      } else if (category === "definition" || category === "abbreviation") {
         liveNoteTermRef.current?.focus();
       } else {
         liveNoteTitleRef.current?.focus();
@@ -2023,7 +2094,7 @@ export default function FocusTimerModal({
     if (liveNoteCategory === "qa") {
       setLiveNoteQuestion(prev => (prev.trim() ? prev : q));
       setLiveNoteAnswer(prev => (prev.trim() ? `${prev.trim()}\n\n${a}` : a));
-    } else if (liveNoteCategory === "definition") {
+    } else if (liveNoteCategory === "definition" || liveNoteCategory === "abbreviation") {
       setLiveNoteTerm(prev => (prev.trim() ? prev : q));
       setLiveNoteDefinition(prev => (prev.trim() ? `${prev.trim()}\n\n${a}` : a));
     } else {
@@ -2106,6 +2177,8 @@ export default function FocusTimerModal({
     const isMultipleSelect = liveNoteCategory === "multiple_select";
     const isTrueFalse = liveNoteCategory === "true_false";
     const isDefinition = liveNoteCategory === "definition";
+    const isAbbreviation = liveNoteCategory === "abbreviation";
+    const isTermDef = isDefinition || isAbbreviation;
     const isTable = liveNoteCategory === "table";
     const isReadingPassage = liveNoteCategory === "reading_passage";
     const isReadingUrl = liveNoteCategory === "reading_url";
@@ -2263,7 +2336,7 @@ export default function FocusTimerModal({
       if ((!liveNoteQuestion.trim() || cleanedOptions.length < 2 || correctIndices.length < 1) && !hasScreenshots) return;
     } else if (isTrueFalse) {
       if (!liveNoteQuestion.trim() && !hasScreenshots) return;
-    } else if (isDefinition) {
+    } else if (isTermDef) {
       if ((!liveNoteTerm.trim() || !liveNoteDefinition.trim()) && !hasScreenshots) return;
     } else if (isTable) {
       const checkTable = normalizeTableDraft(liveNoteTableHeaders, liveNoteTableRows);
@@ -2343,8 +2416,8 @@ export default function FocusTimerModal({
       ? (liveNoteTrueFalseAnswer === "true" ? "True" : "False")
       : (liveNoteAnswer.trim() || (isQA && hasScreenshots ? "See attached screenshot" : ""));
     const trimmedExplanation = liveNoteExplanation.trim();
-    const trimmedTerm = liveNoteTerm.trim() || (isDefinition && hasScreenshots ? "Screenshot Term" : "");
-    const trimmedDefinition = liveNoteDefinition.trim() || (isDefinition && hasScreenshots ? "See attached screenshot" : "");
+    const trimmedTerm = liveNoteTerm.trim() || (isTermDef && hasScreenshots ? (isAbbreviation ? "Screenshot Abbreviation" : "Screenshot Term") : "");
+    const trimmedDefinition = liveNoteDefinition.trim() || (isTermDef && hasScreenshots ? "See attached screenshot" : "");
     const trimmedUrl = liveNoteUrl.trim();
     const trimmedUrlContext = liveNoteUrlContext.trim();
 
@@ -2384,7 +2457,7 @@ export default function FocusTimerModal({
       ? `Prompt: ${trimmedQuestion}\n\nAnswer: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
       : isQA
       ? `Q: ${trimmedQuestion}\n\nA: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-      : isDefinition
+      : isTermDef
       ? `${trimmedTerm}: ${trimmedDefinition}`
       : isUrl
       ? (trimmedUrlContext ? `${trimmedUrl}\n\n${trimmedUrlContext}` : trimmedUrl)
@@ -2396,7 +2469,7 @@ export default function FocusTimerModal({
       id: savedNoteId,
       title: isQA || isFillInBlank || isMultipleChoice || isMultipleSelect || isTrueFalse
         ? trimmedQuestion
-        : isDefinition
+        : isTermDef
         ? trimmedTerm
         : isTable
         ? (liveNoteTitle.trim() || `${activeGoal.name} Table (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`)
@@ -2430,8 +2503,8 @@ export default function FocusTimerModal({
       correctOptionIndices: isMultipleSelect
         ? (resolvedMulti && resolvedMulti.correctIndices.length > 0 ? resolvedMulti.correctIndices : undefined)
         : undefined,
-      term: isDefinition ? trimmedTerm : undefined,
-      definition: isDefinition ? trimmedDefinition : undefined,
+      term: isTermDef ? trimmedTerm : undefined,
+      definition: isTermDef ? trimmedDefinition : undefined,
       url: isUrl ? trimmedUrl : undefined,
       urlNotes: isUrl && trimmedUrlContext ? trimmedUrlContext : undefined,
       linkSubtype: isReadingUrl ? "website_reading" : isUrl ? "video_resource" : undefined,
@@ -2557,6 +2630,8 @@ export default function FocusTimerModal({
         ? "Fill-in-the-Blank note saved to Goal Study Hub!"
         : isQA
         ? "Q&A note saved to Goal Study Hub!"
+        : isAbbreviation
+        ? "Abbreviation saved to Goal Study Hub!"
         : isDefinition
         ? "Definition saved to Goal Study Hub!"
         : isTable
@@ -2600,7 +2675,7 @@ export default function FocusTimerModal({
     requestAnimationFrame(() => {
       if (isQA || isFillInBlank || isMultipleChoice || isMultipleSelect || isTrueFalse) {
         liveNoteQuestionRef.current?.focus();
-      } else if (isDefinition) {
+      } else if (isTermDef) {
         liveNoteTermRef.current?.focus();
       } else {
         liveNoteTitleRef.current?.focus();
@@ -2686,7 +2761,7 @@ export default function FocusTimerModal({
         })()
       : liveNoteCategory === "true_false"
       ? !liveNoteQuestion.trim() && liveNoteScreenshots.length === 0
-      : liveNoteCategory === "definition"
+      : liveNoteCategory === "definition" || liveNoteCategory === "abbreviation"
       ? (!liveNoteTerm.trim() || !liveNoteDefinition.trim()) && liveNoteScreenshots.length === 0
       : liveNoteCategory === "table"
       ? !normalizeTableDraft(liveNoteTableHeaders, liveNoteTableRows).hasContent && liveNoteScreenshots.length === 0
@@ -2696,25 +2771,95 @@ export default function FocusTimerModal({
       ? !liveUploadVideoFile && !liveUploadTranscriptFile && !liveUploadTranscriptText.trim() && liveNoteScreenshots.length === 0
       : !liveNoteContent.trim() && liveNoteScreenshots.length === 0);
 
+  const hasLiveNoteDraftContent = Boolean(
+    liveNoteTitle.trim() ||
+    liveNoteContent.trim() ||
+    liveNoteQuestion.trim() ||
+    liveNoteAnswer.trim() ||
+    liveNoteExplanation.trim() ||
+    liveNoteTerm.trim() ||
+    liveNoteDefinition.trim() ||
+    liveNoteUrl.trim() ||
+    liveNoteUrlContext.trim() ||
+    liveUploadVideoFile ||
+    liveUploadTranscriptFile ||
+    liveUploadTranscriptText.trim() ||
+    liveNoteScreenshots.length > 0 ||
+    liveNoteMcqOptions.some((opt) => opt.trim().length > 0) ||
+    liveNoteTableRows.some((row) => row.some((cell) => cell.trim().length > 0))
+  );
+
+  const handleClearLiveNoteFields = () => {
+    setLiveNoteContent("");
+    latestLiveRichHtmlRef.current = undefined;
+    setLiveNoteRichHtml(undefined);
+    setLiveNoteQuestion("");
+    setLiveNoteAnswer("");
+    setLiveNoteExplanation("");
+    setLiveNoteMcqOptions(["", "", "", ""]);
+    setLiveNoteMcqCorrectIndex(0);
+    setLiveNoteMultiSelectIndices([0]);
+    setLiveNoteTrueFalseAnswer("true");
+    setLiveNoteTerm("");
+    setLiveNoteDefinition("");
+    setLiveNoteTableHeaders(createEmptyTableHeaders(3));
+    setLiveNoteTableRows(createEmptyTableRows(3, 3));
+    setLiveNoteUrl("");
+    setLiveNoteUrlContext("");
+    setLiveNoteRequiresLogin(false);
+    setLiveNoteTitle("");
+    setLiveNoteScreenshots([]);
+    setLiveUploadVideoFile(null);
+    setLiveUploadTranscriptFile(null);
+    setLiveUploadTranscriptText("");
+    setLiveUploadInputKey((k) => k + 1);
+    setShowLiveAttachments(false);
+    setAllowDuplicateLiveNoteSave(false);
+    setBlockedDuplicateLiveSave(false);
+    setScreenshotFallbackNotice(null);
+    setNoteSavedFeedback("Fields cleared.");
+    setTimeout(() => setNoteSavedFeedback(null), 2000);
+    requestAnimationFrame(() => {
+      if (
+        liveNoteCategory === "qa" ||
+        liveNoteCategory === "fill_in_blank" ||
+        liveNoteCategory === "multiple_choice" ||
+        liveNoteCategory === "multiple_select" ||
+        liveNoteCategory === "true_false"
+      ) {
+        liveNoteQuestionRef.current?.focus();
+      } else if (liveNoteCategory === "definition" || liveNoteCategory === "abbreviation") {
+        liveNoteTermRef.current?.focus();
+      } else if (liveNoteCategory === "url" || liveNoteCategory === "reading_url") {
+        liveNoteUrlRef.current?.focus();
+      } else {
+        liveNoteTitleRef.current?.focus();
+      }
+    });
+  };
+
   const liveNoteSaveShortcutRef = useRef<{
     canTrigger: boolean;
     disabled: boolean;
     save: () => Promise<void>;
     canInsertBlank: boolean;
     insertBlank: () => void;
+    clear: () => void;
   }>({
     canTrigger: false,
     disabled: true,
     save: handleSaveLiveStudyNote,
     canInsertBlank: false,
-    insertBlank: insertBlankIntoLivePrompt
+    insertBlank: insertBlankIntoLivePrompt,
+    clear: handleClearLiveNoteFields
   });
   liveNoteSaveShortcutRef.current = {
     canTrigger: Boolean(showLiveNotes && !showKnowledgeHubModal),
     disabled: isLiveNoteSaveDisabled,
     save: handleSaveLiveStudyNote,
     canInsertBlank: Boolean(showLiveNotes && !showKnowledgeHubModal && liveNoteCategory === "fill_in_blank"),
-    insertBlank: insertBlankIntoLivePrompt
+    insertBlank: insertBlankIntoLivePrompt,
+    clear: handleClearLiveNoteFields
   };
 
   // Request browser desktop notification permission on mount
@@ -3680,6 +3825,50 @@ export default function FocusTimerModal({
         }
       }
 
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        (e.code === "KeyC" || e.key.toLowerCase() === "c")
+      ) {
+        if (liveNoteSaveShortcutRef.current.canTrigger) {
+          e.preventDefault();
+          liveNoteSaveShortcutRef.current.clear();
+          return;
+        }
+      }
+
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        (e.code === "KeyX" || e.key.toLowerCase() === "x")
+      ) {
+        if (liveNoteSaveShortcutRef.current.canTrigger) {
+          const active = document.activeElement;
+          if (
+            active instanceof HTMLInputElement ||
+            active instanceof HTMLTextAreaElement
+          ) {
+            if (!active.disabled && !active.readOnly && active.type !== "checkbox" && active.type !== "radio" && active.type !== "file") {
+              e.preventDefault();
+              const proto =
+                active instanceof HTMLInputElement
+                  ? window.HTMLInputElement.prototype
+                  : window.HTMLTextAreaElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+              if (setter) setter.call(active, "");
+              else active.value = "";
+              active.dispatchEvent(new Event("input", { bubbles: true }));
+              active.focus();
+              return;
+            }
+          }
+        }
+      }
+
       const activeTag = (document.activeElement?.tagName || "").toLowerCase();
       if (activeTag === "input" || activeTag === "textarea" || activeTag === "select") return;
 
@@ -4472,8 +4661,17 @@ export default function FocusTimerModal({
     setShowCustomBreakdownBuilder(false);
   };
 
-  // If timerState is null, do not render modal or mini-bar
-  if (!timerState) return null;
+  // Helper to build a panel-only pop-out URL (no calendar, no header, no website chrome)
+  const buildPanelPopoutUrl = (mode: "notes" | "queue" | "focus") => {
+    if (typeof window === "undefined") return "/";
+    const params = new URLSearchParams({ popout: mode });
+    const gid = activeGoal?.id || timerState?.goalId || popoutGoalId || "";
+    if (gid) params.set("goalId", gid);
+    return `${window.location.origin}${window.location.pathname}?${params.toString()}`;
+  };
+
+  // If timerState is null (and not rendering a standalone panel-only pop-out), do not render
+  if (!timerState && !isPanelOnlyPopout) return null;
 
   const stepDonePromptOverlay = stepDonePrompt ? (
     <div
@@ -4701,24 +4899,46 @@ export default function FocusTimerModal({
     );
   }
 
-  if (!timerState.isOpen) return stepDonePromptOverlay;
+  if (!isPanelOnlyPopout && popoutMode !== "focus" && timerState && !timerState.isOpen) return stepDonePromptOverlay;
 
   // Calculate circular SVG progress percentage
-  const progressPercent = timerState.totalSec > 0 ? ((timerState.totalSec - timerState.timeRemaining) / timerState.totalSec) * 100 : 0;
+  const progressPercent = timerState && timerState.totalSec > 0 ? ((timerState.totalSec - timerState.timeRemaining) / timerState.totalSec) * 100 : 0;
+  const isFullWindowFocus = Boolean(popoutMode) || focusPopout.isPoppedOut;
+  const handleToggleFocusPopout = () => {
+    if (focusPopout.isPoppedOut) {
+      focusPopout.closePopout();
+      return;
+    }
+    void focusPopout.openPopout({
+      width: 680,
+      height: 860,
+      padding: 0,
+      title: timerState?.title ? `${timerState.title} · Focus Timer` : "Focus Timer"
+    });
+  };
 
-  return (
+  const focusTimerModalNode = (
     <>
       <div
         id="focus_timer_modal_card"
-        style={timerWindow.style}
-        onPointerDownCapture={timerWindow.bringToFront}
-        className="fixed flex flex-col bg-white dark:bg-[#0f111a] border border-slate-200 dark:border-white/15 text-slate-900 dark:text-white rounded-3xl shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-slate-900/5 dark:ring-white/10 overflow-hidden"
+        style={isFullWindowFocus ? undefined : timerWindow.style}
+        onPointerDownCapture={isFullWindowFocus ? undefined : timerWindow.bringToFront}
+        className={
+          isFullWindowFocus
+            ? "fixed inset-0 w-screen h-screen flex flex-col bg-slate-50 dark:bg-[#0b0e18] text-slate-900 dark:text-white overflow-hidden"
+            : "fixed flex flex-col bg-white dark:bg-[#0f111a] border border-slate-200 dark:border-white/15 text-slate-900 dark:text-white rounded-3xl shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-slate-900/5 dark:ring-white/10 overflow-hidden"
+        }
       >
         {/* Glow accent matching color */}
+        {!isPanelOnlyPopout && timerState && (
         <div 
           className="absolute -top-24 -left-24 w-64 h-64 rounded-full blur-3xl opacity-15 pointer-events-none"
           style={{ backgroundColor: timerState.color }}
         />
+        )}
+
+        {!isPanelOnlyPopout && timerState && (
+        <>
 
         {/* Fixed Draggable Window Header */}
         <div
@@ -4768,6 +4988,35 @@ export default function FocusTimerModal({
                   <BookOpen className="w-4 h-4" />
                 </button>
               )}
+
+              {/* Pop Out this entire Focus Timer popup to move across monitors */}
+              <button
+                type="button"
+                id="focus_timer_popout_btn"
+                onClick={handleToggleFocusPopout}
+                className={`h-8 px-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  focusPopout.isPoppedOut
+                    ? "bg-violet-600/15 border-violet-500/40 text-violet-700 dark:text-violet-200 hover:bg-violet-600/25"
+                    : "bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200"
+                }`}
+                title={
+                  focusPopout.isPoppedOut
+                    ? "Dock this Focus Timer back inside the main app"
+                    : "Pop out this Focus Timer window to move it to another monitor"
+                }
+              >
+                {focusPopout.isPoppedOut ? (
+                  <>
+                    <Minimize2 className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" />
+                    <span>Dock Back</span>
+                  </>
+                ) : (
+                  <>
+                    <PictureInPicture2 className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" />
+                    <span>Pop Out</span>
+                  </>
+                )}
+              </button>
 
               {/* Audio Settings Toggle Button */}
               <button
@@ -4849,9 +5098,39 @@ export default function FocusTimerModal({
             </span>
           </div>
         </div>
+        </>
+        )}
 
         {/* Scrollable Window Body */}
-        <div className="relative z-10 flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 pt-4 pb-6">
+        <div className={`relative z-10 flex-1 min-h-0 overflow-y-auto ${isPanelOnlyPopout ? "p-3 sm:p-5" : "px-5 sm:px-6 pt-4 pb-6"}`}>
+
+        {focusPopout.popoutError && !isPanelOnlyPopout && (
+          <div className="mb-3 px-3.5 py-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-800 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2 animate-fadeIn">
+            <span className="flex-1 min-w-[200px] leading-relaxed">{focusPopout.popoutError}</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <a
+                href={buildPanelPopoutUrl("focus")}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>Open Timer Window</span>
+              </a>
+              <button
+                type="button"
+                onClick={focusPopout.clearPopoutError}
+                className="p-1 text-amber-700/70 hover:text-amber-900 dark:text-amber-300/70 dark:hover:text-amber-100 cursor-pointer"
+                title="Dismiss notice"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!isPanelOnlyPopout && timerState && (
+        <>
 
         {/* Phase Transition Alert Banner */}
         {phaseTransitionNotice && (
@@ -5232,20 +5511,36 @@ export default function FocusTimerModal({
           </div>
         )}
 
+        </>
+        )}
+
         {/* Study & Review Assignment Links + Anki Flashcards Queue (Unified Single Panel) */}
-        {(loginStudyLinks.length > 0 ||
-          dueFlashcardsCount > 0 ||
-          Boolean(activeStepInfo && !isKnowledgeTesterStep(activeStepInfo) && isReviewStep(activeStepInfo))) && (() => {
+        {((!isPanelOnlyPopout &&
+          (loginStudyLinks.length > 0 ||
+            dueFlashcardsCount > 0 ||
+            Boolean(activeStepInfo && !isKnowledgeTesterStep(activeStepInfo) && isReviewStep(activeStepInfo)))) ||
+          popoutMode === "queue") && (() => {
           const pendingLinksCount = loginStudyLinks.filter(l => isReadingLinkDue(l)).length;
           const totalDueCount = pendingLinksCount + dueFlashcardsCount;
           const reviewPhaseStep = subStepsWithOffsets.find(s => isReviewStep(s));
           const isCurrentlyOnReviewPhase = Boolean(
             activeStepInfo && !isKnowledgeTesterStep(activeStepInfo) && isReviewStep(activeStepInfo)
           );
-          return (
+          const handleToggleQueuePopout = () => {
+            if (queuePopout.isPoppedOut) {
+              queuePopout.closePopout();
+            } else {
+              void queuePopout.openPopout({
+                width: 600,
+                height: 680,
+                title: activeGoal ? `Anki Queue · ${activeGoal.name}` : "Anki Study & Reading Queue"
+              });
+            }
+          };
+          const ankiQueuePanelNode = (
             <div
               ref={ankiQueueCardRef}
-              className={`mb-3 rounded-2xl bg-white dark:bg-[#131726] border shadow-xs dark:shadow-none overflow-hidden transition-colors ${
+              className={`${queuePopout.isPoppedOut || popoutMode === "queue" ? "mb-0 max-w-3xl mx-auto" : "mb-3"} rounded-2xl bg-white dark:bg-[#131726] border shadow-xs dark:shadow-none overflow-hidden transition-colors ${
                 isCurrentlyOnReviewPhase
                   ? "border-cyan-300 dark:border-cyan-500/45"
                   : "border-slate-200 dark:border-white/10"
@@ -5315,7 +5610,7 @@ export default function FocusTimerModal({
                       Review phase
                     </button>
                   )}
-                  {activeGoal && (
+                  {activeGoal && !queuePopout.isPoppedOut && (
                     <button
                       type="button"
                       onClick={() => {
@@ -5327,6 +5622,7 @@ export default function FocusTimerModal({
                       Open Hub
                     </button>
                   )}
+                  {popoutMode !== "queue" && (
                   <button
                     type="button"
                     onClick={() => setShowAnkiQueue(prev => !prev)}
@@ -5339,10 +5635,36 @@ export default function FocusTimerModal({
                       <ChevronDown className="w-4 h-4" />
                     )}
                   </button>
+                  )}
                 </div>
               </div>
 
-              {showAnkiQueue && (
+              {queuePopout.popoutError && (
+                <div className="mx-3.5 mb-2.5 px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-800 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2 animate-fadeIn">
+                  <span className="flex-1 min-w-[200px] leading-relaxed">{queuePopout.popoutError}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <a
+                      href={buildPanelPopoutUrl("queue")}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Open Queue Only</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={queuePopout.clearPopoutError}
+                      className="p-1 text-amber-700/70 hover:text-amber-900 dark:text-amber-300/70 dark:hover:text-amber-100 cursor-pointer"
+                      title="Dismiss notice"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(showAnkiQueue || popoutMode === "queue") && (
                 <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-100 dark:border-white/10 animate-fade-in">
                   <FocusAnkiReviewPanel
                     loginStudyLinks={loginStudyLinks}
@@ -5384,14 +5706,42 @@ export default function FocusTimerModal({
               )}
             </div>
           );
+
+          if (queuePopout.isPoppedOut && queuePopout.pipWindow) {
+            return (
+              <>
+                <div className="mb-3 px-4 py-3 bg-cyan-500/10 border border-cyan-500/30 rounded-2xl flex flex-wrap items-center justify-between gap-3 animate-fadeIn">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <PictureInPicture2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                        Anki Study &amp; Reading Queue popped out
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                        Drag it onto any monitor — reviews sync live with this session.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={queuePopout.closePopout}
+                    className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  >
+                    <Minimize2 className="w-3.5 h-3.5" />
+                    <span>Dock Back</span>
+                  </button>
+                </div>
+                {createPortal(ankiQueuePanelNode, queuePopout.pipWindow.document.body)}
+              </>
+            );
+          }
+
+          return ankiQueuePanelNode;
         })()}
 
         {/* IN-SESSION STUDY NOTES & SCRATCHPAD PANEL */}
-        {showLiveNotes && (() => {
-          const standaloneAppUrl = (() => {
-            if (typeof window === "undefined") return "/";
-            return `${window.location.origin}${window.location.pathname}`;
-          })();
+        {(showLiveNotes && (!isPanelOnlyPopout || popoutMode === "notes")) && (() => {
+          const standaloneNotesUrl = buildPanelPopoutUrl("notes");
           const handleToggleNotesPopout = () => {
             if (notesPopout.isPoppedOut) {
               notesPopout.closePopout();
@@ -5453,33 +5803,6 @@ export default function FocusTimerModal({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  id="study_notes_popout_btn"
-                  onClick={handleToggleNotesPopout}
-                  className={`px-2.5 py-1 border rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                    notesPopout.isPoppedOut
-                      ? "bg-violet-600/15 border-violet-500/40 text-violet-700 dark:text-violet-200 hover:bg-violet-600/25"
-                      : "bg-white dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200"
-                  }`}
-                  title={
-                    notesPopout.isPoppedOut
-                      ? "Dock Study Notes back into this timer window"
-                      : "Pop out Study Notes into a floating window you can drag to another monitor"
-                  }
-                >
-                  {notesPopout.isPoppedOut ? (
-                    <>
-                      <Minimize2 className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" />
-                      <span>Dock Back</span>
-                    </>
-                  ) : (
-                    <>
-                      <PictureInPicture2 className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" />
-                      <span>Pop Out</span>
-                    </>
-                  )}
-                </button>
                 {activeGoal && !notesPopout.isPoppedOut && (
                   <button
                     type="button"
@@ -5514,13 +5837,13 @@ export default function FocusTimerModal({
                 <span className="flex-1 min-w-[200px] leading-relaxed">{notesPopout.popoutError}</span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <a
-                    href={standaloneAppUrl}
+                    href={standaloneNotesUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
                   >
                     <ExternalLink className="w-3 h-3" />
-                    <span>Open in New Tab</span>
+                    <span>Open Notes Only</span>
                   </a>
                   <button
                     type="button"
@@ -5550,6 +5873,7 @@ export default function FocusTimerModal({
                       { id: "concept", label: "Note" },
                       { id: "qa", label: "Q&A" },
                       { id: "definition", label: "Definition" },
+                      { id: "abbreviation", label: "Abbrev." },
                       { id: "multiple_choice", label: "Quiz Q" },
                       { id: "video_upload", label: "Import" }
                     ] as const
@@ -5647,6 +5971,7 @@ export default function FocusTimerModal({
                     <option value="multiple_select">Multiple Select (Check All)</option>
                     <option value="true_false">True / False Question</option>
                     <option value="definition">Definition</option>
+                    <option value="abbreviation">Abbreviation / Acronym</option>
                     <option value="reading_passage">Reading Passage (Book / Article Text &amp; Images)</option>
                     <option value="url">Video / Resource URL</option>
                     <option value="reading_url">Website Reading Link (Regular URL)</option>
@@ -5718,7 +6043,7 @@ export default function FocusTimerModal({
                 );
               })()}
 
-              {liveNoteCategory !== "qa" && liveNoteCategory !== "fill_in_blank" && liveNoteCategory !== "multiple_choice" && liveNoteCategory !== "multiple_select" && liveNoteCategory !== "true_false" && liveNoteCategory !== "definition" && (
+              {liveNoteCategory !== "qa" && liveNoteCategory !== "fill_in_blank" && liveNoteCategory !== "multiple_choice" && liveNoteCategory !== "multiple_select" && liveNoteCategory !== "true_false" && liveNoteCategory !== "definition" && liveNoteCategory !== "abbreviation" && (
                 <input
                   ref={liveNoteTitleRef}
                   type="text"
@@ -5763,38 +6088,18 @@ export default function FocusTimerModal({
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     <span>Answer</span>
                   </label>
-                  <textarea
-                    rows={2}
+                  <StudyNoteTextEditor
+                    rows={3}
                     placeholder="Type the answer..."
                     value={liveNoteAnswer}
-                    onPaste={(e) => {
-                      const extracted = extractRichPasteFromClipboard(e);
-                      if (!extracted?.segment) return;
-                      const el = e.currentTarget;
-                      const selStart = el.selectionStart ?? liveNoteAnswer.length;
-                      const selEnd = el.selectionEnd ?? liveNoteAnswer.length;
-                      const nextPlain =
-                        liveNoteAnswer.slice(0, selStart) +
-                        extracted.plainText +
-                        liveNoteAnswer.slice(selEnd);
-                      const merged = mergeRichSegmentsHtml(
-                        latestLiveRichHtmlRef.current,
-                        extracted.segment,
-                        nextPlain
-                      );
-                      latestLiveRichHtmlRef.current = merged;
-                      setLiveNoteRichHtml(merged);
+                    onChange={setLiveNoteAnswer}
+                    richHtml={liveNoteRichHtml}
+                    onRichHtmlChange={(next) => {
+                      latestLiveRichHtmlRef.current = next;
+                      setLiveNoteRichHtml(next);
                     }}
-                    onChange={(e) => {
-                      const nextVal = e.target.value;
-                      if (latestLiveRichHtmlRef.current) {
-                        const pruned = pruneRichSegmentsHtml(latestLiveRichHtmlRef.current, nextVal);
-                        latestLiveRichHtmlRef.current = pruned;
-                        setLiveNoteRichHtml(pruned);
-                      }
-                      setLiveNoteAnswer(nextVal);
-                    }}
-                    className="w-full text-xs p-2.5 bg-white dark:bg-[#0b0e18] border border-emerald-300 dark:border-emerald-700/40 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500 custom-scrollbar"
+                    compact
+                    darkSurface
                   />
                 </div>
                 <div className="space-y-1">
@@ -5802,12 +6107,13 @@ export default function FocusTimerModal({
                     <FileText className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" />
                     <span>Answer Explanation (Optional)</span>
                   </label>
-                  <textarea
+                  <StudyNoteTextEditor
                     rows={2}
                     placeholder="Optional: explain why this is the answer..."
                     value={liveNoteExplanation}
-                    onChange={(e) => setLiveNoteExplanation(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-white dark:bg-[#0b0e18] border border-slate-200 dark:border-white/12 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500 custom-scrollbar"
+                    onChange={setLiveNoteExplanation}
+                    compact
+                    darkSurface
                   />
                 </div>
               </div>
@@ -5863,12 +6169,13 @@ export default function FocusTimerModal({
                     <FileText className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" />
                     <span>Answer Explanation (Optional)</span>
                   </label>
-                  <textarea
+                  <StudyNoteTextEditor
                     rows={2}
                     placeholder="Optional: explain why this word/concept fits..."
                     value={liveNoteExplanation}
-                    onChange={(e) => setLiveNoteExplanation(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-white dark:bg-[#0b0e18] border border-slate-200 dark:border-white/12 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500 custom-scrollbar"
+                    onChange={setLiveNoteExplanation}
+                    compact
+                    darkSurface
                   />
                 </div>
               </div>
@@ -5972,12 +6279,13 @@ export default function FocusTimerModal({
                     <FileText className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" />
                     <span>Answer Explanation (Optional)</span>
                   </label>
-                  <textarea
+                  <StudyNoteTextEditor
                     rows={2}
                     placeholder="Optional: explain why this choice is correct..."
                     value={liveNoteExplanation}
-                    onChange={(e) => setLiveNoteExplanation(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-white dark:bg-[#0b0e18] border border-slate-200 dark:border-white/12 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500 custom-scrollbar"
+                    onChange={setLiveNoteExplanation}
+                    compact
+                    darkSurface
                   />
                 </div>
               </div>
@@ -6098,12 +6406,13 @@ export default function FocusTimerModal({
                     <FileText className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" />
                     <span>Answer Explanation (Optional)</span>
                   </label>
-                  <textarea
+                  <StudyNoteTextEditor
                     rows={2}
                     placeholder="Optional: explain why these choices are correct..."
                     value={liveNoteExplanation}
-                    onChange={(e) => setLiveNoteExplanation(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-white dark:bg-[#0b0e18] border border-slate-200 dark:border-white/12 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500 custom-scrollbar"
+                    onChange={setLiveNoteExplanation}
+                    compact
+                    darkSurface
                   />
                 </div>
               </div>
@@ -6162,68 +6471,91 @@ export default function FocusTimerModal({
                     <FileText className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" />
                     <span>Answer Explanation (Optional)</span>
                   </label>
-                  <textarea
+                  <StudyNoteTextEditor
                     rows={2}
                     placeholder="Optional: explain why this statement is True or False..."
                     value={liveNoteExplanation}
-                    onChange={(e) => setLiveNoteExplanation(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-white dark:bg-[#0b0e18] border border-slate-200 dark:border-white/12 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500 custom-scrollbar"
+                    onChange={setLiveNoteExplanation}
+                    compact
+                    darkSurface
                   />
                 </div>
               </div>
-            ) : liveNoteCategory === "definition" ? (
+            ) : liveNoteCategory === "definition" || liveNoteCategory === "abbreviation" ? (
               <div className="space-y-2.5">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-sky-600 dark:text-sky-300 flex items-center gap-1.5">
+                  <label className={`text-xs font-medium flex items-center gap-1.5 ${
+                    liveNoteCategory === "abbreviation"
+                      ? "text-fuchsia-600 dark:text-fuchsia-300"
+                      : "text-sky-600 dark:text-sky-300"
+                  }`}>
                     <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                    <span>Term / Concept</span>
+                    <span>{liveNoteCategory === "abbreviation" ? "Abbreviation / Acronym" : "Term / Concept"}</span>
                   </label>
-                  <input
-                    ref={liveNoteTermRef}
-                    type="text"
-                    placeholder="Type the term or concept..."
-                    value={liveNoteTerm}
-                    onChange={(e) => setLiveNoteTerm(e.target.value)}
-                    className="w-full text-xs px-3 py-2 bg-white dark:bg-[#0b0e18] border border-sky-300 dark:border-sky-700/40 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-sky-500"
-                  />
+                  <div className="relative">
+                    <input
+                      ref={liveNoteTermRef}
+                      type="text"
+                      placeholder={
+                        liveNoteCategory === "abbreviation"
+                          ? "e.g. DNS, TLS, SIEM, SSL..."
+                          : "Type the term or concept..."
+                      }
+                      value={liveNoteTerm}
+                      onChange={(e) => setLiveNoteTerm(e.target.value)}
+                      className={`w-full text-xs px-3 pr-8 py-2 bg-white dark:bg-[#0b0e18] border rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none ${
+                        liveNoteCategory === "abbreviation"
+                          ? "border-fuchsia-300 dark:border-fuchsia-700/40 focus:border-fuchsia-500"
+                          : "border-sky-300 dark:border-sky-700/40 focus:border-sky-500"
+                      }`}
+                    />
+                    {liveNoteTerm && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setLiveNoteTerm("");
+                          liveNoteTermRef.current?.focus();
+                        }}
+                        title={
+                          liveNoteCategory === "abbreviation"
+                            ? "Clear Abbreviation (Alt+X)"
+                            : "Clear Term / Concept (Alt+X)"
+                        }
+                        aria-label={
+                          liveNoteCategory === "abbreviation"
+                            ? "Clear Abbreviation"
+                            : "Clear Term / Concept"
+                        }
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-rose-500 dark:hover:text-rose-300 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-emerald-600 dark:text-emerald-300 flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5 shrink-0" />
-                    <span>Definition</span>
+                    <span>{liveNoteCategory === "abbreviation" ? "Full Form / Meaning" : "Definition"}</span>
                   </label>
-                  <textarea
+                  <StudyNoteTextEditor
                     rows={3}
-                    placeholder="Type the definition or explanation..."
+                    placeholder={
+                      liveNoteCategory === "abbreviation"
+                        ? "e.g. Domain Name System — translates domain names into IP addresses..."
+                        : "Type the definition or explanation..."
+                    }
                     value={liveNoteDefinition}
-                    onPaste={(e) => {
-                      const extracted = extractRichPasteFromClipboard(e);
-                      if (!extracted?.segment) return;
-                      const el = e.currentTarget;
-                      const selStart = el.selectionStart ?? liveNoteDefinition.length;
-                      const selEnd = el.selectionEnd ?? liveNoteDefinition.length;
-                      const nextPlain =
-                        liveNoteDefinition.slice(0, selStart) +
-                        extracted.plainText +
-                        liveNoteDefinition.slice(selEnd);
-                      const merged = mergeRichSegmentsHtml(
-                        latestLiveRichHtmlRef.current,
-                        extracted.segment,
-                        nextPlain
-                      );
-                      latestLiveRichHtmlRef.current = merged;
-                      setLiveNoteRichHtml(merged);
+                    onChange={setLiveNoteDefinition}
+                    richHtml={liveNoteRichHtml}
+                    onRichHtmlChange={(next) => {
+                      latestLiveRichHtmlRef.current = next;
+                      setLiveNoteRichHtml(next);
                     }}
-                    onChange={(e) => {
-                      const nextVal = e.target.value;
-                      if (latestLiveRichHtmlRef.current) {
-                        const pruned = pruneRichSegmentsHtml(latestLiveRichHtmlRef.current, nextVal);
-                        latestLiveRichHtmlRef.current = pruned;
-                        setLiveNoteRichHtml(pruned);
-                      }
-                      setLiveNoteDefinition(nextVal);
-                    }}
-                    className="w-full text-xs p-2.5 bg-white dark:bg-[#0b0e18] border border-emerald-300 dark:border-emerald-700/40 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500 custom-scrollbar"
+                    compact
+                    darkSurface
                   />
                 </div>
               </div>
@@ -6298,7 +6630,7 @@ export default function FocusTimerModal({
                       ? "Reading Highlights or Notes (Optional)"
                       : "Lesson Context or Transcript (Optional)"}
                   </label>
-                  <textarea
+                  <StudyNoteTextEditor
                     rows={2}
                     placeholder={
                       liveNoteCategory === "reading_url"
@@ -6306,8 +6638,9 @@ export default function FocusTimerModal({
                         : "Optional: paste key points or transcript so I can quiz you on login-protected lessons."
                     }
                     value={liveNoteUrlContext}
-                    onChange={(e) => setLiveNoteUrlContext(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-white dark:bg-[#0b0e18] border border-slate-200 dark:border-white/12 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-cyan-500 custom-scrollbar"
+                    onChange={setLiveNoteUrlContext}
+                    compact
+                    darkSurface
                   />
                 </div>
                 {(liveNoteCategory === "reading_url" || !liveNoteRequiresLogin || liveNoteUrlContext.trim().length > 0) && (
@@ -6580,11 +6913,22 @@ export default function FocusTimerModal({
                   {activeGoal?.knowledgeHub?.notes?.length || 0} saved in hub
                 </span>
                 <span className="hidden sm:inline text-slate-400 dark:text-slate-500 whitespace-nowrap">
-                  · Ctrl+Enter to save
+                  · Ctrl+Enter to save · Alt+C to clear
                 </span>
               </div>
 
               <div className="flex items-center gap-2 shrink-0 ml-auto">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={handleClearLiveNoteFields}
+                  disabled={!hasLiveNoteDraftContent}
+                  title="Clear all fields (Alt+C / Option+C)"
+                  className="px-2.5 py-2 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-300 disabled:opacity-40 disabled:hover:text-slate-500 dark:disabled:hover:text-slate-400 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-default"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>Clear</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowLiveNotes(false)}
@@ -6629,6 +6973,8 @@ export default function FocusTimerModal({
                       ? "Save True / False"
                       : liveNoteCategory === "definition"
                       ? "Save Definition"
+                      : liveNoteCategory === "abbreviation"
+                      ? "Save Abbreviation"
                       : liveNoteCategory === "table"
                       ? "Save Table"
                       : liveNoteCategory === "reading_passage"
@@ -6679,6 +7025,8 @@ export default function FocusTimerModal({
           return liveNotesPanelNode;
         })()}
 
+        {!isPanelOnlyPopout && timerState && (
+        <>
         {/* Quick helper banner to open notes scratchpad if collapsed */}
         {!showLiveNotes && (
           <div className="mb-3 px-3 py-2 bg-slate-50 dark:bg-[#141724] border border-slate-200 dark:border-white/10 rounded-xl flex items-center justify-between gap-3">
@@ -8367,10 +8715,12 @@ export default function FocusTimerModal({
             <span>Finish & Log Progress</span>
           </button>
         </div>
+        </>
+        )}
         </div>
 
         {/* Floating Window Resize Handles */}
-        {!timerWindow.isMaximized && (
+        {!isFullWindowFocus && !timerWindow.isMaximized && (
           <>
             <div
               onPointerDown={timerWindow.onResizeStart("w")}
@@ -8479,4 +8829,32 @@ export default function FocusTimerModal({
       )}
     </>
   );
+
+  if (focusPopout.isPoppedOut && focusPopout.pipWindow) {
+    return (
+      <>
+        <div
+          id="focus_timer_popped_out_bar"
+          className="fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-2xl bg-[#121521]/95 border border-violet-500/40 text-white shadow-2xl flex items-center gap-3 backdrop-blur-md"
+        >
+          <PictureInPicture2 className="w-4 h-4 text-violet-400 shrink-0" />
+          <div className="min-w-0">
+            <p className="text-xs font-semibold truncate">{timerState?.title || "Focus Timer"} popped out</p>
+            <p className="text-[11px] text-slate-400">Move it to any monitor — synced live.</p>
+          </div>
+          <button
+            type="button"
+            onClick={focusPopout.closePopout}
+            className="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+          >
+            <Minimize2 className="w-3.5 h-3.5" />
+            <span>Dock Back</span>
+          </button>
+        </div>
+        {createPortal(focusTimerModalNode, focusPopout.pipWindow.document.body)}
+      </>
+    );
+  }
+
+  return focusTimerModalNode;
 }

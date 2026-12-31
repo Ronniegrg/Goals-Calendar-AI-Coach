@@ -1747,7 +1747,7 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
   ];
 
   // Detect if there are other note types (definitions, summaries, concepts, tables, Q&A, fill-in-the-blank, reading passages, etc.)
-  const hasRichNoteContext = /\[(Definition|Q&A|Fill-in-the-Blank|Multiple Select|Table|Reading Passage:|concept|cheat_sheet|code_snippet|summary|formula|Resource:)/i.test(safeContext);
+  const hasRichNoteContext = /\[(Definition|Abbreviation|Q&A|Fill-in-the-Blank|Multiple Select|Table|Reading Passage:|concept|cheat_sheet|code_snippet|summary|formula|Resource:)/i.test(safeContext);
   const directCap =
     effectiveMode === "notes_only"
       ? (hasRichNoteContext ? Math.max(1, Math.ceil(clampedCount * 0.5)) : clampedCount)

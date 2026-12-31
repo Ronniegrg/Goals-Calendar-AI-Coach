@@ -46,7 +46,8 @@ function formatDisplayLinkTitle(title: string): string {
 }
 
 function getQueueDisplayTitle(note: StudyArtifactNote, isDue: boolean): string {
-  if (note.category === "definition" && isDue) {
+  if ((note.category === "definition" || note.category === "abbreviation") && isDue) {
+    const isAbbr = note.category === "abbreviation";
     const defText = (note.definition || note.content || "").trim();
     const normalizedTitle = note.title.trim().toLowerCase();
     const normalizedTerm = (note.term || "").trim().toLowerCase();
@@ -58,10 +59,10 @@ function getQueueDisplayTitle(note: StudyArtifactNote, isDue: boolean): string {
     if (defText && titleRevealsTerm) {
       const compact = defText.replace(/\s+/g, " ");
       const preview = compact.length > 68 ? `${compact.slice(0, 68).trim()}...` : compact;
-      return `Definition: ${preview}`;
+      return `${isAbbr ? "Abbreviation" : "Definition"}: ${preview}`;
     }
     if (titleRevealsTerm) {
-      return "Definition Recall Card";
+      return isAbbr ? "Abbreviation Recall Card" : "Definition Recall Card";
     }
   }
   return formatDisplayLinkTitle(note.title);
@@ -85,6 +86,8 @@ function getQueueActionMeta(
       return { label: isDue ? "Answer Question" : "Practice Again", isQuestionIcon: true };
     case "definition":
       return { label: isDue ? "Recall Term" : "Practice Again", isQuestionIcon: true };
+    case "abbreviation":
+      return { label: isDue ? "Recall Abbr." : "Practice Again", isQuestionIcon: true };
     case "table":
       return { label: isDue ? "Quiz Table" : "Review Table", isQuestionIcon: false };
     default:

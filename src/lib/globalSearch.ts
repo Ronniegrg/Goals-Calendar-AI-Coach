@@ -39,6 +39,7 @@ const CATEGORY_LABELS: Record<StudyArtifactNote["category"], string> = {
   multiple_select: "Multiple Select",
   true_false: "True / False",
   definition: "Definition",
+  abbreviation: "Abbreviation",
   reading_passage: "Reading Passage",
   url: "Link"
 };

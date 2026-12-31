@@ -4603,6 +4603,31 @@ export default function App() {
     );
   };
 
+  const popoutParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+  const rawPopoutParam = popoutParams?.get("popout");
+  const popoutMode: "notes" | "queue" | "focus" | null =
+    rawPopoutParam === "notes" || rawPopoutParam === "queue" || rawPopoutParam === "focus"
+      ? rawPopoutParam
+      : null;
+  const popoutGoalId = popoutParams?.get("goalId") || null;
+
+  if (popoutMode) {
+    return (
+      <div className="min-h-screen w-full bg-slate-50 dark:bg-[#0b0e18] text-slate-900 dark:text-white font-sans antialiased">
+        <FocusTimerModal
+          goals={goals}
+          popoutMode={popoutMode}
+          popoutGoalId={popoutGoalId}
+          onUpdateGoalChapters={handleUpdateGoalChapters}
+          onCompleteSession={handleCompleteTimerSession}
+          onExtendEventDuration={handleExtendEventDuration}
+          onUpdateGoalKnowledgeHub={handleUpdateGoalKnowledgeHub}
+          onSaveStepCarryoverNote={handleSaveStepCarryoverNote}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#0a0c14] text-white flex flex-col font-sans antialiased pb-24 md:pb-12 selection:bg-indigo-500/30 selection:text-indigo-200" style={{ backgroundImage: "radial-gradient(circle at 0% 0%, #1e1b4b 0%, transparent 60%), radial-gradient(circle at 100% 100%, #311042 0%, transparent 60%)" }}>
       

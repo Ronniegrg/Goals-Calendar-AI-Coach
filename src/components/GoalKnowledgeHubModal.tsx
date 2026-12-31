@@ -16,6 +16,7 @@ import {
   CheckCircle2, 
   XCircle, 
   RotateCw, 
+  RotateCcw,
   Trash2, 
   Copy, 
   Check, 
@@ -949,6 +950,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     if (cat === "multiple_select") return "Multiple Select";
     if (cat === "true_false") return "True / False";
     if (cat === "definition") return "Definition";
+    if (cat === "abbreviation") return "Abbreviation";
     if (cat === "table") return "Table";
     if (cat === "reading_passage") return "Reading Passage";
     if (cat === "url") return "URL / Video";
@@ -1008,7 +1010,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
         category === "true_false"
       ) {
         newNoteQuestionRef.current?.focus();
-      } else if (category === "definition") {
+      } else if (category === "definition" || category === "abbreviation") {
         newNoteTermRef.current?.focus();
       } else {
         newNoteTitleRef.current?.focus();
@@ -1264,6 +1266,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     const isMultipleSelect = newNoteCategory === "multiple_select";
     const isTrueFalse = newNoteCategory === "true_false";
     const isDefinition = newNoteCategory === "definition";
+    const isAbbreviation = newNoteCategory === "abbreviation";
+    const isTermDef = isDefinition || isAbbreviation;
     const isTable = newNoteCategory === "table";
     const isReadingPassage = newNoteCategory === "reading_passage";
     const isReadingUrl = newNoteCategory === "reading_url";
@@ -1302,7 +1306,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       }
     } else if (isTrueFalse) {
       if (!newNoteQuestion.trim() && !hasScreenshots) return;
-    } else if (isDefinition) {
+    } else if (isTermDef) {
       if ((!newNoteTerm.trim() || !newNoteDefinition.trim()) && !hasScreenshots) return;
     } else if (isTable) {
       if (!resolvedTable?.hasContent && !hasScreenshots) {
@@ -1364,8 +1368,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       ? (newNoteTrueFalseAnswer === "true" ? "True" : "False")
       : (newNoteAnswer.trim() || (isQA && hasScreenshots ? "See attached screenshot" : ""));
     const trimmedExplanation = newNoteExplanation.trim();
-    const trimmedTerm = newNoteTerm.trim() || (isDefinition && hasScreenshots ? "Screenshot Term" : "");
-    const trimmedDefinition = newNoteDefinition.trim() || (isDefinition && hasScreenshots ? "See attached screenshot" : "");
+    const trimmedTerm = newNoteTerm.trim() || (isTermDef && hasScreenshots ? (isAbbreviation ? "Screenshot Abbreviation" : "Screenshot Term") : "");
+    const trimmedDefinition = newNoteDefinition.trim() || (isTermDef && hasScreenshots ? "See attached screenshot" : "");
     const trimmedUrl = newNoteUrl.trim();
     const trimmedUrlContext = newNoteUrlContext.trim();
 
@@ -1407,7 +1411,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       ? `Prompt: ${trimmedQuestion}\n\nAnswer: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
       : isQA
       ? `Q: ${trimmedQuestion}\n\nA: ${trimmedAnswer}${trimmedExplanation ? `\n\nExplanation: ${trimmedExplanation}` : ""}`
-      : isDefinition
+      : isTermDef
       ? `${trimmedTerm}: ${trimmedDefinition}`
       : isUrl
       ? (trimmedUrlContext ? `${trimmedUrl}\n\n${trimmedUrlContext}` : trimmedUrl)
@@ -1419,7 +1423,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       id: noteId,
       title: isQA || isFillInBlank || isMultipleChoice || isMultipleSelect || isTrueFalse
         ? trimmedQuestion
-        : isDefinition
+        : isTermDef
         ? trimmedTerm
         : isTable
         ? (newNoteTitle.trim() || "Study Reference Table")
@@ -1453,8 +1457,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       correctOptionIndices: isMultipleSelect
         ? (resolvedMulti && resolvedMulti.correctIndices.length > 0 ? resolvedMulti.correctIndices : undefined)
         : undefined,
-      term: isDefinition ? trimmedTerm : undefined,
-      definition: isDefinition ? trimmedDefinition : undefined,
+      term: isTermDef ? trimmedTerm : undefined,
+      definition: isTermDef ? trimmedDefinition : undefined,
       url: isUrl ? trimmedUrl : undefined,
       urlNotes: isUrl && trimmedUrlContext ? trimmedUrlContext : undefined,
       linkSubtype: isReadingUrl ? "website_reading" : isUrl ? "video_resource" : undefined,
@@ -1527,6 +1531,54 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       );
       setTimeout(() => setAiNotice(null), 5000);
     }
+  };
+
+  const hasHubNoteDraftContent = Boolean(
+    newNoteTitle.trim() ||
+    newNoteContent.trim() ||
+    newNoteQuestion.trim() ||
+    newNoteAnswer.trim() ||
+    newNoteExplanation.trim() ||
+    newNoteTerm.trim() ||
+    newNoteDefinition.trim() ||
+    newNoteUrl.trim() ||
+    newNoteUrlContext.trim() ||
+    newNoteKeyTerms.trim() ||
+    newNoteChapter.trim() ||
+    newNoteScreenshots.length > 0 ||
+    newNoteMcqOptions.some((opt) => opt.trim().length > 0) ||
+    newNoteTableRows.some((row) => row.some((cell) => cell.trim().length > 0))
+  );
+
+  const handleClearHubNoteFields = () => {
+    setNewNoteTitle("");
+    setNewNoteContent("");
+    latestNewNoteRichHtmlRef.current = undefined;
+    setNewNoteRichHtml(undefined);
+    setNewNoteQuestion("");
+    setNewNoteAnswer("");
+    setNewNoteExplanation("");
+    setNewNoteMcqOptions(["", "", "", ""]);
+    setNewNoteMcqCorrectIndex(0);
+    setNewNoteMultiSelectIndices([0]);
+    setNewNoteTrueFalseAnswer("true");
+    setNewNoteTerm("");
+    setNewNoteDefinition("");
+    setNewNoteTableHeaders(createEmptyTableHeaders(3));
+    setNewNoteTableRows(createEmptyTableRows(3, 3));
+    setNewNoteUrl("");
+    setNewNoteUrlContext("");
+    setNewNoteRequiresLogin(false);
+    setNewNoteCreatePassageQuiz(false);
+    setNewNoteKeyTerms("");
+    setNewNoteChapter("");
+    setNewNoteScreenshots([]);
+    setHubScreenshotNotice(null);
+    setAllowDuplicateHubNoteSave(false);
+    setBlockedDuplicateHubSave(false);
+    setAiNotice("Fields cleared.");
+    setTimeout(() => setAiNotice(null), 2000);
+    requestAnimationFrame(() => focusFirstHubNoteInput(newNoteCategory));
   };
 
   const handleDeleteNote = (noteId: string) => {
@@ -1621,7 +1673,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
             updatedAt: nowIso
           };
         }
-        if (n.category === "definition") {
+        if (n.category === "definition" || n.category === "abbreviation") {
           return {
             ...n,
             definition: n.definition?.trim()
@@ -2576,7 +2628,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       return ["qa", "fill_in_blank", "multiple_choice", "multiple_select", "true_false"].includes(category);
     }
     if (selectedNoteGroup === "definitions") {
-      return category === "definition";
+      return category === "definition" || category === "abbreviation";
     }
     if (selectedNoteGroup === "tables_code") {
       return ["table", "code_snippet"].includes(category);
@@ -3005,7 +3057,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         { id: "all", label: "All" },
                         { id: "guides", label: "Notes & Guides" },
                         { id: "questions", label: "Practice Questions" },
-                        { id: "definitions", label: "Definitions" },
+                        { id: "definitions", label: "Definitions & Abbr." },
                         { id: "tables_code", label: "Tables & Code" },
                         { id: "links", label: dueReadingLinksCount > 0 ? `Reading & Links (${dueReadingLinksCount} due)` : "Reading & Links" }
                       ] as const
@@ -3056,6 +3108,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                       <option value="multiple_select">Multiple Select</option>
                       <option value="true_false">True / False</option>
                       <option value="definition">Definition</option>
+                      <option value="abbreviation">Abbreviation</option>
                       <option value="reading_passage">Reading Passage</option>
                       <option value="url">URL / Video</option>
                     </select>
@@ -3352,6 +3405,44 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                       insertBlankIntoHubPrompt();
                       return;
                     }
+                    if (
+                      e.altKey &&
+                      !e.ctrlKey &&
+                      !e.metaKey &&
+                      !e.shiftKey &&
+                      (e.code === "KeyC" || e.key.toLowerCase() === "c")
+                    ) {
+                      e.preventDefault();
+                      handleClearHubNoteFields();
+                      return;
+                    }
+                    if (
+                      e.altKey &&
+                      !e.ctrlKey &&
+                      !e.metaKey &&
+                      !e.shiftKey &&
+                      (e.code === "KeyX" || e.key.toLowerCase() === "x")
+                    ) {
+                      const active = document.activeElement;
+                      if (
+                        active instanceof HTMLInputElement ||
+                        active instanceof HTMLTextAreaElement
+                      ) {
+                        if (!active.disabled && !active.readOnly && active.type !== "checkbox" && active.type !== "radio" && active.type !== "file") {
+                          e.preventDefault();
+                          const proto =
+                            active instanceof HTMLInputElement
+                              ? window.HTMLInputElement.prototype
+                              : window.HTMLTextAreaElement.prototype;
+                          const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+                          if (setter) setter.call(active, "");
+                          else active.value = "";
+                          active.dispatchEvent(new Event("input", { bubbles: true }));
+                          active.focus();
+                          return;
+                        }
+                      }
+                    }
                     if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
                       const container = e.currentTarget;
                       const candidates = Array.from(
@@ -3418,7 +3509,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                   )}
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    {newNoteCategory !== "qa" && newNoteCategory !== "fill_in_blank" && newNoteCategory !== "multiple_choice" && newNoteCategory !== "multiple_select" && newNoteCategory !== "true_false" && newNoteCategory !== "definition" && (
+                    {newNoteCategory !== "qa" && newNoteCategory !== "fill_in_blank" && newNoteCategory !== "multiple_choice" && newNoteCategory !== "multiple_select" && newNoteCategory !== "true_false" && newNoteCategory !== "definition" && newNoteCategory !== "abbreviation" && (
                       <div className="md:col-span-2 space-y-1">
                         <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
                           {newNoteCategory === "reading_passage"
@@ -3453,7 +3544,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                       </div>
                     )}
 
-                    <div className={`space-y-1 ${newNoteCategory === "qa" || newNoteCategory === "fill_in_blank" || newNoteCategory === "multiple_choice" || newNoteCategory === "multiple_select" || newNoteCategory === "true_false" || newNoteCategory === "definition" ? "md:col-span-3" : ""}`}>
+                    <div className={`space-y-1 ${newNoteCategory === "qa" || newNoteCategory === "fill_in_blank" || newNoteCategory === "multiple_choice" || newNoteCategory === "multiple_select" || newNoteCategory === "true_false" || newNoteCategory === "definition" || newNoteCategory === "abbreviation" ? "md:col-span-3" : ""}`}>
                       <label
                         htmlFor="hub_note_type_select"
                         className="text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
@@ -3488,6 +3579,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         <option value="multiple_select">Multiple Select (Check All)</option>
                         <option value="true_false">True / False Question</option>
                         <option value="definition">Definition</option>
+                        <option value="abbreviation">Abbreviation / Acronym</option>
                         <option value="reading_passage">Reading Passage (Book / Article Text &amp; Images)</option>
                         <option value="url">Video / Resource URL</option>
                         <option value="reading_url">Website Reading Link (Regular URL)</option>
@@ -3519,39 +3611,17 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>Answer</span>
                         </label>
-                        <textarea
-                          rows={2}
+                        <StudyNoteTextEditor
+                          rows={3}
                           placeholder="Write the answer..."
                           value={newNoteAnswer}
-                          onPaste={e => {
-                            const extracted = extractRichPasteFromClipboard(e);
-                            if (!extracted?.segment) return;
-                            const el = e.currentTarget;
-                            const selStart = el.selectionStart ?? newNoteAnswer.length;
-                            const selEnd = el.selectionEnd ?? newNoteAnswer.length;
-                            const nextPlain =
-                              newNoteAnswer.slice(0, selStart) +
-                              extracted.plainText +
-                              newNoteAnswer.slice(selEnd);
-                            const merged = mergeRichSegmentsHtml(
-                              latestNewNoteRichHtmlRef.current,
-                              extracted.segment,
-                              nextPlain
-                            );
-                            latestNewNoteRichHtmlRef.current = merged;
-                            setNewNoteRichHtml(merged);
-                          }}
-                          onChange={e => {
-                            const nextVal = e.target.value;
-                            if (latestNewNoteRichHtmlRef.current) {
-                              const pruned = pruneRichSegmentsHtml(latestNewNoteRichHtmlRef.current, nextVal);
-                              latestNewNoteRichHtmlRef.current = pruned;
-                              setNewNoteRichHtml(pruned);
-                            }
-                            setNewNoteAnswer(nextVal);
+                          onChange={setNewNoteAnswer}
+                          richHtml={newNoteRichHtml}
+                          onRichHtmlChange={(next) => {
+                            latestNewNoteRichHtmlRef.current = next;
+                            setNewNoteRichHtml(next);
                           }}
                           required={newNoteScreenshots.length === 0}
-                          className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-emerald-300 dark:border-emerald-700/40 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                         />
                       </div>
 
@@ -3560,12 +3630,11 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           <FileText className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
                           <span>Answer Explanation (Optional)</span>
                         </label>
-                        <textarea
+                        <StudyNoteTextEditor
                           rows={2}
                           placeholder="Optional: explain why this answer is correct..."
                           value={newNoteExplanation}
-                          onChange={e => setNewNoteExplanation(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/60 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                          onChange={setNewNoteExplanation}
                         />
                       </div>
                     </div>
@@ -3625,12 +3694,11 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           <FileText className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
                           <span>Answer Explanation (Optional)</span>
                         </label>
-                        <textarea
+                        <StudyNoteTextEditor
                           rows={2}
                           placeholder="Optional: explain why this word/concept fits..."
                           value={newNoteExplanation}
-                          onChange={e => setNewNoteExplanation(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/60 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                          onChange={setNewNoteExplanation}
                         />
                       </div>
                     </div>
@@ -3736,12 +3804,11 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           <FileText className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
                           <span>Answer Explanation (Optional)</span>
                         </label>
-                        <textarea
+                        <StudyNoteTextEditor
                           rows={2}
                           placeholder="Optional: explain why this choice is correct..."
                           value={newNoteExplanation}
-                          onChange={e => setNewNoteExplanation(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/60 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                          onChange={setNewNoteExplanation}
                         />
                       </div>
                     </div>
@@ -3864,12 +3931,11 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           <FileText className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
                           <span>Answer Explanation (Optional)</span>
                         </label>
-                        <textarea
+                        <StudyNoteTextEditor
                           rows={2}
                           placeholder="Optional: explain why these choices are correct..."
                           value={newNoteExplanation}
-                          onChange={e => setNewNoteExplanation(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/60 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                          onChange={setNewNoteExplanation}
                         />
                       </div>
                     </div>
@@ -3929,71 +3995,90 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           <FileText className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
                           <span>Answer Explanation (Optional)</span>
                         </label>
-                        <textarea
+                        <StudyNoteTextEditor
                           rows={2}
                           placeholder="Optional: explain why this statement is true or false..."
                           value={newNoteExplanation}
-                          onChange={e => setNewNoteExplanation(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/60 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                          onChange={setNewNoteExplanation}
                         />
                       </div>
                     </div>
-                  ) : newNoteCategory === "definition" ? (
+                  ) : newNoteCategory === "definition" || newNoteCategory === "abbreviation" ? (
                     <div className="space-y-3">
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
+                        <label className={`text-xs font-medium flex items-center gap-1.5 ${
+                          newNoteCategory === "abbreviation"
+                            ? "text-fuchsia-700 dark:text-fuchsia-300"
+                            : "text-sky-700 dark:text-sky-300"
+                        }`}>
                           <BookOpen className="w-3.5 h-3.5" />
-                          <span>Term / Concept</span>
+                          <span>{newNoteCategory === "abbreviation" ? "Abbreviation / Acronym" : "Term / Concept"}</span>
                         </label>
-                        <input
-                          ref={newNoteTermRef}
-                          type="text"
-                          placeholder="e.g. Zero Trust Architecture"
-                          value={newNoteTerm}
-                          onChange={e => setNewNoteTerm(e.target.value)}
-                          required={newNoteScreenshots.length === 0}
-                          className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-sky-300 dark:border-sky-700/40 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-sky-500"
-                        />
+                        <div className="relative">
+                          <input
+                            ref={newNoteTermRef}
+                            type="text"
+                            placeholder={
+                              newNoteCategory === "abbreviation"
+                                ? "e.g. DNS, TLS, SIEM, SSL"
+                                : "e.g. Zero Trust Architecture"
+                            }
+                            value={newNoteTerm}
+                            onChange={e => setNewNoteTerm(e.target.value)}
+                            required={newNoteScreenshots.length === 0}
+                            className={`w-full px-3 pr-8 py-2 rounded-lg bg-white dark:bg-slate-900/80 border text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none ${
+                              newNoteCategory === "abbreviation"
+                                ? "border-fuchsia-300 dark:border-fuchsia-700/40 focus:border-fuchsia-500"
+                                : "border-sky-300 dark:border-sky-700/40 focus:border-sky-500"
+                            }`}
+                          />
+                          {newNoteTerm && (
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                setNewNoteTerm("");
+                                newNoteTermRef.current?.focus();
+                              }}
+                              title={
+                                newNoteCategory === "abbreviation"
+                                  ? "Clear Abbreviation (Alt+X)"
+                                  : "Clear Term / Concept (Alt+X)"
+                              }
+                              aria-label={
+                                newNoteCategory === "abbreviation"
+                                  ? "Clear Abbreviation"
+                                  : "Clear Term / Concept"
+                              }
+                              className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-rose-500 dark:hover:text-rose-300 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <div className="space-y-1">
                         <label className="text-xs font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                           <FileText className="w-3.5 h-3.5" />
-                          <span>Definition</span>
+                          <span>{newNoteCategory === "abbreviation" ? "Full Form / Meaning" : "Definition"}</span>
                         </label>
-                        <textarea
+                        <StudyNoteTextEditor
                           rows={4}
-                          placeholder="Write the clear definition and any important context..."
+                          placeholder={
+                            newNoteCategory === "abbreviation"
+                              ? "e.g. Domain Name System — translates domain names into IP addresses..."
+                              : "Write the clear definition and any important context..."
+                          }
                           value={newNoteDefinition}
-                          onPaste={e => {
-                            const extracted = extractRichPasteFromClipboard(e);
-                            if (!extracted?.segment) return;
-                            const el = e.currentTarget;
-                            const selStart = el.selectionStart ?? newNoteDefinition.length;
-                            const selEnd = el.selectionEnd ?? newNoteDefinition.length;
-                            const nextPlain =
-                              newNoteDefinition.slice(0, selStart) +
-                              extracted.plainText +
-                              newNoteDefinition.slice(selEnd);
-                            const merged = mergeRichSegmentsHtml(
-                              latestNewNoteRichHtmlRef.current,
-                              extracted.segment,
-                              nextPlain
-                            );
-                            latestNewNoteRichHtmlRef.current = merged;
-                            setNewNoteRichHtml(merged);
-                          }}
-                          onChange={e => {
-                            const nextVal = e.target.value;
-                            if (latestNewNoteRichHtmlRef.current) {
-                              const pruned = pruneRichSegmentsHtml(latestNewNoteRichHtmlRef.current, nextVal);
-                              latestNewNoteRichHtmlRef.current = pruned;
-                              setNewNoteRichHtml(pruned);
-                            }
-                            setNewNoteDefinition(nextVal);
+                          onChange={setNewNoteDefinition}
+                          richHtml={newNoteRichHtml}
+                          onRichHtmlChange={(next) => {
+                            latestNewNoteRichHtmlRef.current = next;
+                            setNewNoteRichHtml(next);
                           }}
                           required={newNoteScreenshots.length === 0}
-                          className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-emerald-300 dark:border-emerald-700/40 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                         />
                       </div>
                     </div>
@@ -4067,7 +4152,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                             ? "Reading Highlights or Notes (Optional)"
                             : "Lesson Context or Transcript (Optional)"}
                         </label>
-                        <textarea
+                        <StudyNoteTextEditor
                           rows={3}
                           placeholder={
                             newNoteCategory === "reading_url"
@@ -4075,8 +4160,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               : "Optional: paste key takeaways or transcript so I can extract notes & quiz questions for login-protected lessons."
                           }
                           value={newNoteUrlContext}
-                          onChange={e => setNewNoteUrlContext(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/60 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                          onChange={setNewNoteUrlContext}
                         />
                       </div>
 
@@ -4294,8 +4378,19 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
                   <div className="flex items-center justify-end gap-2 pt-2">
                     <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-auto hidden sm:inline">
-                      Tip: Press Ctrl+Enter to save
+                      Tip: Ctrl+Enter to save · Alt+C to clear
                     </span>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={handleClearHubNoteFields}
+                      disabled={!hasHubNoteDraftContent}
+                      title="Clear all fields (Alt+C / Option+C)"
+                      className="px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-300 disabled:opacity-40 disabled:hover:text-slate-600 dark:disabled:hover:text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors inline-flex items-center gap-1 cursor-pointer disabled:cursor-default"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                      <span>Clear</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setIsAddingNote(false)}
@@ -4540,12 +4635,12 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                     const displayHeading =
                       isQuestionCard
                         ? note.question || note.title
-                        : note.category === "definition" || (note.term && note.definition)
+                        : note.category === "definition" || note.category === "abbreviation" || (note.term && note.definition)
                         ? note.term || note.title
                         : note.title;
 
                     const summaryPreviewText =
-                      note.category === "definition" || (note.term && note.definition)
+                      note.category === "definition" || note.category === "abbreviation" || (note.term && note.definition)
                         ? note.definition || note.content
                         : note.category === "multiple_choice" || note.category === "multiple_select"
                         ? Array.isArray(note.options) && note.options.length > 0
@@ -4653,6 +4748,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                   ? "text-amber-700 dark:text-amber-300"
                                   : note.category === "definition"
                                   ? "text-sky-700 dark:text-sky-300"
+                                  : note.category === "abbreviation"
+                                  ? "text-fuchsia-700 dark:text-fuchsia-300"
                                   : note.category === "table"
                                   ? "text-emerald-700 dark:text-emerald-300"
                                   : note.category === "reading_passage" || note.category === "url"
@@ -4793,7 +4890,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         {!isCardExpanded ? (
                           <div className="space-y-3 pt-1">
                             {hasRichSegments(note.richContentHtml) &&
-                            !["qa", "fill_in_blank", "multiple_choice", "multiple_select", "true_false", "definition"].includes(note.category) ? (
+                            !["qa", "fill_in_blank", "multiple_choice", "multiple_select", "true_false", "definition", "abbreviation"].includes(note.category) ? (
                               <div
                                 onClick={() =>
                                   setExpandedNoteIds(prev => ({ ...prev, [note.id]: true }))
@@ -4987,9 +5084,10 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                       <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 block">
                                         Explanation
                                       </span>
-                                      <p className="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed">
-                                        {note.explanation}
-                                      </p>
+                                      <FormattedStudyText
+                                        text={note.explanation}
+                                        className="text-slate-700 dark:text-slate-300"
+                                      />
                                     </div>
                                   )}
                                 </div>
@@ -5156,9 +5254,10 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                           <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 block">
                                             Explanation
                                           </span>
-                                          <p className="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed">
-                                            {note.explanation}
-                                          </p>
+                                          <FormattedStudyText
+                                            text={note.explanation}
+                                            className="text-slate-700 dark:text-slate-300"
+                                          />
                                         </div>
                                       )}
                                     </div>
@@ -5360,9 +5459,10 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                           <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 block">
                                             Explanation
                                           </span>
-                                          <p className="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed">
-                                            {note.explanation}
-                                          </p>
+                                          <FormattedStudyText
+                                            text={note.explanation}
+                                            className="text-slate-700 dark:text-slate-300"
+                                          />
                                         </div>
                                       )}
                                     </div>
@@ -5497,9 +5597,10 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                           <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 block">
                                             Explanation
                                           </span>
-                                          <p className="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed">
-                                            {note.explanation}
-                                          </p>
+                                          <FormattedStudyText
+                                            text={note.explanation}
+                                            className="text-slate-700 dark:text-slate-300"
+                                          />
                                         </div>
                                       )}
                                     </div>
@@ -5553,21 +5654,32 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                       <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 block">
                                         Explanation
                                       </span>
-                                      <p className="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed">
-                                        {note.explanation}
-                                      </p>
+                                      <FormattedStudyText
+                                        text={note.explanation}
+                                        className="text-slate-700 dark:text-slate-300"
+                                      />
                                     </div>
                                   )}
                                 </div>
                               )}
                             </div>
                           </div>
-                        ) : note.category === "definition" || (note.term && note.definition) ? (
+                        ) : note.category === "definition" || note.category === "abbreviation" || (note.term && note.definition) ? (() => {
+                          const isAbbrCard = note.category === "abbreviation";
+                          return (
                           <div className="space-y-2.5">
-                            <div className="bg-sky-50/90 dark:bg-sky-950/30 p-3 rounded-lg border border-sky-200 dark:border-sky-800/30 space-y-1">
-                              <span className="text-[10px] font-bold uppercase tracking-wider text-sky-800 dark:text-sky-300 flex items-center gap-1">
+                            <div className={`p-3 rounded-lg border space-y-1 ${
+                              isAbbrCard
+                                ? "bg-fuchsia-50/90 dark:bg-fuchsia-950/25 border-fuchsia-200 dark:border-fuchsia-800/30"
+                                : "bg-sky-50/90 dark:bg-sky-950/30 border-sky-200 dark:border-sky-800/30"
+                            }`}>
+                              <span className={`text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 ${
+                                isAbbrCard
+                                  ? "text-fuchsia-800 dark:text-fuchsia-300"
+                                  : "text-sky-800 dark:text-sky-300"
+                              }`}>
                                 <BookOpen className="w-3 h-3" />
-                                Term
+                                {isAbbrCard ? "Abbreviation" : "Term"}
                               </span>
                               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-pre-line leading-relaxed">
                                 {note.term || note.title}
@@ -5577,7 +5689,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               <div className="flex items-center justify-between">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
                                   <FileText className="w-3 h-3" />
-                                  Definition
+                                  {isAbbrCard ? "Full Form / Meaning" : "Definition"}
                                 </span>
                                 <button
                                   type="button"
@@ -5589,12 +5701,16 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                   }
                                   className="text-[10px] font-semibold text-emerald-700 hover:text-emerald-900 dark:text-emerald-300 dark:hover:text-emerald-200 underline cursor-pointer"
                                 >
-                                  {hiddenQaNoteAnswers[note.id] ? "Show Definition" : "Hide Definition"}
+                                  {hiddenQaNoteAnswers[note.id]
+                                    ? (isAbbrCard ? "Show Full Form" : "Show Definition")
+                                    : (isAbbrCard ? "Hide Full Form" : "Hide Definition")}
                                 </button>
                               </div>
                               {hiddenQaNoteAnswers[note.id] ? (
                                 <p className="text-xs italic text-slate-600 dark:text-slate-400">
-                                  Definition hidden for active recall. Click "Show Definition" to reveal.
+                                  {isAbbrCard
+                                    ? 'Full form hidden for active recall. Click "Show Full Form" to reveal.'
+                                    : 'Definition hidden for active recall. Click "Show Definition" to reveal.'}
                                 </p>
                               ) : (
                                 <div className="max-h-44 overflow-y-auto pr-1 custom-scrollbar">
@@ -5603,7 +5719,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               )}
                             </div>
                           </div>
-                        ) : note.category === "url" && note.url && isSafeHttpUrl(note.url) ? (() => {
+                          );
+                        })() : note.category === "url" && note.url && isSafeHttpUrl(note.url) ? (() => {
                           const readingDue = formatReadingDueBadge(note);
                           const readingPreviews = previewSrsIntervals(note, "reading");
                           const isTrackedReading = Boolean(note.requiresLogin || note.isReadingAssignment || note.linkSubtype === "website_reading");
@@ -6238,27 +6355,30 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               const normalizedTitle = linkNote.title.trim().toLowerCase();
                               const normalizedTerm = (linkNote.term || "").trim().toLowerCase();
                               const hideDefTitle =
-                                linkNote.category === "definition" &&
+                                (linkNote.category === "definition" || linkNote.category === "abbreviation") &&
                                 dueBadge.isDue &&
                                 (!normalizedTitle ||
                                   (normalizedTerm.length > 0 &&
                                     (normalizedTitle === normalizedTerm || normalizedTitle.includes(normalizedTerm))));
+                              const isAbbrQueue = linkNote.category === "abbreviation";
                               const displayQueueTitle = hideDefTitle
                                 ? defText
-                                  ? `Definition: ${defText.replace(/\s+/g, " ").slice(0, 68)}${defText.length > 68 ? "..." : ""}`
-                                  : "Definition Recall Card"
+                                  ? `${isAbbrQueue ? "Abbreviation" : "Definition"}: ${defText.replace(/\s+/g, " ").slice(0, 68)}${defText.length > 68 ? "..." : ""}`
+                                  : isAbbrQueue ? "Abbreviation Recall Card" : "Definition Recall Card"
                                 : linkNote.title;
                               const actionLabel =
                                 linkNote.category === "reading_passage"
                                   ? !dueBadge.isDue ? "Re-read" : "Read Passage"
                                   : linkNote.category === "definition"
                                   ? !dueBadge.isDue ? "Practice Again" : "Recall Term"
+                                  : linkNote.category === "abbreviation"
+                                  ? !dueBadge.isDue ? "Practice Again" : "Recall Abbr."
                                   : linkNote.category === "table"
                                   ? !dueBadge.isDue ? "Review Table" : "Quiz Table"
                                   : ["qa", "fill_in_blank", "multiple_choice", "multiple_select", "true_false"].includes(linkNote.category)
                                   ? !dueBadge.isDue ? "Practice Again" : "Answer Question"
                                   : !dueBadge.isDue ? "Review Again" : "Review Note";
-                              const isQuestionCategory = ["qa", "fill_in_blank", "multiple_choice", "multiple_select", "true_false", "definition"].includes(linkNote.category);
+                              const isQuestionCategory = ["qa", "fill_in_blank", "multiple_choice", "multiple_select", "true_false", "definition", "abbreviation"].includes(linkNote.category);
 
                               return (
                                 <div

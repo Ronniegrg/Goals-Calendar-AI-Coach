@@ -466,9 +466,12 @@ export const FocusSelfTestPanel: React.FC<FocusSelfTestPanelProps> = ({
                     })}
                   </div>
                   {selfTestSubmitted && q.explanation && (
-                    <p className="text-[10.5px] text-slate-300 bg-black/30 px-2.5 py-1.5 rounded border border-white/10 leading-snug">
-                      {q.explanation}
-                    </p>
+                    <div className="bg-black/30 px-2.5 py-1.5 rounded border border-white/10">
+                      <FormattedStudyText
+                        text={q.explanation}
+                        className="!text-[10.5px] !text-slate-300"
+                      />
+                    </div>
                   )}
                   {selfTestSubmitted && !isQuestionCorrect && (() => {
                     const allNotes = activeGoal?.knowledgeHub?.notes || [];

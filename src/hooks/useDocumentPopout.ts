@@ -15,6 +15,7 @@ export interface OpenPopoutOptions {
   width?: number;
   height?: number;
   title?: string;
+  padding?: number;
 }
 
 function syncThemeToPopout(targetDoc: Document) {
@@ -32,7 +33,7 @@ function syncThemeToPopout(targetDoc: Document) {
   targetDoc.body.style.color = isDark ? "#f8fafc" : "#0f172a";
 }
 
-function copyStylesToPopout(targetDoc: Document) {
+function copyStylesToPopout(targetDoc: Document, padding = 12) {
   // Copy external stylesheets (<link rel="stylesheet">) and inline <style> blocks
   const styleNodes = document.head.querySelectorAll('link[rel="stylesheet"], style');
   styleNodes.forEach((node) => {
@@ -73,7 +74,7 @@ function copyStylesToPopout(targetDoc: Document) {
       font-family: inherit;
     }
     body {
-      padding: 12px;
+      padding: ${Math.max(0, padding)}px;
       box-sizing: border-box;
       overflow-y: auto;
     }
@@ -117,7 +118,7 @@ export function useDocumentPopout() {
   }, [cleanupPopout]);
 
   const openPopout = useCallback(
-    async ({ width = 520, height = 720, title = "Study Notes" }: OpenPopoutOptions = {}) => {
+    async ({ width = 520, height = 720, title = "Study Notes", padding = 12 }: OpenPopoutOptions = {}) => {
       setPopoutError(null);
 
       // Focus existing floating window if already open
@@ -130,7 +131,7 @@ export function useDocumentPopout() {
 
       if (!window.documentPictureInPicture?.requestWindow) {
         setPopoutError(
-          "Your browser doesn't support floating pop-out windows here. Open the app in its own tab (Chrome or Edge) and drag it to your other monitor."
+          "Your browser doesn't support floating always-on-top windows here. Click the button to open only this window in Chrome or Edge and drag it to any monitor."
         );
         return false;
       }
@@ -142,7 +143,7 @@ export function useDocumentPopout() {
         });
 
         win.document.title = title;
-        copyStylesToPopout(win.document);
+        copyStylesToPopout(win.document, padding);
         syncThemeToPopout(win.document);
 
         // Keep dark/light theme in sync live with the main window
@@ -169,11 +170,11 @@ export function useDocumentPopout() {
         const msg = String(err?.name || err?.message || "");
         if (/SecurityError|NotAllowedError|top-level|frame/i.test(msg)) {
           setPopoutError(
-            "Floating pop-out windows must be opened from a top-level browser tab. Click \"Open in New Tab\" below, then click Pop Out to drag Study Notes to any monitor."
+            "Floating pop-out windows are blocked inside the preview frame. Click \"Open Timer Window\" to open only this Focus Timer on its own so you can drag it to any monitor."
           );
         } else {
           setPopoutError(
-            "Could not open the floating notes window. Try opening the app in a new tab in Chrome or Edge."
+            "Could not open the floating window. Click the button to open only this Focus Timer in its own movable window."
           );
         }
         return false;
