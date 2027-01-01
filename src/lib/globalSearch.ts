@@ -40,6 +40,8 @@ const CATEGORY_LABELS: Record<StudyArtifactNote["category"], string> = {
   true_false: "True / False",
   definition: "Definition",
   abbreviation: "Abbreviation",
+  quick_note: "Quick Note",
+  ai_organized: "AI Organizer",
   reading_passage: "Reading Passage",
   url: "Link"
 };

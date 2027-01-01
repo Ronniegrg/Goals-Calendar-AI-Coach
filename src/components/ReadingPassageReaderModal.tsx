@@ -10,6 +10,7 @@ import {
   HelpCircle,
   Image as ImageIcon,
   Loader2,
+  Lock,
   RotateCw,
   X,
   XCircle
@@ -32,6 +33,7 @@ interface ReadingPassageReaderModalProps {
   onSaveProgress?: (noteId: string, progressText: string) => void;
   onZoomImage?: (src: string) => void;
   onGenerateTest?: (note: StudyArtifactNote) => Promise<void> | void;
+  onLockItIn?: (note: StudyArtifactNote) => void;
   isGeneratingTest?: boolean;
   error?: string | null;
 }
@@ -50,6 +52,8 @@ const CATEGORY_DISPLAY_NAMES: Record<StudyArtifactNote["category"], string> = {
   true_false: "True / False",
   definition: "Definition",
   abbreviation: "Abbreviation",
+  quick_note: "Quick Note",
+  ai_organized: "AI Organizer",
   reading_passage: "Reading Passage",
   url: "Resource Link"
 };
@@ -62,6 +66,7 @@ export const ReadingPassageReaderModal: React.FC<ReadingPassageReaderModalProps>
   onSaveProgress,
   onZoomImage,
   onGenerateTest,
+  onLockItIn,
   isGeneratingTest = false,
   error = null
 }) => {
@@ -255,6 +260,17 @@ export const ReadingPassageReaderModal: React.FC<ReadingPassageReaderModalProps>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {onLockItIn && (
+              <button
+                type="button"
+                onClick={() => onLockItIn(note)}
+                className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 dark:bg-amber-950/45 dark:hover:bg-amber-900/50 dark:border-amber-500/40 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                title="Active recall drill to lock this note into memory"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Lock It In</span>
+              </button>
+            )}
             {onGenerateTest && !isActiveRecallPrompt && (
               <button
                 type="button"

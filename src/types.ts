@@ -140,7 +140,7 @@ export type SrsRating = "again" | "hard" | "good" | "easy";
 export interface StudyArtifactNote {
   id: string;
   title: string;
-  category: "concept" | "cheat_sheet" | "code_snippet" | "summary" | "formula" | "table" | "qa" | "fill_in_blank" | "multiple_choice" | "multiple_select" | "true_false" | "definition" | "abbreviation" | "reading_passage" | "url";
+  category: "concept" | "cheat_sheet" | "code_snippet" | "summary" | "formula" | "table" | "qa" | "fill_in_blank" | "multiple_choice" | "multiple_select" | "true_false" | "definition" | "abbreviation" | "quick_note" | "ai_organized" | "reading_passage" | "url";
   content: string; // Markdown or formatted text
   richContentHtml?: string; // Sanitized HTML segments preserving pasted code syntax colors & formatting
   tableHeaders?: string[];

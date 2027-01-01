@@ -63,6 +63,8 @@ const VALID_NOTE_CATEGORIES = new Set([
   "true_false",
   "definition",
   "abbreviation",
+  "quick_note",
+  "ai_organized",
   "reading_passage",
   "url"
 ]);

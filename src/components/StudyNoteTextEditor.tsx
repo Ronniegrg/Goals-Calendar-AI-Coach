@@ -14,10 +14,14 @@ import {
   Italic,
   List,
   ListOrdered,
+  Loader2,
   Palette,
   Quote,
+  RotateCcw,
+  Sparkles,
   Strikethrough,
   Underline,
+  Check,
   X
 } from "lucide-react";
 import {
@@ -389,6 +393,19 @@ interface StudyNoteTextEditorProps {
   compact?: boolean;
   darkSurface?: boolean;
   className?: string;
+  externalTextareaRef?: React.RefObject<HTMLTextAreaElement | null>;
+  enableAiOrganize?: boolean;
+  aiOrganizeContext?: {
+    title?: string;
+    goalTitle?: string;
+    goalCategory?: string;
+    noteType?: string;
+  };
+  onAiOrganizeApply?: (result: {
+    title?: string;
+    organizedContent: string;
+    keyTerms?: string[];
+  }) => void;
 }
 
 export const StudyNoteTextEditor: React.FC<StudyNoteTextEditorProps> = ({
@@ -402,7 +419,11 @@ export const StudyNoteTextEditor: React.FC<StudyNoteTextEditorProps> = ({
   label,
   compact = false,
   darkSurface = false,
-  className = ""
+  className = "",
+  externalTextareaRef,
+  enableAiOrganize = false,
+  aiOrganizeContext,
+  onAiOrganizeApply
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const colorMenuRef = useRef<HTMLDivElement>(null);
@@ -412,6 +433,14 @@ export const StudyNoteTextEditor: React.FC<StudyNoteTextEditorProps> = ({
   const [showPreview, setShowPreview] = useState(false);
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [lastTextColor, setLastTextColor] = useState<StudyTextColorKey>("red");
+  const [isOrganizing, setIsOrganizing] = useState(false);
+  const [organizeError, setOrganizeError] = useState<string | null>(null);
+  const [organizeSnapshot, setOrganizeSnapshot] = useState<{
+    originalText: string;
+    originalRichHtml?: string;
+    organizedText: string;
+    viewingOriginal: boolean;
+  } | null>(null);
 
   useEffect(() => {
     latestRichHtmlRef.current = richHtml;
@@ -613,6 +642,97 @@ export const StudyNoteTextEditor: React.FC<StudyNoteTextEditorProps> = ({
     }
     if (showPreview) setShowPreview(false);
     applySelectionResult("", 0, 0);
+  };
+
+  const handleOrganizeWithAi = async () => {
+    const sourceText = value.trim();
+    if (isOrganizing || sourceText.length < 15) {
+      if (sourceText.length < 15) {
+        setOrganizeError("Paste at least a sentence or two before organizing.");
+        setTimeout(() => setOrganizeError(null), 4000);
+      }
+      return;
+    }
+    setIsOrganizing(true);
+    setOrganizeError(null);
+    const prevText = value;
+    const prevRichHtml = latestRichHtmlRef.current;
+
+    try {
+      const res = await fetch("/api/coach/organize-note", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: sourceText,
+          title: aiOrganizeContext?.title || "",
+          goalTitle: aiOrganizeContext?.goalTitle || "",
+          goalCategory: aiOrganizeContext?.goalCategory || "",
+          noteType: aiOrganizeContext?.noteType || ""
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || typeof data?.organizedContent !== "string" || !data.organizedContent.trim()) {
+        setOrganizeError(data?.error || "Could not organize this text right now.");
+        setTimeout(() => setOrganizeError(null), 6000);
+        return;
+      }
+      const organizedText = data.organizedContent.trim();
+      setOrganizeSnapshot({
+        originalText: prevText,
+        originalRichHtml: prevRichHtml,
+        organizedText,
+        viewingOriginal: false
+      });
+      onChange(organizedText);
+      if (onRichHtmlChange) {
+        latestRichHtmlRef.current = undefined;
+        onRichHtmlChange(undefined);
+      }
+      onAiOrganizeApply?.({
+        title: typeof data.title === "string" ? data.title.trim() : undefined,
+        organizedContent: organizedText,
+        keyTerms: Array.isArray(data.keyTerms) ? data.keyTerms : undefined
+      });
+      setShowPreview(true);
+    } catch {
+      setOrganizeError("Network error while organizing text. Please try again.");
+      setTimeout(() => setOrganizeError(null), 5000);
+    } finally {
+      setIsOrganizing(false);
+    }
+  };
+
+  const handleToggleOriginalOrganized = () => {
+    if (!organizeSnapshot) return;
+    if (organizeSnapshot.viewingOriginal) {
+      onChange(organizeSnapshot.organizedText);
+      if (onRichHtmlChange) {
+        latestRichHtmlRef.current = undefined;
+        onRichHtmlChange(undefined);
+      }
+      setOrganizeSnapshot({ ...organizeSnapshot, viewingOriginal: false });
+      setShowPreview(true);
+    } else {
+      onChange(organizeSnapshot.originalText);
+      if (onRichHtmlChange) {
+        latestRichHtmlRef.current = organizeSnapshot.originalRichHtml;
+        onRichHtmlChange(organizeSnapshot.originalRichHtml);
+      }
+      setOrganizeSnapshot({ ...organizeSnapshot, viewingOriginal: true });
+      setShowPreview(false);
+    }
+  };
+
+  const handleKeepOriginal = () => {
+    if (!organizeSnapshot) return;
+    onChange(organizeSnapshot.originalText);
+    if (onRichHtmlChange) {
+      latestRichHtmlRef.current = organizeSnapshot.originalRichHtml;
+      onRichHtmlChange(organizeSnapshot.originalRichHtml);
+    }
+    setOrganizeSnapshot(null);
+    setShowPreview(false);
+    requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -945,6 +1065,25 @@ export const StudyNoteTextEditor: React.FC<StudyNoteTextEditorProps> = ({
               </div>
             )}
 
+            {enableAiOrganize && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void handleOrganizeWithAi()}
+                disabled={isOrganizing || value.trim().length === 0}
+                title="Reorganize pasted text into clean headings, bullets & key terms without losing details"
+                className="px-2.5 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 bg-violet-100 hover:bg-violet-200 text-violet-800 dark:bg-violet-500/20 dark:hover:bg-violet-500/30 dark:text-violet-200 border border-violet-300 dark:border-violet-400/35 disabled:opacity-45 transition-colors cursor-pointer disabled:cursor-default"
+              >
+                {isOrganizing ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3 h-3" />
+                )}
+                <span>{isOrganizing ? "Organizing..." : "Organize"}</span>
+              </button>
+            )}
+
             <button
               type="button"
               tabIndex={-1}
@@ -976,6 +1115,59 @@ export const StudyNoteTextEditor: React.FC<StudyNoteTextEditorProps> = ({
           </div>
         </div>
 
+        {organizeError && (
+          <div className="px-3 py-1.5 text-[11px] bg-rose-50 dark:bg-rose-950/40 border-b border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-200 flex items-center justify-between gap-2">
+            <span>{organizeError}</span>
+            <button
+              type="button"
+              onClick={() => setOrganizeError(null)}
+              className="hover:opacity-80 cursor-pointer"
+              aria-label="Dismiss error"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
+        {organizeSnapshot && (
+          <div className="px-3 py-1.5 text-[11px] bg-violet-50/90 dark:bg-violet-950/35 border-b border-violet-200 dark:border-violet-500/30 text-violet-800 dark:text-violet-200 flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Sparkles className="w-3 h-3 text-violet-600 dark:text-violet-300" />
+              {organizeSnapshot.viewingOriginal
+                ? "Viewing original text"
+                : "Organized with AI — review before saving"}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={handleToggleOriginalOrganized}
+                className="px-2 py-0.5 rounded bg-white dark:bg-white/10 border border-violet-300/70 dark:border-violet-400/30 text-violet-700 dark:text-violet-200 hover:bg-violet-100 dark:hover:bg-white/15 font-semibold cursor-pointer"
+              >
+                {organizeSnapshot.viewingOriginal ? "Show Organized" : "Show Original"}
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={handleKeepOriginal}
+                className="px-2 py-0.5 rounded inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 hover:bg-white/70 dark:hover:bg-white/10 font-medium cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Keep Original</span>
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => setOrganizeSnapshot(null)}
+                className="px-2 py-0.5 rounded inline-flex items-center gap-1 bg-violet-600 hover:bg-violet-500 text-white font-semibold cursor-pointer"
+              >
+                <Check className="w-3 h-3" />
+                <span>Keep</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {showPreview ? (
           <div className={`px-3 py-2.5 rounded-b-lg overflow-y-auto custom-scrollbar ${compact ? "min-h-[96px] max-h-48" : "min-h-[120px] max-h-60"}`}>
             <FormattedStudyText
@@ -986,7 +1178,12 @@ export const StudyNoteTextEditor: React.FC<StudyNoteTextEditorProps> = ({
           </div>
         ) : (
           <textarea
-            ref={textareaRef}
+            ref={(el) => {
+              textareaRef.current = el;
+              if (externalTextareaRef) {
+                (externalTextareaRef as React.MutableRefObject<HTMLTextAreaElement | null>).current = el;
+              }
+            }}
             rows={rows}
             placeholder={placeholder}
             value={value}

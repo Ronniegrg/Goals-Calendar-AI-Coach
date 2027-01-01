@@ -67,6 +67,10 @@ export function formatStudyNoteTypeLabel(category?: string): string {
       return "Definition";
     case "abbreviation":
       return "Abbreviation";
+    case "quick_note":
+      return "Quick Note";
+    case "ai_organized":
+      return "AI Organizer";
     case "reading_passage":
       return "Reading Passage";
     case "url":
@@ -375,6 +379,12 @@ function scopeDraftToActiveCategory(draft: NoteDraftCheckInput): NoteDraftCheckI
   }
   if (cat === "video_upload") {
     return { category: cat };
+  }
+  if (cat === "quick_note" || cat === "ai_organized") {
+    return {
+      category: cat,
+      content: draft.content
+    };
   }
   if (cat) {
     return {

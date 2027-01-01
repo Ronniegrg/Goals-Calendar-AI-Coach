@@ -1747,7 +1747,7 @@ app.post("/api/coach/generate-knowledge-test", async (req, res) => {
   ];
 
   // Detect if there are other note types (definitions, summaries, concepts, tables, Q&A, fill-in-the-blank, reading passages, etc.)
-  const hasRichNoteContext = /\[(Definition|Abbreviation|Q&A|Fill-in-the-Blank|Multiple Select|Table|Reading Passage:|concept|cheat_sheet|code_snippet|summary|formula|Resource:)/i.test(safeContext);
+  const hasRichNoteContext = /\[(Definition|Abbreviation|Quick Note|AI Organizer:|Q&A|Fill-in-the-Blank|Multiple Select|Table|Reading Passage:|concept|cheat_sheet|code_snippet|summary|formula|Resource:)/i.test(safeContext);
   const directCap =
     effectiveMode === "notes_only"
       ? (hasRichNoteContext ? Math.max(1, Math.ceil(clampedCount * 0.5)) : clampedCount)
@@ -5063,6 +5063,141 @@ Rules:
         rawMsg && !rawMsg.trim().startsWith("{")
           ? rawMsg
           : "Could not generate quiz questions from this Reading Passage right now."
+    });
+  }
+});
+
+// 5h-2. AI NOTE ORGANIZER - TURN MESSY COPIED TEXT INTO CLEAN, SCANNABLE STUDY NOTES
+app.post("/api/coach/organize-note", async (req, res) => {
+  const {
+    text = "",
+    title = "",
+    goalTitle = "",
+    goalCategory = "",
+    noteType = ""
+  } = req.body || {};
+
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server." });
+  }
+
+  const rawText = typeof text === "string" ? text.trim() : "";
+  if (rawText.length < 15) {
+    return res.status(400).json({
+      error: "Paste at least a sentence or two of text before organizing with AI."
+    });
+  }
+
+  const cleanedText = rawText.slice(0, 45000);
+  const safeExistingTitle = typeof title === "string" ? title.trim().slice(0, 140) : "";
+  const safeGoalTitle = typeof goalTitle === "string" ? goalTitle.trim().slice(0, 120) : "";
+  const safeGoalCategory = typeof goalCategory === "string" ? goalCategory.trim().slice(0, 80) : "";
+  const safeNoteType = typeof noteType === "string" ? noteType.trim().slice(0, 40) : "";
+
+  const systemPrompt = `You are an expert study-note organizer. Your job is to transform copied, messy, or dense textbook/PDF/lecture text into clean, super-readable Markdown study notes.
+
+STRICT RULES:
+1. PRESERVE EVERY FACT AND DETAIL from the source text. Do NOT drop, summarize away, alter, or invent technical details, port numbers, protocols, CLI commands, flags, formulas, steps, numbers, caveats, or examples.
+2. Reorganize into clean, scannable Markdown using ONLY formatting supported by a simple study editor:
+   - Short section headings using "## Heading"
+   - Concise bullets using "- " and nested sub-bullets using "  - "
+   - **Bold** key concept names, terms, commands, and numbers
+   - Inline code backticks for commands, flags, paths, protocols/ports like \`443/TCP\`, or code tokens when helpful
+   - Clean blank lines between sections
+3. Structure the note in this helpful order (skip any section that has no matching content in the source):
+   - Logical "## <Concept>" sections breaking down every detail clearly
+   - A "## Key Terms & Abbreviations" section if important terms, acronyms, ports, or commands appear
+   - A short "## Quick Summary" section (2–4 concise bullets recapping the main takeaways)
+4. Do NOT wrap the output in outer markdown fences (\`\`\`markdown).
+5. Provide a concise, clear "title" (max 80 chars)${safeExistingTitle ? ` — keep or gently polish "${safeExistingTitle}"` : ""}.
+6. Provide "keyTerms" as a short array (up to 12) of the most important concepts, terms, or acronyms found in the text.`;
+
+  const userPrompt = [
+    safeGoalTitle ? `Study Goal: "${safeGoalTitle}"${safeGoalCategory ? ` (${safeGoalCategory})` : ""}` : "",
+    safeNoteType ? `Note Type: ${safeNoteType}` : "",
+    safeExistingTitle ? `Current Title: "${safeExistingTitle}"` : "",
+    "\nRaw text to organize (preserve ALL facts & details):\n\"\"\"\n" + cleanedText + "\n\"\"\""
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  try {
+    const result = await generateContentWithModelFallback({
+      models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"],
+      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+      timeoutMs: 30000,
+      config: {
+        systemInstruction: systemPrompt,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            organizedContent: { type: Type.STRING },
+            keyTerms: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING }
+            }
+          },
+          required: ["title", "organizedContent", "keyTerms"]
+        }
+      }
+    });
+
+    const responseText = result?.text?.trim();
+    if (!responseText) {
+      return res.status(502).json({ error: "Gemini returned an empty response while organizing this note." });
+    }
+
+    const parsed = JSON.parse(responseText);
+    const organizedContent =
+      typeof parsed?.organizedContent === "string" ? parsed.organizedContent.trim() : "";
+    if (!organizedContent) {
+      return res.status(502).json({ error: "Could not organize this text right now. Please try again." });
+    }
+
+    const organizedTitle =
+      typeof parsed?.title === "string" && parsed.title.trim()
+        ? parsed.title.trim().slice(0, 140)
+        : safeExistingTitle || cleanedText.split(/\r?\n/)[0].trim().slice(0, 80);
+
+    const keyTerms = Array.isArray(parsed?.keyTerms)
+      ? parsed.keyTerms
+          .map((t: any) => String(t || "").trim())
+          .filter(Boolean)
+          .slice(0, 12)
+      : [];
+
+    return res.json({
+      title: organizedTitle,
+      organizedContent,
+      keyTerms
+    });
+  } catch (err: any) {
+    if (isGeminiQuotaOrRateLimitError(err)) {
+      return res.status(429).json({
+        error: "Gemini API quota or rate limit exceeded (429 RESOURCE_EXHAUSTED). Please wait a moment and try again.",
+        code: "RESOURCE_EXHAUSTED"
+      });
+    }
+    if (isGeminiDemandOrTransientError(err)) {
+      return res.status(503).json({
+        error: "Gemini AI models are temporarily experiencing high demand (503). Please wait a few seconds and try again.",
+        code: "UNAVAILABLE"
+      });
+    }
+    if (isGeminiKeyError(err)) {
+      return res.status(401).json({
+        error: "Gemini API key is invalid or unauthorized. Check Settings > Secrets."
+      });
+    }
+    const rawMsg = String(err?.message || "");
+    return res.status(500).json({
+      error:
+        rawMsg && !rawMsg.trim().startsWith("{")
+          ? rawMsg
+          : "Could not organize this note right now."
     });
   }
 });

@@ -176,7 +176,7 @@ service cloud.firestore {
         data.category is string && data.category in [
           'concept', 'cheat_sheet', 'code_snippet', 'summary', 'formula', 'table',
           'qa', 'fill_in_blank', 'multiple_choice', 'multiple_select', 'true_false',
-          'definition', 'abbreviation', 'reading_passage', 'url'
+          'definition', 'abbreviation', 'quick_note', 'ai_organized', 'reading_passage', 'url'
         ] &&
         data.content is string && data.content.size() <= 120000 &&
         isOptionalString(data, 'richContentHtml', 180000) &&

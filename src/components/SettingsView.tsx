@@ -30,7 +30,8 @@ import {
   BookOpen,
   FileText,
   Lock,
-  Unlock
+  Unlock,
+  Keyboard
 } from "lucide-react";
 import { 
   Goal, 
@@ -59,6 +60,7 @@ import {
 } from "../lib/calendarExportFormat";
 import CalendarSyncModal from "./CalendarSyncModal";
 import BackupRestoreCard, { FullWorkspaceBackup } from "./BackupRestoreCard";
+import ShortcutsReferencePanel from "./ShortcutsReferencePanel";
 
 export interface SettingsViewProps {
   energyProfile: UserEnergyProfile;
@@ -107,6 +109,7 @@ type SettingsSection =
   | "calendar" 
   | "notifications" 
   | "appearance" 
+  | "shortcuts"
   | "data";
 
 export default function SettingsView({
@@ -561,6 +564,7 @@ export default function SettingsView({
     { id: "calendar", label: "Sync & Feeds", icon: <Calendar className="w-4 h-4 text-blue-400" />, desc: "Google Calendar, Apple iCal, feed exports" },
     { id: "notifications", label: "Alerts & Timer", icon: <Bell className="w-4 h-4 text-emerald-400" />, desc: "Lead time, sounds, Sunday report prompt" },
     { id: "appearance", label: "Appearance & Theme", icon: <Sun className="w-4 h-4 text-yellow-400" />, desc: "Dark mode, daylight auto-switch" },
+    { id: "shortcuts", label: "Keyboard Shortcuts", icon: <Keyboard className="w-4 h-4 text-violet-400" />, desc: "All app hotkeys & note type switchers" },
     { id: "data", label: "Data & Routine Reset", icon: <Database className="w-4 h-4 text-rose-400" />, desc: "Backup JSON, import, full slate regeneration" }
   ];
 
@@ -1676,6 +1680,28 @@ export default function SettingsView({
                 <span>Scheduled Sessions: {events.length}</span>
                 <span>Active Availability Windows: {availability.filter(a => a.active).length}</span>
               </div>
+            </div>
+          )}
+
+          {/* KEYBOARD SHORTCUTS REFERENCE SECTION */}
+          {activeSection === "shortcuts" && (
+            <div className="bg-white/80 dark:bg-[#0f111a]/90 backdrop-blur-md border border-slate-200 dark:border-white/10 rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
+              <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-200 dark:border-white/10">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-violet-500/15 text-violet-600 dark:text-violet-400 flex items-center justify-center shrink-0">
+                    <Keyboard className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                      Keyboard Shortcuts Reference
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Complete guide to every shortcut for notes, formatting, navigation, timer, and study drills.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <ShortcutsReferencePanel />
             </div>
           )}
 

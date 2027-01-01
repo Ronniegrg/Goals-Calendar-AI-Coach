@@ -50,8 +50,19 @@ import {
   Maximize2,
   Minimize2,
   CheckSquare,
-  Square
+  Square,
+  Lock,
+  History,
+  Keyboard
 } from "lucide-react";
+import { LockItInRecallModal } from "./LockItInRecallModal";
+import { RecentNotesHistoryModal, deriveQuickNoteTitle } from "./RecentNotesHistoryModal";
+import NoteTypePickerModal from "./NoteTypePickerModal";
+import {
+  matchAltNoteTypePickerKey,
+  matchAltQuickTabKey,
+  type NoteTypePickerValue
+} from "../lib/keyboardShortcuts";
 import { useFloatingWindow } from "../hooks/useFloatingWindow";
 import {
   MAX_NOTE_IMAGES,
@@ -287,7 +298,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const [newNoteUrlContext, setNewNoteUrlContext] = useState("");
   const [newNoteRequiresLogin, setNewNoteRequiresLogin] = useState(false);
   const [newNoteAssignReading, setNewNoteAssignReading] = useState(true);
-  const [newNoteCreatePassageQuiz, setNewNoteCreatePassageQuiz] = useState(false);
+  const [newNoteCreatePassageQuiz, setNewNoteCreatePassageQuiz] = useState(true);
+  const hubNoteAlreadyOrganizedRef = React.useRef(false);
   const [extractOnHubUrlSave, setExtractOnHubUrlSave] = useState(true);
   const [newNoteKeyTerms, setNewNoteKeyTerms] = useState("");
   const [newNoteChapter, setNewNoteChapter] = useState("");
@@ -297,6 +309,11 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const [hubScreenshotNotice, setHubScreenshotNotice] = useState<string | null>(null);
   const [lightboxScreenshotUrl, setLightboxScreenshotUrl] = useState<string | null>(null);
   const [activeReaderNoteId, setActiveReaderNoteId] = useState<string | null>(null);
+  const [lockItInNote, setLockItInNote] = useState<StudyArtifactNote | null>(null);
+  const [showHubHistoryModal, setShowHubHistoryModal] = useState(false);
+  const [showHubNoteTypePicker, setShowHubNoteTypePicker] = useState(false);
+  const [historyInitialEditNoteId, setHistoryInitialEditNoteId] = useState<string | null>(null);
+  const lockItInAfterHubSaveRef = React.useRef(false);
   const [editingQueueProgressNoteId, setEditingQueueProgressNoteId] = useState<string | null>(null);
   const [confirmDeleteQueueNoteId, setConfirmDeleteQueueNoteId] = useState<string | null>(null);
   const [generatingPassageTestNoteId, setGeneratingPassageTestNoteId] = useState<string | null>(null);
@@ -307,6 +324,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const newNoteQuestionRef = React.useRef<HTMLTextAreaElement>(null);
   const newNoteBlankPromptRef = React.useRef<HTMLTextAreaElement>(null);
   const newNoteTermRef = React.useRef<HTMLInputElement>(null);
+  const newNoteQuickContentRef = React.useRef<HTMLTextAreaElement>(null);
   const newNoteChoiceInputRefs = React.useRef<(HTMLInputElement | null)[]>([]);
   const pendingHubChoiceFocusIdxRef = React.useRef<number | null>(null);
   const shouldFocusHubNoteInputRef = React.useRef(false);
@@ -447,8 +465,12 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     setBlockedDuplicateHubSave(false);
   }, [hubDraftDuplicateSignature, isAddingNote, newNoteCategory]);
 
+  const currentHubRef = React.useRef<GoalKnowledgeHub>(currentHub);
+  currentHubRef.current = currentHub;
+
   // 1. Helpers to update hub
   const saveHub = (updatedHub: GoalKnowledgeHub) => {
+    currentHubRef.current = updatedHub;
     // Recalculate overall mastery score
     let score = 0;
     const testScores = updatedHub.tests.filter(t => typeof t.lastScore === "number").map(t => t.lastScore!);
@@ -951,6 +973,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     if (cat === "true_false") return "True / False";
     if (cat === "definition") return "Definition";
     if (cat === "abbreviation") return "Abbreviation";
+    if (cat === "quick_note") return "Quick Note";
+    if (cat === "ai_organized") return "AI Organizer";
     if (cat === "table") return "Table";
     if (cat === "reading_passage") return "Reading Passage";
     if (cat === "url") return "URL / Video";
@@ -1012,6 +1036,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
         newNoteQuestionRef.current?.focus();
       } else if (category === "definition" || category === "abbreviation") {
         newNoteTermRef.current?.focus();
+      } else if (category === "quick_note" || category === "ai_organized") {
+        newNoteQuickContentRef.current?.focus();
       } else {
         newNoteTitleRef.current?.focus();
       }
@@ -1260,6 +1286,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
 
   const handleCreateManualNote = async (e: React.FormEvent) => {
     e.preventDefault();
+    const shouldOpenLockItIn = lockItInAfterHubSaveRef.current;
+    lockItInAfterHubSaveRef.current = false;
     const isQA = newNoteCategory === "qa";
     const isFillInBlank = newNoteCategory === "fill_in_blank";
     const isMultipleChoice = newNoteCategory === "multiple_choice";
@@ -1267,6 +1295,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     const isTrueFalse = newNoteCategory === "true_false";
     const isDefinition = newNoteCategory === "definition";
     const isAbbreviation = newNoteCategory === "abbreviation";
+    const isQuickNote = newNoteCategory === "quick_note";
+    const isAiOrganized = newNoteCategory === "ai_organized";
     const isTermDef = isDefinition || isAbbreviation;
     const isTable = newNoteCategory === "table";
     const isReadingPassage = newNoteCategory === "reading_passage";
@@ -1320,7 +1350,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
         setTimeout(() => setAiNotice(null), 4000);
         return;
       }
-    } else if (isReadingPassage) {
+    } else if (isReadingPassage || isQuickNote) {
       if (!newNoteContent.trim() && !hasScreenshots) return;
     } else if ((!newNoteTitle.trim() || !newNoteContent.trim()) && !hasScreenshots) {
       return;
@@ -1415,6 +1445,8 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       ? `${trimmedTerm}: ${trimmedDefinition}`
       : isUrl
       ? (trimmedUrlContext ? `${trimmedUrl}\n\n${trimmedUrlContext}` : trimmedUrl)
+      : isQuickNote
+      ? (newNoteContent.trim() || "Quick Screenshot Note")
       : isReadingPassage
       ? (newNoteContent.trim() || "Attached reading page image")
       : (newNoteContent.trim() || "Attached screenshot");
@@ -1425,6 +1457,10 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
         ? trimmedQuestion
         : isTermDef
         ? trimmedTerm
+        : isQuickNote
+        ? deriveQuickNoteTitle(newNoteContent, hasScreenshots)
+        : isAiOrganized
+        ? (newNoteTitle.trim() || deriveQuickNoteTitle(newNoteContent, hasScreenshots))
         : isTable
         ? (newNoteTitle.trim() || "Study Reference Table")
         : isReadingPassage
@@ -1474,12 +1510,16 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       updatedAt: new Date().toISOString()
     };
 
-    const shouldCreatePassageQuiz = isReadingPassage && newNoteCreatePassageQuiz;
+    const shouldCreatePassageQuiz = (isReadingPassage || isAiOrganized) && newNoteCreatePassageQuiz;
+    const shouldAutoOrganize = isAiOrganized && !hubNoteAlreadyOrganizedRef.current && newNoteContent.trim().length >= 15;
+    const rawContentForOrganize = newNoteContent.trim();
+    const rawTitleForOrganize = newNoteTitle.trim();
     const nextHub: GoalKnowledgeHub = {
       ...currentHub,
       notes: [note, ...currentHub.notes]
     };
     saveHub(nextHub);
+    hubNoteAlreadyOrganizedRef.current = false;
 
     setNewNoteTitle("");
     setNewNoteContent("");
@@ -1499,7 +1539,6 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     setNewNoteUrl("");
     setNewNoteUrlContext("");
     setNewNoteRequiresLogin(false);
-    setNewNoteCreatePassageQuiz(false);
     setNewNoteKeyTerms("");
     setNewNoteChapter("");
     setNewNoteScreenshots([]);
@@ -1507,10 +1546,74 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     setAllowDuplicateHubNoteSave(false);
     setBlockedDuplicateHubSave(false);
     setIsAddingNote(false);
+    if (shouldOpenLockItIn) {
+      setLockItInNote(note);
+    }
 
-    if (shouldCreatePassageQuiz) {
-      await handleGenerateTestFromPassage(note, {
-        startImmediately: true,
+    if (shouldAutoOrganize) {
+      setAiNotice(`Saved "${note.title}" — organizing with AI in the background...`);
+      void (async () => {
+        try {
+          const res = await fetch("/api/coach/organize-note", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: rawContentForOrganize,
+              title: rawTitleForOrganize,
+              goalTitle: goal.name,
+              goalCategory: goal.category || "General",
+              noteType: "ai_organized"
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && typeof data?.organizedContent === "string" && data.organizedContent.trim()) {
+            const organizedNote: StudyArtifactNote = {
+              ...note,
+              title: rawTitleForOrganize || (typeof data.title === "string" && data.title.trim() ? data.title.trim() : note.title),
+              content: data.organizedContent.trim(),
+              richContentHtml: undefined,
+              keyTerms: Array.isArray(data.keyTerms) && data.keyTerms.length > 0 ? data.keyTerms : note.keyTerms,
+              updatedAt: new Date().toISOString()
+            };
+            const latestHub = currentHubRef.current || nextHub;
+            const mergedHub: GoalKnowledgeHub = {
+              ...latestHub,
+              notes: latestHub.notes.map(n => (n.id === note.id ? organizedNote : n))
+            };
+            saveHub(mergedHub);
+            if (shouldCreatePassageQuiz) {
+              await handleGenerateTestFromPassage(organizedNote, {
+                startImmediately: false,
+                hubOverride: mergedHub
+              });
+            } else {
+              setAiNotice(`Organized "${organizedNote.title}" & saved!`);
+              setTimeout(() => setAiNotice(null), 5000);
+            }
+          } else if (shouldCreatePassageQuiz) {
+            await handleGenerateTestFromPassage(note, {
+              startImmediately: false,
+              hubOverride: nextHub
+            });
+          } else {
+            setAiNotice(data?.error || `Saved "${note.title}" (could not auto-organize right now).`);
+            setTimeout(() => setAiNotice(null), 5000);
+          }
+        } catch {
+          if (shouldCreatePassageQuiz) {
+            await handleGenerateTestFromPassage(note, {
+              startImmediately: false,
+              hubOverride: nextHub
+            });
+          } else {
+            setAiNotice(`Saved "${note.title}" (raw text kept — AI organize unavailable).`);
+            setTimeout(() => setAiNotice(null), 5000);
+          }
+        }
+      })();
+    } else if (shouldCreatePassageQuiz) {
+      void handleGenerateTestFromPassage(note, {
+        startImmediately: false,
         hubOverride: nextHub
       });
     } else if (isUrl && extractOnHubUrlSave && (!markLoginRequired || trimmedUrlContext.length > 0)) {
@@ -1569,7 +1672,6 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
     setNewNoteUrl("");
     setNewNoteUrlContext("");
     setNewNoteRequiresLogin(false);
-    setNewNoteCreatePassageQuiz(false);
     setNewNoteKeyTerms("");
     setNewNoteChapter("");
     setNewNoteScreenshots([]);
@@ -2067,20 +2169,23 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
       }
 
       const newTest: KnowledgeTestArtifact = data.test;
-      const workingHub = options?.hubOverride || currentHub;
+      const workingHub = currentHubRef.current || options?.hubOverride || currentHub;
       saveHub({
         ...workingHub,
         tests: [newTest, ...workingHub.tests]
       });
 
-      setActiveReaderNoteId(null);
       if (options?.startImmediately !== false) {
+        setActiveReaderNoteId(null);
         setActiveTab("tester");
         startTest(newTest);
+        setAiNotice(`Created ${newTest.questions.length} quiz questions from "${note.title}"!`);
+      } else {
+        setAiNotice(
+          `Saved "${note.title}" & created ${newTest.questions.length} quiz questions — ready in Knowledge Tester whenever you want to take it.`
+        );
       }
-
-      setAiNotice(`Created ${newTest.questions.length} quiz questions from "${note.title}"!`);
-      setTimeout(() => setAiNotice(null), 5000);
+      setTimeout(() => setAiNotice(null), options?.startImmediately !== false ? 5000 : 6500);
     } catch (err) {
       console.warn("Reading passage quiz generation failed:", err);
       const errMsg = "Could not create practice questions from this Reading Passage. Please try again.";
@@ -2622,7 +2727,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
   const matchesNoteGroup = (category: string) => {
     if (selectedNoteGroup === "all") return true;
     if (selectedNoteGroup === "guides") {
-      return ["concept", "cheat_sheet", "summary", "formula"].includes(category);
+      return ["quick_note", "ai_organized", "concept", "cheat_sheet", "summary", "formula"].includes(category);
     }
     if (selectedNoteGroup === "questions") {
       return ["qa", "fill_in_blank", "multiple_choice", "multiple_select", "true_false"].includes(category);
@@ -2944,6 +3049,20 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        setHistoryInitialEditNoteId(null);
+                        setShowHubHistoryModal(true);
+                      }}
+                      disabled={currentHub.notes.length === 0}
+                      title="View and edit recently added notes"
+                      className="px-3.5 py-2 rounded-xl bg-white hover:bg-violet-50 dark:bg-[#141727] dark:hover:bg-violet-950/35 border border-slate-200 dark:border-slate-800 hover:border-violet-300 dark:hover:border-violet-500/40 text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-violet-700 dark:hover:text-violet-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      <span>History</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
                         setIsUploadingInNotes(true);
                         setIsAddingNote(false);
                       }}
@@ -3096,6 +3215,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                       className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#141727] border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-violet-500 cursor-pointer"
                     >
                       <option value="all">Exact Type: Any</option>
+                      <option value="quick_note">Quick Note</option>
                       <option value="concept">Concept</option>
                       <option value="cheat_sheet">Cheat Sheet</option>
                       <option value="summary">Summary</option>
@@ -3109,6 +3229,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                       <option value="true_false">True / False</option>
                       <option value="definition">Definition</option>
                       <option value="abbreviation">Abbreviation</option>
+                      <option value="ai_organized">AI Organizer</option>
                       <option value="reading_passage">Reading Passage</option>
                       <option value="url">URL / Video</option>
                     </select>
@@ -3443,6 +3564,25 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         }
                       }
                     }
+                    const quickCategory = matchAltQuickTabKey(e);
+                    if (quickCategory) {
+                      e.preventDefault();
+                      if (quickCategory === "video_upload") {
+                        setIsAddingNote(false);
+                        setIsUploadingInNotes(true);
+                      } else if (newNoteCategory === quickCategory) {
+                        focusFirstHubNoteInput(quickCategory);
+                      } else {
+                        shouldFocusHubNoteInputRef.current = true;
+                        setNewNoteCategory(quickCategory);
+                      }
+                      return;
+                    }
+                    if (matchAltNoteTypePickerKey(e)) {
+                      e.preventDefault();
+                      setShowHubNoteTypePicker(true);
+                      return;
+                    }
                     if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
                       const container = e.currentTarget;
                       const candidates = Array.from(
@@ -3509,10 +3649,12 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                   )}
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    {newNoteCategory !== "qa" && newNoteCategory !== "fill_in_blank" && newNoteCategory !== "multiple_choice" && newNoteCategory !== "multiple_select" && newNoteCategory !== "true_false" && newNoteCategory !== "definition" && newNoteCategory !== "abbreviation" && (
+                    {newNoteCategory !== "quick_note" && newNoteCategory !== "qa" && newNoteCategory !== "fill_in_blank" && newNoteCategory !== "multiple_choice" && newNoteCategory !== "multiple_select" && newNoteCategory !== "true_false" && newNoteCategory !== "definition" && newNoteCategory !== "abbreviation" && (
                       <div className="md:col-span-2 space-y-1">
                         <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                          {newNoteCategory === "reading_passage"
+                          {newNoteCategory === "ai_organized"
+                            ? "Note Title (Optional — AI generates if blank)"
+                            : newNoteCategory === "reading_passage"
                             ? "Book / Article Title (Optional)"
                             : newNoteCategory === "reading_url"
                             ? "Article / Website Title (Optional)"
@@ -3526,7 +3668,9 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           ref={newNoteTitleRef}
                           type="text"
                           placeholder={
-                            newNoteCategory === "reading_passage"
+                            newNoteCategory === "ai_organized"
+                              ? "Optional — leave blank to auto-name from your organized concepts"
+                              : newNoteCategory === "reading_passage"
                               ? "e.g. Ch. 4: TCP/IP Deep Dive or Textbook p. 112 (Optional)"
                               : newNoteCategory === "reading_url"
                               ? "e.g. MDN HTTP Guide or Reading Chapter (auto-detected if blank)"
@@ -3538,19 +3682,31 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           }
                           value={newNoteTitle}
                           onChange={e => setNewNoteTitle(e.target.value)}
-                          required={newNoteCategory !== "url" && newNoteCategory !== "reading_url" && newNoteCategory !== "reading_passage" && newNoteCategory !== "table" && newNoteScreenshots.length === 0}
+                          required={newNoteCategory !== "url" && newNoteCategory !== "reading_url" && newNoteCategory !== "reading_passage" && newNoteCategory !== "ai_organized" && newNoteCategory !== "table" && newNoteScreenshots.length === 0}
                           className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/60 text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-violet-500"
                         />
                       </div>
                     )}
 
-                    <div className={`space-y-1 ${newNoteCategory === "qa" || newNoteCategory === "fill_in_blank" || newNoteCategory === "multiple_choice" || newNoteCategory === "multiple_select" || newNoteCategory === "true_false" || newNoteCategory === "definition" || newNoteCategory === "abbreviation" ? "md:col-span-3" : ""}`}>
-                      <label
-                        htmlFor="hub_note_type_select"
-                        className="text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
-                      >
-                        Category Type
-                      </label>
+                    <div className={`space-y-1 ${newNoteCategory === "quick_note" || newNoteCategory === "qa" || newNoteCategory === "fill_in_blank" || newNoteCategory === "multiple_choice" || newNoteCategory === "multiple_select" || newNoteCategory === "true_false" || newNoteCategory === "definition" || newNoteCategory === "abbreviation" ? "md:col-span-3" : ""}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="hub_note_type_select"
+                          className="text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
+                        >
+                          Category Type
+                        </label>
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          onClick={() => setShowHubNoteTypePicker(true)}
+                          title="Quick Note Type Picker (Alt+T) • Tabs: Alt+1 to Alt+7"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border border-slate-300 dark:border-white/15 bg-white dark:bg-slate-900/80 text-slate-600 dark:text-slate-300 hover:border-violet-400 hover:text-violet-600 dark:hover:text-violet-300 transition cursor-pointer"
+                        >
+                          <Keyboard className="w-3 h-3" />
+                          <span>Alt+T Pick</span>
+                        </button>
+                      </div>
                       <select
                         id="hub_note_type_select"
                         tabIndex={0}
@@ -3567,6 +3723,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         }}
                         className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700/60 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/45"
                       >
+                        <option value="quick_note">Quick Note (Single Field)</option>
                         <option value="concept">Concept Breakdown</option>
                         <option value="cheat_sheet">Cheat Sheet / Reference</option>
                         <option value="code_snippet">Code Snippet / Commands</option>
@@ -3580,6 +3737,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                         <option value="true_false">True / False Question</option>
                         <option value="definition">Definition</option>
                         <option value="abbreviation">Abbreviation / Acronym</option>
+                        <option value="ai_organized">AI Organizer (Clean Up Messy Text)</option>
                         <option value="reading_passage">Reading Passage (Book / Article Text &amp; Images)</option>
                         <option value="url">Video / Resource URL</option>
                         <option value="reading_url">Website Reading Link (Regular URL)</option>
@@ -4193,23 +4351,54 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                     <div className="space-y-2.5">
                       <StudyNoteTextEditor
                         label={
-                          newNoteCategory === "reading_passage"
+                          newNoteCategory === "quick_note"
+                            ? "Quick Note (One Field — No Title Needed)"
+                            : newNoteCategory === "ai_organized"
+                            ? "Raw Text to Organize (Click Organize to Preview, or Save to Auto-Organize)"
+                            : newNoteCategory === "reading_passage"
                             ? "Reading Passage Text (Paste whole page text — Lists & Markdown Preserved)"
                             : "Content (Lists, Markdown & Pasted Code Colors Supported)"
                         }
-                        rows={newNoteCategory === "reading_passage" ? 8 : 6}
+                        rows={newNoteCategory === "reading_passage" || newNoteCategory === "ai_organized" ? 8 : newNoteCategory === "quick_note" ? 3 : 6}
                         placeholder={
-                          newNoteCategory === "reading_passage"
+                          newNoteCategory === "quick_note"
+                            ? "Jot down a quick note, tip, port, or reminder..."
+                            : newNoteCategory === "ai_organized"
+                            ? "Paste messy textbook, PDF, or lecture text here... Every fact & detail will be preserved in clean headings & bullets."
+                            : newNoteCategory === "reading_passage"
                             ? "Paste full page reading text from a book, PDF, or article... Ctrl+V also imports copied page images."
                             : "Write structured notes, bulleted lists (- item), numbered steps (1. item), key equations, or paste colored code..."
                         }
                         value={newNoteContent}
-                        onChange={setNewNoteContent}
+                        onChange={(next) => {
+                          if (next.trim().length === 0) hubNoteAlreadyOrganizedRef.current = false;
+                          setNewNoteContent(next);
+                        }}
                         richHtml={newNoteRichHtml}
-                        onRichHtmlChange={setNewNoteRichHtml}
+                        onRichHtmlChange={(next) => {
+                          latestNewNoteRichHtmlRef.current = next;
+                          setNewNoteRichHtml(next);
+                        }}
                         required={newNoteScreenshots.length === 0}
+                        externalTextareaRef={newNoteQuickContentRef}
+                        enableAiOrganize
+                        aiOrganizeContext={{
+                          title: newNoteTitle,
+                          goalTitle: goal.name,
+                          goalCategory: goal.category,
+                          noteType: newNoteCategory
+                        }}
+                        onAiOrganizeApply={(res) => {
+                          hubNoteAlreadyOrganizedRef.current = true;
+                          if (res.title && !newNoteTitle.trim()) {
+                            setNewNoteTitle(res.title);
+                          }
+                          if (res.keyTerms && res.keyTerms.length > 0 && !newNoteKeyTerms.trim()) {
+                            setNewNoteKeyTerms(res.keyTerms.join(", "));
+                          }
+                        }}
                       />
-                      {newNoteCategory === "reading_passage" && (
+                      {(newNoteCategory === "reading_passage" || newNoteCategory === "ai_organized") && (
                         <div className="pt-0.5">
                           <label className="flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300 cursor-pointer select-none">
                             <input
@@ -4218,7 +4407,7 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                               onChange={e => setNewNoteCreatePassageQuiz(e.target.checked)}
                               className="rounded border-indigo-400 text-indigo-600 focus:ring-indigo-500"
                             />
-                            <span>Also create AI practice quiz from this reading after saving</span>
+                            <span>Also create AI practice quiz from this {newNoteCategory === "ai_organized" ? "note" : "reading"} after saving</span>
                           </label>
                         </div>
                       )}
@@ -4400,6 +4589,21 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                     </button>
                     <button
                       type="submit"
+                      onClick={() => {
+                        lockItInAfterHubSaveRef.current = true;
+                      }}
+                      disabled={isExtractingUrl}
+                      title="Save and immediately drill this note from memory"
+                      className="px-3.5 py-2 rounded-lg disabled:opacity-50 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 dark:bg-amber-950/45 dark:hover:bg-amber-900/50 dark:border-amber-500/40 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Save &amp; Lock It In</span>
+                    </button>
+                    <button
+                      type="submit"
+                      onClick={() => {
+                        lockItInAfterHubSaveRef.current = false;
+                      }}
                       disabled={isExtractingUrl}
                       title="Save (Ctrl + Enter)"
                       className={`keep-white px-5 py-2 rounded-lg disabled:opacity-50 text-xs font-semibold !text-white shadow-md transition-colors ${
@@ -4750,6 +4954,10 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                                   ? "text-sky-700 dark:text-sky-300"
                                   : note.category === "abbreviation"
                                   ? "text-fuchsia-700 dark:text-fuchsia-300"
+                                  : note.category === "quick_note"
+                                  ? "text-emerald-700 dark:text-emerald-300"
+                                  : note.category === "ai_organized"
+                                  ? "text-indigo-700 dark:text-indigo-300"
                                   : note.category === "table"
                                   ? "text-emerald-700 dark:text-emerald-300"
                                   : note.category === "reading_passage" || note.category === "url"
@@ -4799,6 +5007,27 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center justify-end gap-1 shrink-0 max-w-full">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHistoryInitialEditNoteId(note.id);
+                                setShowHubHistoryModal(true);
+                              }}
+                              className="p-1.5 text-slate-500 hover:text-violet-700 hover:bg-violet-50 dark:text-slate-400 dark:hover:text-violet-300 dark:hover:bg-violet-950/35 rounded-lg transition-colors cursor-pointer"
+                              title="Edit note"
+                              aria-label={`Edit ${note.title}`}
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setLockItInNote(note)}
+                              className="px-2 py-1 rounded-lg text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors border inline-flex items-center gap-1 bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100 hover:border-amber-300 dark:bg-amber-950/45 dark:border-amber-500/35 dark:text-amber-200 dark:hover:bg-amber-900/50"
+                              title="Active recall drill to lock this note into memory"
+                            >
+                              <Lock className="w-3 h-3 shrink-0" />
+                              <span>Lock It In</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => {
@@ -7000,10 +7229,73 @@ export const GoalKnowledgeHubModal: React.FC<GoalKnowledgeHubModalProps> = ({
           onSaveProgress={handleSaveReadingProgress}
           onZoomImage={(src) => setLightboxScreenshotUrl(src)}
           onGenerateTest={(n) => void handleGenerateTestFromPassage(n, { startImmediately: true })}
+          onLockItIn={(n) => {
+            setActiveReaderNoteId(null);
+            setLockItInNote(n);
+          }}
           isGeneratingTest={generatingPassageTestNoteId === activeReaderNote.id}
           error={readerQuizError}
         />
       )}
+
+      {/* Lock It In Instant Active Recall Modal */}
+      {lockItInNote && (
+        <LockItInRecallModal
+          note={lockItInNote}
+          allNotes={currentHub.notes}
+          onClose={() => setLockItInNote(null)}
+          onRateNote={handleRateReadingLink}
+          onGenerateAiQuiz={(n) => {
+            setLockItInNote(null);
+            void handleGenerateTestFromPassage(n, { startImmediately: true });
+          }}
+          isGeneratingAiQuiz={generatingPassageTestNoteId === lockItInNote.id}
+        />
+      )}
+
+      {/* Recent Notes History & Quick Edit Modal */}
+      {showHubHistoryModal && (
+        <RecentNotesHistoryModal
+          notes={currentHub.notes}
+          initialEditNoteId={historyInitialEditNoteId}
+          onClose={() => {
+            setShowHubHistoryModal(false);
+            setHistoryInitialEditNoteId(null);
+          }}
+          onUpdateNote={(updated) => {
+            saveHub({
+              ...currentHub,
+              notes: currentHub.notes.map((n) => (n.id === updated.id ? updated : n))
+            });
+          }}
+          onDeleteNote={handleDeleteNote}
+          onLockItIn={(n) => {
+            setShowHubHistoryModal(false);
+            setHistoryInitialEditNoteId(null);
+            setLockItInNote(n);
+          }}
+        />
+      )}
+
+      {/* Searchable Note Type Picker (Alt+T) */}
+      <NoteTypePickerModal
+        isOpen={showHubNoteTypePicker}
+        currentValue={newNoteCategory}
+        onSelect={(picked: NoteTypePickerValue) => {
+          if (picked === "video_upload") {
+            setIsAddingNote(false);
+            setIsUploadingInNotes(true);
+            return;
+          }
+          if (newNoteCategory === picked) {
+            focusFirstHubNoteInput(picked);
+          } else {
+            shouldFocusHubNoteInputRef.current = true;
+            setNewNoteCategory(picked);
+          }
+        }}
+        onClose={() => setShowHubNoteTypePicker(false)}
+      />
 
       {/* Fullscreen Screenshot Lightbox Preview */}
       {lightboxScreenshotUrl && (

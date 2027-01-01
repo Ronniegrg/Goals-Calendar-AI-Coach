@@ -131,6 +131,12 @@ export function formatStudyMaterialForPrompt(
           n.definition || n.content
         }`;
       }
+      if (n.category === "quick_note") {
+        return `${idx + 1}. [Quick Note] ${(n.content || n.title || "").slice(0, 450)}`;
+      }
+      if (n.category === "ai_organized") {
+        return `${idx + 1}. [AI Organizer: ${n.title}] ${(n.content || "").slice(0, 1200)}`;
+      }
       if (n.category === "table") {
         const headers = Array.isArray(n.tableHeaders) && n.tableHeaders.length > 0 ? n.tableHeaders : [];
         const rows = Array.isArray(n.tableRows) ? n.tableRows : [];
